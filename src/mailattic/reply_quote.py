@@ -21,22 +21,28 @@ share one explicit **render view** (:func:`_build_render_view`):
   view: they are neither sanitised nor scanned for ``cid:``.
 
 Conditional comments whose inner HTML carries no active content are kept
-byte-for-byte so Word VML details are not rewritten. ``cid:`` references in
-``<a href>`` / ``<area href>`` are not required to resolve (if a matching part
-exists it is still attached, otherwise the link ships as written); every other
-``cid:`` (images, VML, ``background``, ``style``, ``<style>``) must resolve.
+byte-for-byte so Word VML details are not rewritten. ``cid:`` references are
+percent-decoded (RFC 2392) before matching against ``Content-ID`` headers.
+``cid:`` references in ``<a href>`` / ``<area href>`` are not required to
+resolve (if a matching part exists it is still attached, otherwise the link
+ships as written); every other ``cid:`` (images, VML, ``background``,
+``style``, ``<style>``) must resolve.
 CSS (``style`` attributes and ``<style>`` text) is checked as a renderer reads
 it: comments removed and escapes decoded, so ``@\\69mport`` counts as
 ``@import``. The sanitised document becomes the fragment **in place**
 (:func:`_to_fragment_in_place`): ``<body>`` turns into a ``<div>`` keeping its
-attributes, ``<html>`` / ``<head>`` lose only their wrappers, and only the
-DOCTYPE and ``<title>`` are dropped, so content outside ``<body>`` is never
-left behind.
+attributes (``<html>`` attributes merge into it, unioning ``class`` and falling
+back if any other same-name attribute disagrees; ``<body link/vlink/alink>``
+hints are kept only when no ``<style>`` exists, dropped when covered by a
+live top-level rule setting ``color``, and otherwise fall back), ``<html>`` /
+``<head>`` lose only their wrappers, and only the DOCTYPE and ``<title>`` are
+dropped, so content outside ``<body>`` is never left behind.
 After sanitising and attaching ``cid:`` parts, :func:`verify_quoted_html`
 re-parses the final HTML string written into the draft, rebuilds the render
-view, and fails closed to stored text if any active content, unattached
-required ``cid:``, or unclassifiable structure (unclosed/nested conditional
-comments, unknown ``<!`` declarations) remains.
+view, and fails closed to stored text if any active content (including
+``<form>`` and form controls), unattached required ``cid:``, or unclassifiable
+structure (unclosed/nested conditional comments, unknown ``<!`` declarations)
+remains.
 """
 
 from __future__ import annotations
@@ -161,25 +167,9 @@ _ACTIVE_TAGS = (
     "base",
     "link",
 )
-# Active tags the reader sees: removing them changes what the customer wrote,
-# so the sanitiser leaves them for the gate to refuse (Sean ruling on #136).
-_VISIBLE_ACTIVE_TAGS = frozenset({"input", "button", "select", "textarea"})
-# Turned into a plain <div>, so its visible content and styling stay; any
-# active style left on it is then refused by the gate like on any element.
-_DEFUSED_ACTIVE_TAGS = frozenset({"form"})
-_FORM_SUBMISSION_ATTRIBUTES = frozenset(
-    {
-        "action",
-        "method",
-        "enctype",
-        "target",
-        "accept-charset",
-        "autocomplete",
-        "novalidate",
-        "name",
-        "rel",
-    }
-)
+# Active tags the reader sees or whose removal/renaming changes layout/selectors:
+# the sanitiser leaves them for the gate to refuse (Sean ruling on #136).
+_VISIBLE_ACTIVE_TAGS = frozenset({"form", "input", "button", "select", "textarea"})
 # Removing an active style drops the sender's layout, so it is refused instead.
 _ACTIVE_STYLE_REASON = (
     "original HTML has an active style rule (expression, @import or script URL), "
@@ -203,10 +193,10 @@ _CSS_CHAR_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
 # Body attributes that are presentational: carried onto the quote's wrapper.
 _BODY_COLOR = re.compile(r"^#?[0-9A-Za-z]{1,32}$")
 _BODY_COLOR_STYLE = {"bgcolor": "background-color", "text": "color"}
-_BODY_LINK_RULE = {"link": "a:link", "vlink": "a:visited", "alink": "a:active"}
-# Handled by _body_wrapper itself (class/style merged, the rest translated).
+_BODY_LINK_ATTRS = {"link": "link", "vlink": "visited", "alink": "active"}
+# Handled by _rewrite_body_as_div itself (class/style merged, the rest translated).
 _BODY_TRANSLATED_ATTRIBUTES = frozenset(
-    {"class", "style", "background", *_BODY_COLOR_STYLE, *_BODY_LINK_RULE}
+    {"class", "style", "background", *_BODY_COLOR_STYLE, *_BODY_LINK_ATTRS}
 )
 _QUOTE_BODY_CLASS = "mailattic-quoted-body"
 # URL characters left as-is inside url("..."); quotes, parentheses, backslash
@@ -246,7 +236,10 @@ def _css_is_active(text: str) -> bool:
 
 
 def _css_cids(text: str) -> set[str]:
-    return set(_CID_REFERENCE.findall(_css_normalised(text)))
+    return {
+        urllib.parse.unquote(cid)
+        for cid in _CID_REFERENCE.findall(_css_normalised(text))
+    }
 
 
 _HIDDEN_COND_RE = re.compile(
@@ -374,12 +367,14 @@ def quotable_original_from_rfc822(rfc822: bytes) -> QuotableOriginal | None:
     source_html = _without_lone_surrogates(
         _detect_and_decode(raw, html_part.get_content_charset())
     )
-    fragment, required_cids, optional_cids = _sanitised_fragment(source_html)
+    fragment, required_cids, optional_cids, fragment_rejection = _sanitised_fragment(
+        source_html
+    )
     inline_parts = _referenced_inline_parts(message, required_cids | optional_cids)
     attached_images = {
         part.content_id.casefold() for part in inline_parts if part.maintype == "image"
     }
-    rejection = verify_quoted_html(fragment, attached_images)
+    rejection = verify_quoted_html(fragment, attached_images) or fragment_rejection
     unresolved = tuple(
         sorted(cid for cid in required_cids if cid.casefold() not in attached_images)
     )
@@ -415,14 +410,7 @@ def _inspect_soup(
             # Already gone with an active ancestor (e.g. a form inside <object>).
             if tag.decomposed or tag_name in _VISIBLE_ACTIVE_TAGS:
                 continue
-            if tag_name in _DEFUSED_ACTIVE_TAGS:
-                # Keep the box and its presentation; drop only what submits.
-                tag.name = "div"
-                for name in list(tag.attrs):
-                    if name.casefold() in _FORM_SUBMISSION_ATTRIBUTES:
-                        del tag.attrs[name]
-            else:
-                tag.decompose()
+            tag.decompose()
             changed = True
     required_cids: set[str] = set()
     optional_cids: set[str] = set()
@@ -432,6 +420,11 @@ def _inspect_soup(
 
     for tag in soup.find_all(True):
         tag_name = tag.name.casefold()
+        if not remove_active and tag_name == "form":
+            return violation(
+                "original HTML has a <form>, "
+                "and changing it would change the original's layout"
+            )
         if not remove_active and tag_name in _VISIBLE_ACTIVE_TAGS:
             return violation(
                 f"original HTML has a form control <{tag.name}>, "
@@ -476,8 +469,10 @@ def _sanitise_soup(soup: BeautifulSoup) -> tuple[bool, set[str], set[str]]:
     return changed, required_cids, optional_cids
 
 
-def _sanitised_fragment(source_html: str) -> tuple[str, set[str], set[str]]:
-    """The quotable HTML and the required/optional ``cid:`` ids it references.
+def _sanitised_fragment(
+    source_html: str,
+) -> tuple[str, set[str], set[str], str | None]:
+    """The quotable HTML, required/optional ``cid:`` ids, and any fallback reason.
 
     Uses :func:`_build_render_view` so sanitising and ``cid:`` collection share
     the exact same view of live markup and conditional comments.
@@ -485,7 +480,7 @@ def _sanitised_fragment(source_html: str) -> tuple[str, set[str], set[str]]:
     try:
         view = _build_render_view(source_html)
     except _UnclassifiableHtml:
-        return source_html, set(), set()
+        return source_html, set(), set(), None
 
     _, required_cids, optional_cids = _sanitise_soup(view.root)
     for subdoc in view.conditional_subdocs:
@@ -500,11 +495,177 @@ def _sanitised_fragment(source_html: str) -> tuple[str, set[str], set[str]]:
                 Comment(f"{subdoc.prefix}{subdoc.soup}{subdoc.suffix}")
             )
 
-    _to_fragment_in_place(view.root)
-    return str(view.root), required_cids, optional_cids
+    rejection = _to_fragment_in_place(view)
+    return str(view.root), required_cids, optional_cids, rejection
 
 
-def _to_fragment_in_place(root: BeautifulSoup) -> None:
+def _attr_compare_key(value: object) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, list):
+        return " ".join(item.strip() for item in value if isinstance(item, str)).strip()
+    return ""
+
+
+def _merge_html_attrs_into_body(html_tag: Tag, body: Tag) -> str | None:
+    """Merge ``<html>`` attributes into ``<body>``, rejecting conflicting values."""
+    for name, html_val in html_tag.attrs.items():
+        if name.casefold() == "class":
+            body_classes = _attr_strings(body.get("class"))
+            seen = set(body_classes)
+            merged = list(body_classes)
+            for cls in _attr_strings(html_val):
+                if cls not in seen:
+                    merged.append(cls)
+                    seen.add(cls)
+            if merged:
+                body.attrs["class"] = merged
+            continue
+        if name not in body.attrs:
+            body.attrs[name] = html_val
+            continue
+        if _attr_compare_key(html_val) != _attr_compare_key(body.attrs[name]):
+            return (
+                f"original's <html> and <body> both set {name}, "
+                "and the quote cannot keep both"
+            )
+    return None
+
+
+def _split_top_level(text: str, sep: str) -> list[str]:
+    """Split ``text`` on ``sep`` outside quotes, parentheses, and brackets."""
+    parts: list[str] = []
+    start = 0
+    quote: str | None = None
+    paren = 0
+    bracket = 0
+    for i, ch in enumerate(text):
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch == sep and paren == 0 and bracket == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    parts.append(text[start:])
+    return parts
+
+
+def _block_sets_color(block_body: str) -> bool:
+    """Return True if any top-level declaration in ``block_body`` sets ``color``."""
+    # Strip any nested { ... } blocks so only top-level declarations are checked.
+    top_chars: list[str] = []
+    depth = 0
+    quote: str | None = None
+    for ch in block_body:
+        if quote is not None:
+            if depth == 0:
+                top_chars.append(ch)
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            if depth == 0:
+                top_chars.append(ch)
+        elif ch == "{":
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+        elif depth == 0:
+            top_chars.append(ch)
+    for decl in _split_top_level("".join(top_chars), ";"):
+        if ":" not in decl:
+            continue
+        prop, val = decl.split(":", 1)
+        if prop.strip().casefold() == "color" and val.strip():
+            return True
+    return False
+
+
+def _covered_link_pseudos(live_root: BeautifulSoup) -> set[str]:
+    """Return which of ``link``/``visited``/``active`` are covered by live CSS.
+
+    A pseudo is covered when a ``<style>`` in live markup has a top-level rule
+    (outside any at-rule) whose selector list includes ``a``, ``a:<pseudo>``,
+    ``:<pseudo>``, ``a:any-link``, or ``:any-link`` and whose declarations set
+    ``color``.
+    """
+    covered: set[str] = set()
+    for style_tag in live_root.find_all("style"):
+        css = _css_normalised(style_tag.get_text())
+        n = len(css)
+        i = 0
+        prelude_start = 0
+        quote: str | None = None
+        while i < n:
+            ch = css[i]
+            if quote is not None:
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+            if ch in ('"', "'"):
+                quote = ch
+                i += 1
+                continue
+            if ch == ";":
+                prelude_start = i + 1
+                i += 1
+                continue
+            if ch == "{":
+                prelude = css[prelude_start:i]
+                depth = 1
+                block_start = i + 1
+                i += 1
+                block_quote: str | None = None
+                while i < n and depth > 0:
+                    bch = css[i]
+                    if block_quote is not None:
+                        if bch == block_quote:
+                            block_quote = None
+                    elif bch in ('"', "'"):
+                        block_quote = bch
+                    elif bch == "{":
+                        depth += 1
+                    elif bch == "}":
+                        depth -= 1
+                    i += 1
+                block_end = i - 1 if depth == 0 else n
+                if not prelude.lstrip().startswith("@"):
+                    block_body = css[block_start:block_end]
+                    if _block_sets_color(block_body):
+                        selectors = {
+                            sel.strip().casefold()
+                            for sel in _split_top_level(prelude, ",")
+                        }
+                        for pseudo in ("link", "visited", "active"):
+                            targets = {
+                                "a",
+                                f"a:{pseudo}",
+                                f":{pseudo}",
+                                "a:any-link",
+                                ":any-link",
+                            }
+                            if selectors & targets:
+                                covered.add(pseudo)
+                prelude_start = i
+                continue
+            i += 1
+    return covered
+
+
+def _to_fragment_in_place(view: _RenderView) -> str | None:
     """Turn the sanitised document into an embeddable fragment, in place (#136).
 
     Nothing is picked out of the document, so nothing is left behind: content
@@ -513,9 +674,11 @@ def _to_fragment_in_place(root: BeautifulSoup) -> None:
     document ``<title>`` (plus what the sanitiser already removed). ``<head>``
     loses its wrapper and keeps its ``<style>`` and conditional comments in
     place. ``<body>`` becomes a ``<div>`` (:func:`_rewrite_body_as_div`), and
-    ``<html>`` passes its attributes (``lang``, ``xmlns:v`` ...) to it, or
-    becomes a ``<div>`` itself when there is no body.
+    ``<html>`` merges its attributes into it (or becomes a ``<div>`` itself
+    when there is no body). Returns a fallback reason if merging or link
+    cascade handling cannot preserve the original's rendering.
     """
+    root = view.root
     for node in list(root.descendants):
         if isinstance(node, Doctype):
             node.extract()
@@ -528,27 +691,38 @@ def _to_fragment_in_place(root: BeautifulSoup) -> None:
     for html_tag in root.find_all("html"):
         if bodies:
             for body in bodies:
-                for name, value in html_tag.attrs.items():
-                    body.attrs.setdefault(name, value)
+                if reason := _merge_html_attrs_into_body(html_tag, body):
+                    return reason
             html_tag.unwrap()
         else:
             html_tag.name = "div"
+    has_any_style = root.find("style") is not None or any(
+        not sub.comment.decomposed and sub.soup.find("style") is not None
+        for sub in view.conditional_subdocs
+    )
     for body in bodies:
-        _rewrite_body_as_div(root, body)
+        if reason := _rewrite_body_as_div(root, body, has_any_style=has_any_style):
+            return reason
+    return None
 
 
-def _rewrite_body_as_div(root: BeautifulSoup, body: Tag) -> None:
+def _rewrite_body_as_div(
+    root: BeautifulSoup, body: Tag, *, has_any_style: bool
+) -> str | None:
     """The ``<body>`` becomes the quote's ``<div>``, keeping its presentation.
 
     Every attribute the sanitiser left on ``<body>`` (``id``, ``class``,
     ``lang``, ``style``, ...) stays as written, so the original's styles that
     target it still apply. The presentational body-only attributes have no
     meaning on a ``<div>`` and are translated instead: ``bgcolor`` / ``text``
-    / ``background`` become the equivalent CSS, ``link`` / ``vlink`` /
-    ``alink`` become link-colour rules scoped to the quote; values that are
-    not plain colours are dropped rather than written into CSS. A stylesheet
-    rule that targets the ``body`` element by name no longer matches the quote
-    (it is a ``<div>`` inside the reply's own body); that is accepted.
+    / ``background`` become the equivalent CSS; ``link`` / ``vlink`` /
+    ``alink`` become link-colour rules scoped to the quote only when no
+    ``<style>`` exists anywhere in the render view, are dropped when covered
+    by a live top-level rule setting ``color``, and otherwise trigger fallback;
+    values that are not plain colours are dropped rather than written into CSS.
+    A stylesheet rule that targets the ``body`` element by name no longer
+    matches the quote (it is a ``<div>`` inside the reply's own body); that is
+    accepted.
     """
 
     def text_of(name: str) -> str:
@@ -569,11 +743,25 @@ def _rewrite_body_as_div(root: BeautifulSoup, body: Tag) -> None:
         declarations.append(f'background-image:url("{url}")')
     if body_style := text_of("style"):
         declarations.append(body_style)
-    rules = [
-        f".{_QUOTE_BODY_CLASS} {selector}{{color:{color}}}"
-        for name, selector in _BODY_LINK_RULE.items()
+    link_hints = [
+        (pseudo, color)
+        for name, pseudo in _BODY_LINK_ATTRS.items()
         if (color := color_of(name))
     ]
+    rules: list[str] = []
+    if link_hints:
+        if not has_any_style:
+            rules = [
+                f".{_QUOTE_BODY_CLASS} a:{pseudo}{{color:{color}}}"
+                for pseudo, color in link_hints
+            ]
+        else:
+            covered = _covered_link_pseudos(root)
+            if any(pseudo not in covered for pseudo, _ in link_hints):
+                return (
+                    "original's link colours depend on its stylesheet, "
+                    "and the quote cannot reproduce that order"
+                )
     classes = _attr_strings(body.get("class")) + ([_QUOTE_BODY_CLASS] if rules else [])
     attrs: dict[str, str | list[str]] = {}
     if classes:
@@ -589,6 +777,7 @@ def _rewrite_body_as_div(root: BeautifulSoup, body: Tag) -> None:
         link_rules = root.new_tag("style")
         link_rules.string = " ".join(rules)
         body.insert_before(link_rules)
+    return None
 
 
 def verify_quoted_html(html_text: str, attached_cids: Iterable[str]) -> str | None:
@@ -634,7 +823,7 @@ def _attr_strings(value: object) -> list[str]:
 def _extract_cids_from_attr(value: object) -> set[str]:
     cids: set[str] = set()
     for text in _attr_strings(value):
-        cids.update(_CID_REFERENCE.findall(text))
+        cids.update(urllib.parse.unquote(cid) for cid in _CID_REFERENCE.findall(text))
     return cids
 
 

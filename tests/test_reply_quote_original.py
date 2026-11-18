@@ -240,7 +240,6 @@ def test_active_content_is_removed_and_everything_else_kept() -> None:
         '<p onclick="x()" style="color:red">Hi <a href="javascript:x()">a</a> '
         '<a href="https://example.com/q">b</a></p>'
         '<iframe src="https://example.com"></iframe><object></object><embed>'
-        '<form action="https://example.com"><p>Inside the form</p></form>'
         '<base href="https://example.com/"><!--[if gte mso 9]><x:o/><![endif]-->'
         "</body></html>"
     )
@@ -258,7 +257,6 @@ def test_active_content_is_removed_and_everything_else_kept() -> None:
         "<iframe",
         "<object",
         "<embed",
-        "<form",
         'example.com"',
         "<base",
     ):
@@ -267,7 +265,6 @@ def test_active_content_is_removed_and_everything_else_kept() -> None:
         'style="color:red"',
         'href="https://example.com/q"',
         "[if gte mso 9]",
-        "<p>Inside the form</p>",
     ):
         assert kept in fragment
 
@@ -293,7 +290,7 @@ def test_form_controls_fall_back_instead_of_disappearing(
     result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
 
     assert result.quote_source == "stored_text"
-    assert result.quote_note is not None and "form control" in result.quote_note
+    assert result.quote_note is not None and "form" in result.quote_note
     assert result.quote_notice == quote_notice_for_category("unquotable")
 
 
@@ -339,12 +336,9 @@ def test_form_keeps_its_box_and_styling_without_what_submits() -> None:
 
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
-    assert quotable is not None and quotable.rejection_reason is None
-    box = BeautifulSoup(quotable.html_fragment, "html.parser").find(class_="note")
-    assert box is not None and box.name == "div"
-    assert box.get("style") == "margin:0;color:#333"
-    assert "action" not in box.attrs and "method" not in box.attrs
-    assert box.decode_contents() == "<p>Note</p>"
+    assert quotable is not None
+    assert quotable.rejection_reason is not None
+    assert "<form>" in quotable.rejection_reason
 
 
 def test_hidden_conditional_inside_revealed_section_is_refused() -> None:
@@ -405,8 +399,7 @@ def test_the_same_image_repeated_under_one_content_id_still_quotes(
         "<body><p>Hi</p></body></html>",
         "<html><body><!--[if mso]><style>@import 'x.css';</style><![endif]-->"
         "<p>Hi</p></body></html>",
-        '<html><body><form style="width:expression(1)"><p>Note</p></form>'
-        "</body></html>",
+        '<html><body><div style="width:expression(1)"><p>Note</p></div></body></html>',
     ],
 )
 def test_active_styles_fall_back_instead_of_dropping_the_layout(
@@ -742,7 +735,7 @@ def test_visible_content_outside_body_stays_in_the_quote(
 
 def test_document_wrappers_become_divs_and_only_doctype_and_title_drop() -> None:
     html = (
-        '<!DOCTYPE html><html lang="ZH-TW" xmlns:v="urn:schemas-microsoft-com:vml">'
+        '<!DOCTYPE html><html xmlns:v="urn:schemas-microsoft-com:vml">'
         "<head><title>Subject line</title><style>p{color:red}</style>"
         "<!--[if gte mso 9]><xml><o:x/></xml><![endif]--></head>"
         '<body lang="EN-US"><p>Hi</p></body></html>'
@@ -757,7 +750,7 @@ def test_document_wrappers_become_divs_and_only_doctype_and_title_drop() -> None
     assert "<!--[if gte mso 9]><xml><o:x/></xml><![endif]-->" in fragment
     wrapper = BeautifulSoup(fragment, "html.parser").find("div")
     assert wrapper is not None
-    # The body's own lang wins; the html's other attributes move onto the div.
+    # body's attributes stay and html's non-conflicting attributes move onto the div.
     assert wrapper["lang"] == "EN-US"
     assert wrapper["xmlns:v"] == "urn:schemas-microsoft-com:vml"
 
@@ -1109,3 +1102,140 @@ def test_mcp_draft_reply_returns_quote_notice(
     assert data["quote_source"] == "stored_text"
     assert data["quote_notice"] is not None
     assert "regenerating will not change this" in data["quote_notice"]
+
+
+def test_cid_urls_are_percent_decoded_before_matching(tmp_path: Path) -> None:
+    # RFC 2392: cid:logo%2Bblue@example.test maps to <logo+blue@example.test>.
+    html = '<p><img src="cid:logo%2Bblue@example.test"></p>'
+
+    undecoded_only = _eml_with_cid(html, "logo%2Bblue@example.test")
+    fallback = _reply(tmp_path / "undecoded", _fetch_returning(undecoded_only))
+    assert fallback.quote_source == "stored_text"
+    assert fallback.quote_note is not None
+    assert "logo+blue@example.test" in fallback.quote_note
+
+    decoded_part = _eml_with_cid(html, "logo+blue@example.test")
+    quoted = _reply(tmp_path / "decoded", _fetch_returning(decoded_part))
+    assert quoted.quote_source == "original"
+    quotable = quotable_original_from_rfc822(decoded_part)
+    assert quotable is not None and quotable.rejection_reason is None
+    assert len(quotable.inline_parts) == 1
+    assert quotable.inline_parts[0].content_id == "logo+blue@example.test"
+
+
+def test_form_element_falls_back_instead_of_rewriting(tmp_path: Path) -> None:
+    styled_form = (
+        "<html><head><style>form.note{border:3px solid red}</style></head>"
+        '<body><form class="note"><p>Note</p></form></body></html>'
+    )
+    res_styled = _reply(
+        tmp_path / "styled", _fetch_returning(_original_eml(styled_form))
+    )
+    assert res_styled.quote_source == "stored_text"
+    assert res_styled.quote_note is not None and "<form>" in res_styled.quote_note
+
+    bare_form = "<html><body><form><p>x</p></form></body></html>"
+    res_bare = _reply(tmp_path / "bare", _fetch_returning(_original_eml(bare_form)))
+    assert res_bare.quote_source == "stored_text"
+    assert res_bare.quote_note is not None and "<form>" in res_bare.quote_note
+
+    gate_reason = verify_quoted_html("<form><p>x</p></form>", ())
+    assert gate_reason is not None and "<form>" in gate_reason
+
+
+def test_body_link_attributes_respect_stylesheet_cascade(tmp_path: Path) -> None:
+    # Covered by top-level `a` rule -> drop hint, keep original with no link rule.
+    covered = (
+        "<html><head><style>a {color:blue}</style></head>"
+        '<body link="red"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    res_covered = _reply(tmp_path / "covered", _fetch_returning(_original_eml(covered)))
+    assert res_covered.quote_source == "original"
+    assert (
+        "mailattic-quoted-body"
+        not in _draft(res_covered).get_body(preferencelist=("html",)).get_content()
+    )
+
+    # Non-covering rule -> cannot judge cascade -> fallback.
+    non_covering = (
+        "<html><head><style>.x a {color:blue}</style></head>"
+        '<body link="red"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    res_non_covering = _reply(
+        tmp_path / "non_covering", _fetch_returning(_original_eml(non_covering))
+    )
+    assert res_non_covering.quote_source == "stored_text"
+    assert res_non_covering.quote_note is not None
+    assert "link" in res_non_covering.quote_note.casefold()
+
+    # Typical Outlook shape -> covered, stays original with no generated link rule.
+    outlook = (
+        "<html><head><style>"
+        "a:link, span.MsoHyperlink {color:#0563C1}"
+        "a:visited, span.MsoHyperlinkFollowed {color:#954F72}"
+        "</style></head>"
+        '<body link="#0563C1" vlink="#954F72">'
+        '<p><a href="https://example.com">x</a></p></body></html>'
+    )
+    res_outlook = _reply(tmp_path / "outlook", _fetch_returning(_original_eml(outlook)))
+    assert res_outlook.quote_source == "original"
+    assert (
+        "mailattic-quoted-body"
+        not in _draft(res_outlook).get_body(preferencelist=("html",)).get_content()
+    )
+
+    # No <style> anywhere in render view -> scoped rule emitted as before.
+    no_style = (
+        '<html><body link="red">'
+        '<p><a href="https://example.com">x</a></p></body></html>'
+    )
+    res_no_style = _reply(
+        tmp_path / "no_style", _fetch_returning(_original_eml(no_style))
+    )
+    assert res_no_style.quote_source == "original"
+    assert (
+        "mailattic-quoted-body a:link{color:red}"
+        in _draft(res_no_style).get_body(preferencelist=("html",)).get_content()
+    )
+
+    # Covering rule only inside @media -> not top-level -> fallback.
+    in_media = (
+        "<html><head><style>@media screen { a {color:blue} }</style></head>"
+        '<body link="red"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    res_in_media = _reply(
+        tmp_path / "in_media", _fetch_returning(_original_eml(in_media))
+    )
+    assert res_in_media.quote_source == "stored_text"
+
+
+def test_html_and_body_attributes_are_merged_or_rejected(tmp_path: Path) -> None:
+    # class: union (body's classes first, then html's not already present).
+    both_classes = (
+        '<html class="theme"><head><style>.theme p{font-weight:bold}</style></head>'
+        '<body class="message"><p>Hi</p></body></html>'
+    )
+    quotable = quotable_original_from_rfc822(_original_eml(both_classes))
+    assert quotable is not None and quotable.rejection_reason is None
+    wrapper = BeautifulSoup(quotable.html_fragment, "html.parser").find("div")
+    assert wrapper is not None
+    assert wrapper.get("class") == ["message", "theme"]
+
+    # Different value on same-name attribute -> fallback.
+    diff_lang = '<html lang="en"><body lang="zh-TW"><p>Hi</p></body></html>'
+    res_diff = _reply(
+        tmp_path / "diff_lang", _fetch_returning(_original_eml(diff_lang))
+    )
+    assert res_diff.quote_source == "stored_text"
+    assert res_diff.quote_note is not None and "lang" in res_diff.quote_note
+
+    # Same value on same-name attribute -> original.
+    same_lang = '<html lang="en"><body lang="en"><p>Hi</p></body></html>'
+    res_same = _reply(
+        tmp_path / "same_lang", _fetch_returning(_original_eml(same_lang))
+    )
+    assert res_same.quote_source == "original"
+    quotable_same = quotable_original_from_rfc822(_original_eml(same_lang))
+    assert quotable_same is not None and quotable_same.rejection_reason is None
+    wrapper_same = BeautifulSoup(quotable_same.html_fragment, "html.parser").find("div")
+    assert wrapper_same is not None and wrapper_same.get("lang") == "en"
