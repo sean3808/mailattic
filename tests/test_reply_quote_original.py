@@ -28,7 +28,6 @@ from mailattic.outbound_commands import _handle_draft_reply
 from mailattic.reply_quote import (
     OriginalUnavailable,
     quotable_original_from_rfc822,
-    quote_notice_for_category,
     verify_quoted_html,
 )
 from tests.test_original_export import FakeImapClient, FakeImapConnection
@@ -280,18 +279,23 @@ def test_active_content_is_removed_and_everything_else_kept() -> None:
         "<!--[if mso]><button>Approve</button><![endif]-->",
     ],
 )
-def test_form_controls_fall_back_instead_of_disappearing(
+def test_form_controls_are_removed_and_still_quote_original(
     tmp_path: Path, control: str
 ) -> None:
-    # Sean ruling on #136: removing what the customer can see would quote
-    # something other than what they sent, so the quote falls back and says so.
     html = f"<html><body><p>Hi</p>{control}</body></html>"
 
     result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
 
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None and "form" in result.quote_note
-    assert result.quote_notice == quote_notice_for_category("unquotable")
+    assert result.quote_source == "original"
+    quoted_html = (
+        _draft(result)
+        .get_body(preferencelist=("html",))
+        .get_content()
+        .split("<hr>", 1)[1]
+    )
+    for tag in ("<input", "<button", "<select", "<textarea", "<form"):
+        assert tag not in quoted_html
+    assert "<p>Hi</p>" in quoted_html
 
 
 def test_form_inside_removed_active_content_does_not_break_sanitising() -> None:
@@ -328,7 +332,7 @@ def test_conditional_comment_inside_removed_object_does_not_break_drafting(
     assert "<p>Hi</p>" in quotable.html_fragment
 
 
-def test_styled_form_with_action_falls_back_instead_of_stripping_attrs() -> None:
+def test_styled_form_with_action_is_unwrapped_keeping_content() -> None:
     html = (
         '<html><body><form action="https://example.com/x" method="post" '
         'class="note" style="margin:0;color:#333"><p>Note</p></form></body></html>'
@@ -337,8 +341,10 @@ def test_styled_form_with_action_falls_back_instead_of_stripping_attrs() -> None
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
     assert quotable is not None
-    assert quotable.rejection_reason is not None
-    assert "<form>" in quotable.rejection_reason
+    assert quotable.rejection_reason is None
+    assert "<form" not in quotable.html_fragment
+    assert "action=" not in quotable.html_fragment
+    assert "<p>Note</p>" in quotable.html_fragment
 
 
 def test_hidden_conditional_inside_revealed_section_is_refused() -> None:
@@ -368,13 +374,15 @@ def _eml_with_two_parts_under_one_cid(second_payload: bytes) -> bytes:
     return msg.as_bytes()
 
 
-def test_two_different_images_under_one_content_id_fall_back(tmp_path: Path) -> None:
+def test_two_different_images_under_one_content_id_neither_attached(
+    tmp_path: Path,
+) -> None:
     eml = _eml_with_two_parts_under_one_cid(LOGO_PNG + b"different")
 
     result = _reply(tmp_path, _fetch_returning(eml))
 
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None and "logo@x" in result.quote_note
+    assert result.quote_source == "original"
+    assert not any(p.get("Content-ID") for p in _draft(result).walk())
 
 
 def test_the_same_image_repeated_under_one_content_id_still_quotes(
@@ -402,15 +410,21 @@ def test_the_same_image_repeated_under_one_content_id_still_quotes(
         '<html><body><div style="width:expression(1)"><p>Note</p></div></body></html>',
     ],
 )
-def test_active_styles_fall_back_instead_of_dropping_the_layout(
+def test_active_styles_are_removed_and_still_quote_original(
     tmp_path: Path, html: str
 ) -> None:
-    # Sean ruling on #136: dropping a style rule changes the original's layout.
     result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
 
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None and "active style rule" in result.quote_note
-    assert result.quote_notice == quote_notice_for_category("unquotable")
+    assert result.quote_source == "original"
+    quoted_html = (
+        _draft(result)
+        .get_body(preferencelist=("html",))
+        .get_content()
+        .split("<hr>", 1)[1]
+    )
+    assert "expression(" not in quoted_html
+    assert "@import" not in quoted_html
+    assert "javascript:" not in quoted_html
 
 
 def test_meta_refresh_is_removed_even_without_a_body() -> None:
@@ -458,7 +472,7 @@ def test_script_urls_split_by_tabs_or_controls_are_refused(attribute: str) -> No
     # before it reads the scheme, so these are still active links.
     html = f"<html><body><a {attribute}>x</a></body></html>"
 
-    assert verify_quoted_html(f"<a {attribute}>x</a>", ()) is not None
+    assert verify_quoted_html(f"<a {attribute}>x</a>") is not None
     quotable = quotable_original_from_rfc822(_original_eml(html))
     assert quotable is not None and quotable.rejection_reason is None
     wrapper = BeautifulSoup(quotable.html_fragment, "html.parser").find("a")
@@ -504,7 +518,9 @@ def test_head_conditional_comments_travel_with_the_head_styles() -> None:
     )
 
 
-def test_cid_inside_a_conditional_comment_must_resolve(tmp_path: Path) -> None:
+def test_cid_inside_a_conditional_comment_missing_part_quotes_original(
+    tmp_path: Path,
+) -> None:
     vml = (
         "<p><!--[if gte vml 1]><v:imagedata src='cid:vml@x'/><![endif]-->"
         '<img src="cid:logo@x"></p>'
@@ -513,8 +529,11 @@ def test_cid_inside_a_conditional_comment_must_resolve(tmp_path: Path) -> None:
 
     result = _reply(tmp_path, _fetch_returning(eml))
 
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None and "vml@x" in result.quote_note
+    assert result.quote_source == "original"
+    draft = _draft(result)
+    assert {str(p["Content-ID"]) for p in draft.walk() if p.get("Content-ID")} == {
+        "<logo@x>"
+    }
 
 
 def _eml_with_cid(html_body: str, content_id: str | None) -> bytes:
@@ -539,16 +558,6 @@ def test_cid_with_an_html_special_character_still_resolves(tmp_path: Path) -> No
     assert {str(p["Content-ID"]) for p in draft.walk() if p.get("Content-ID")} == {
         "<img&1@x>"
     }
-
-
-def test_unresolved_cid_falls_back_to_stored_text(tmp_path: Path) -> None:
-    eml = _eml_with_cid('<p><img src="cid:gone@x"></p>', None)
-
-    result = _reply(tmp_path, _fetch_returning(eml))
-
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None and "gone@x" in result.quote_note
-    assert "cid:" not in str(_quoted_soup(_draft(result)))
 
 
 def test_plain_only_original_has_nothing_to_quote_as_html() -> None:
@@ -632,7 +641,7 @@ def test_ordinary_comment_with_cid_does_not_cause_fallback(tmp_path: Path) -> No
     )
 
 
-def test_style_tag_import_and_expression_are_caught() -> None:
+def test_style_tag_import_and_expression_are_removed() -> None:
     html = (
         "<html><head>"
         "<style>@import url(https://evil.example/a.css);</style>"
@@ -644,14 +653,13 @@ def test_style_tag_import_and_expression_are_caught() -> None:
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
     assert quotable is not None
-    assert quotable.rejection_reason is not None
-    assert "active style rule" in quotable.rejection_reason
+    assert quotable.rejection_reason is None
+    assert "@import" not in quotable.html_fragment
+    assert "expression(" not in quotable.html_fragment
+    assert "p{color:blue}" in quotable.html_fragment
+    assert verify_quoted_html("<style>@import 'x.css';</style><p>Hi</p>") is not None
     assert (
-        verify_quoted_html("<style>@import 'x.css';</style><p>Hi</p>", ()) is not None
-    )
-    assert (
-        verify_quoted_html("<style>p{width:expression(1)}</style><p>Hi</p>", ())
-        is not None
+        verify_quoted_html("<style>p{width:expression(1)}</style><p>Hi</p>") is not None
     )
 
 
@@ -669,12 +677,12 @@ def test_style_tag_import_and_expression_are_caught() -> None:
 )
 def test_css_escapes_and_comments_do_not_hide_active_style(css: str) -> None:
     # A renderer decodes CSS escapes and drops comments before reading the rule.
-    assert verify_quoted_html(f"<style>{css}</style><p>Hi</p>", ()) is not None
-    assert verify_quoted_html(f'<p style="{css}">Hi</p>', ()) is not None
+    assert verify_quoted_html(f"<style>{css}</style><p>Hi</p>") is not None
+    assert verify_quoted_html(f'<p style="{css}">Hi</p>') is not None
     html = f"<html><head><style>{css}</style></head><body><p>Hi</p></body></html>"
     quotable = quotable_original_from_rfc822(_original_eml(html))
-    assert quotable is not None and quotable.rejection_reason is not None
-    assert "active style rule" in quotable.rejection_reason
+    assert quotable is not None and quotable.rejection_reason is None
+    assert "<style>" not in quotable.html_fragment
 
 
 def test_word_vml_behavior_rule_and_escaped_selector_are_kept() -> None:
@@ -688,7 +696,7 @@ def test_word_vml_behavior_rule_and_escaped_selector_are_kept() -> None:
     assert css in quotable.html_fragment
 
 
-def test_escaped_cid_in_css_must_resolve(tmp_path: Path) -> None:
+def test_escaped_cid_in_css_with_missing_part_quotes_original(tmp_path: Path) -> None:
     html = (
         r'<html><body><p style="background:url(c\69 d:bg@example.com)">'
         "x</p></body></html>"
@@ -696,28 +704,7 @@ def test_escaped_cid_in_css_must_resolve(tmp_path: Path) -> None:
 
     result = _reply(tmp_path, _fetch_returning(_eml_with_cid(html, None)))
 
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None and "bg@example.com" in result.quote_note
-
-
-@pytest.mark.parametrize(
-    "html",
-    [
-        # A gateway disclaimer after </body> or after </html>.
-        "<html><body><p>First</p></body><p>Second</p></html>",
-        "<html><body><p>First</p></body></html><p>Disclaimer</p>",
-        # Content between </head> and <body>, and before <html>.
-        (
-            "Lead<html><head><style>p{}</style></head><p>Pre</p><body><p>B</p></body>"
-            "</html>"
-        ),
-    ],
-)
-def test_visible_content_outside_body_falls_back(html: str) -> None:
-    quotable = quotable_original_from_rfc822(_original_eml(html))
-
-    assert quotable is not None and quotable.rejection_reason is not None
-    assert "outside its <body>" in quotable.rejection_reason
+    assert result.quote_source == "original"
 
 
 def test_document_wrappers_become_divs_and_only_doctype_and_title_drop() -> None:
@@ -802,21 +789,20 @@ def test_body_presentation_travels_with_the_quote() -> None:
         "word-wrap:break-word",
     ):
         assert kept in style
-    rules = soup.find("style")
-    assert rules is not None
-    assert "a:link{color:#0563C1}" in rules.get_text()
-    assert "a:visited{color:#954F72}" in rules.get_text()
+    assert "link" not in wrapper.attrs
+    assert "vlink" not in wrapper.attrs
 
 
 def test_body_attribute_values_cannot_break_out_of_css() -> None:
-    # Non-standard bgcolor/link colour values fall back rather than entering CSS.
+    # Non-standard bgcolor/link colour values are ignored (never injected into CSS).
     bad_colors = (
         '<html><body bgcolor="red;background:url(https://example.com/x)"'
         ' link="red}*{color:red"><p>Hi</p></body></html>'
     )
-    rejected = quotable_original_from_rfc822(_original_eml(bad_colors))
-    assert rejected is not None and rejected.rejection_reason is not None
-    assert "legacy HTML colour" in rejected.rejection_reason
+    quotable_bad = quotable_original_from_rfc822(_original_eml(bad_colors))
+    assert quotable_bad is not None and quotable_bad.rejection_reason is None
+    assert "background:url" not in quotable_bad.html_fragment
+    assert "color:red" not in quotable_bad.html_fragment
 
     # background URL is percent-encoded so quotes/parens cannot break out of url("...").
     html = (
@@ -845,20 +831,20 @@ def test_outlook_xml_namespace_declaration_is_kept() -> None:
 
     assert quotable is not None and quotable.rejection_reason is None
     assert "<?xml:namespace prefix" in quotable.html_fragment
-    assert verify_quoted_html("<?php echo 1 ?><p>Hi</p>", ()) is not None
+    assert verify_quoted_html("<?php echo 1 ?><p>Hi</p>") is not None
 
 
 def test_gate_rejects_unclosed_nested_and_unknown_declarations(
     tmp_path: Path,
 ) -> None:
-    assert verify_quoted_html("<!--[if mso]><p>unclosed", ()) is not None
+    assert verify_quoted_html("<!--[if mso]><p>unclosed") is not None
     assert (
         verify_quoted_html(
-            "<!--[if mso]><!--[if gte mso 9]><p>x</p><![endif]--><![endif]-->", ()
+            "<!--[if mso]><!--[if gte mso 9]><p>x</p><![endif]--><![endif]-->"
         )
         is not None
     )
-    assert verify_quoted_html("<!unknown foo><p>Hi</p>", ()) is not None
+    assert verify_quoted_html("<!unknown foo><p>Hi</p>") is not None
 
     eml = _eml_with_cid("<!--[if mso]><p>unclosed", None)
     result = _reply(tmp_path, _fetch_returning(eml))
@@ -908,16 +894,6 @@ def test_matching_cid_in_link_href_still_attaches_part(tmp_path: Path) -> None:
     assert {str(p["Content-ID"]) for p in draft.walk() if p.get("Content-ID")} == {
         "<doc@example.com>"
     }
-
-
-def test_unresolved_cid_in_non_href_attribute_still_falls_back(tmp_path: Path) -> None:
-    html = '<html><body><p><a o:href="cid:missing@example.com">x</a></p></body></html>'
-    eml = _eml_with_cid(html, None)
-
-    result = _reply(tmp_path, _fetch_returning(eml))
-
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None and "missing@example.com" in result.quote_note
 
 
 @pytest.mark.parametrize(
@@ -970,7 +946,7 @@ def test_active_content_between_hybrid_markers_is_removed() -> None:
     ],
 )
 def test_gate_rejects_malformed_or_nested_hybrid_conditionals(bad_html: str) -> None:
-    assert verify_quoted_html(bad_html, ()) is not None
+    assert verify_quoted_html(bad_html) is not None
 
 
 def test_cli_reports_the_quote_source(
@@ -1109,10 +1085,10 @@ def test_cid_urls_are_percent_decoded_before_matching(tmp_path: Path) -> None:
     html = '<p><img src="cid:logo%2Bblue@example.test"></p>'
 
     undecoded_only = _eml_with_cid(html, "logo%2Bblue@example.test")
-    fallback = _reply(tmp_path / "undecoded", _fetch_returning(undecoded_only))
-    assert fallback.quote_source == "stored_text"
-    assert fallback.quote_note is not None
-    assert "logo+blue@example.test" in fallback.quote_note
+    res_undecoded = _reply(tmp_path / "undecoded", _fetch_returning(undecoded_only))
+    assert res_undecoded.quote_source == "original"
+    quotable_undecoded = quotable_original_from_rfc822(undecoded_only)
+    assert quotable_undecoded is not None and quotable_undecoded.inline_parts == ()
 
     decoded_part = _eml_with_cid(html, "logo+blue@example.test")
     quoted = _reply(tmp_path / "decoded", _fetch_returning(decoded_part))
@@ -1123,7 +1099,7 @@ def test_cid_urls_are_percent_decoded_before_matching(tmp_path: Path) -> None:
     assert quotable.inline_parts[0].content_id == "logo+blue@example.test"
 
 
-def test_form_element_falls_back_instead_of_rewriting(tmp_path: Path) -> None:
+def test_form_element_is_unwrapped_keeping_content(tmp_path: Path) -> None:
     styled_form = (
         "<html><head><style>form.note{border:3px solid red}</style></head>"
         '<body><form class="note"><p>Note</p></form></body></html>'
@@ -1131,82 +1107,20 @@ def test_form_element_falls_back_instead_of_rewriting(tmp_path: Path) -> None:
     res_styled = _reply(
         tmp_path / "styled", _fetch_returning(_original_eml(styled_form))
     )
-    assert res_styled.quote_source == "stored_text"
-    assert res_styled.quote_note is not None and "<form>" in res_styled.quote_note
+    assert res_styled.quote_source == "original"
+    styled_html = _draft(res_styled).get_body(preferencelist=("html",)).get_content()
+    assert "<form" not in styled_html.split("<hr>", 1)[1]
+    assert "<p>Note</p>" in styled_html
 
     bare_form = "<html><body><form><p>x</p></form></body></html>"
     res_bare = _reply(tmp_path / "bare", _fetch_returning(_original_eml(bare_form)))
-    assert res_bare.quote_source == "stored_text"
-    assert res_bare.quote_note is not None and "<form>" in res_bare.quote_note
+    assert res_bare.quote_source == "original"
+    bare_html = _draft(res_bare).get_body(preferencelist=("html",)).get_content()
+    assert "<form" not in bare_html.split("<hr>", 1)[1]
+    assert "<p>x</p>" in bare_html
 
-    gate_reason = verify_quoted_html("<form><p>x</p></form>", ())
+    gate_reason = verify_quoted_html("<form><p>x</p></form>")
     assert gate_reason is not None and "<form>" in gate_reason
-
-
-def test_body_link_attributes_respect_stylesheet_cascade(tmp_path: Path) -> None:
-    # Covered by top-level `a` rule -> drop hint, keep original with no link rule.
-    covered = (
-        "<html><head><style>a {color:blue}</style></head>"
-        '<body link="red"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    res_covered = _reply(tmp_path / "covered", _fetch_returning(_original_eml(covered)))
-    assert res_covered.quote_source == "original"
-    assert (
-        "mailattic-quoted-body"
-        not in _draft(res_covered).get_body(preferencelist=("html",)).get_content()
-    )
-
-    # Non-covering rule -> cannot judge cascade -> fallback.
-    non_covering = (
-        "<html><head><style>.x a {color:blue}</style></head>"
-        '<body link="red"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    res_non_covering = _reply(
-        tmp_path / "non_covering", _fetch_returning(_original_eml(non_covering))
-    )
-    assert res_non_covering.quote_source == "stored_text"
-    assert res_non_covering.quote_note is not None
-    assert "link" in res_non_covering.quote_note.casefold()
-
-    # Typical Outlook shape -> covered, stays original with no generated link rule.
-    outlook = (
-        "<html><head><style>"
-        "a:link, span.MsoHyperlink {color:#0563C1}"
-        "a:visited, span.MsoHyperlinkFollowed {color:#954F72}"
-        "</style></head>"
-        '<body link="#0563C1" vlink="#954F72">'
-        '<p><a href="https://example.com">x</a></p></body></html>'
-    )
-    res_outlook = _reply(tmp_path / "outlook", _fetch_returning(_original_eml(outlook)))
-    assert res_outlook.quote_source == "original"
-    assert (
-        "mailattic-quoted-body"
-        not in _draft(res_outlook).get_body(preferencelist=("html",)).get_content()
-    )
-
-    # No <style> anywhere in render view -> scoped rule emitted as before.
-    no_style = (
-        '<html><body link="red">'
-        '<p><a href="https://example.com">x</a></p></body></html>'
-    )
-    res_no_style = _reply(
-        tmp_path / "no_style", _fetch_returning(_original_eml(no_style))
-    )
-    assert res_no_style.quote_source == "original"
-    assert (
-        "mailattic-quoted-body a:link{color:red}"
-        in _draft(res_no_style).get_body(preferencelist=("html",)).get_content()
-    )
-
-    # Covering rule only inside @media -> not top-level -> fallback.
-    in_media = (
-        "<html><head><style>@media screen { a {color:blue} }</style></head>"
-        '<body link="red"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    res_in_media = _reply(
-        tmp_path / "in_media", _fetch_returning(_original_eml(in_media))
-    )
-    assert res_in_media.quote_source == "stored_text"
 
 
 def test_html_and_body_attributes_keep_nested_divs(tmp_path: Path) -> None:
@@ -1236,97 +1150,6 @@ def test_html_and_body_attributes_keep_nested_divs(tmp_path: Path) -> None:
     assert inner_diff is not None and inner_diff.get("lang") == "zh-TW"
 
 
-def test_modern_outlook_link_hints_and_non_competing_rules(tmp_path: Path) -> None:
-    outlook_style = (
-        "<!--\r\n"
-        "/* Font Definitions */\r\n"
-        '@font-face\r\n\t{font-family:"\\65B0\\7D30\\660E\\9AD4";}\r\n'
-        "a:link, span.MsoHyperlink\r\n\t{mso-style-priority:99;color:#467886;}\r\n"
-        "span.EmailStyle19\r\n\t{color:windowtext;}\r\n"
-        "-->"
-    )
-    modern_outlook = (
-        f"<html><head><style>{outlook_style}</style></head>"
-        '<body link="#467886" vlink="#96607D">'
-        '<p><a href="https://example.com">x</a></p></body></html>'
-    )
-    res_modern = _reply(
-        tmp_path / "modern", _fetch_returning(_original_eml(modern_outlook))
-    )
-    assert res_modern.quote_source == "original"
-    modern_html = _draft(res_modern).get_body(preferencelist=("html",)).get_content()
-    assert "mailattic-quoted-body a:visited{color:#96607D}" in modern_html
-    assert "a:link" not in modern_html.split("mailattic-quoted-body a:visited")[0][-40:]
-    assert "mailattic-quoted-body a:link" not in modern_html
-
-    # Extra .x {color:red} with <a class="x"> -> competes for visited -> fallback.
-    with_class_rule = modern_outlook.replace(
-        "-->", "a:link, span.MsoHyperlink {color:#467886;} .x {color:red}\r\n-->"
-    ).replace(
-        '<a href="https://example.com">', '<a class="x" href="https://example.com">'
-    )
-    res_class = _reply(
-        tmp_path / "with_class", _fetch_returning(_original_eml(with_class_rule))
-    )
-    assert res_class.quote_source == "stored_text"
-
-    # Extra a:link.y {color:red} -> outside closed selector grammar -> fallback.
-    with_link_y = modern_outlook.replace("-->", "a:link.y {color:red}\r\n-->")
-    res_link_y = _reply(
-        tmp_path / "with_link_y", _fetch_returning(_original_eml(with_link_y))
-    )
-    assert res_link_y.quote_source == "stored_text"
-
-    # Extra .x {color:red} inside @media -> could compete -> fallback.
-    with_media_rule = modern_outlook.replace(
-        "-->", "@media screen { .x {color:red} }\r\n-->"
-    )
-    res_media = _reply(
-        tmp_path / "with_media", _fetch_returning(_original_eml(with_media_rule))
-    )
-    assert res_media.quote_source == "stored_text"
-
-    # First rule right after <!-- covers both link and vlink -> no scoped rules.
-    cdo_first = (
-        "<html><head><style><!--\r\na:link, a:visited {color:#123456}\r\n-->"
-        "</style></head>"
-        '<body link="#467886" vlink="#96607D">'
-        '<p><a href="https://example.com">x</a></p></body></html>'
-    )
-    res_cdo = _reply(tmp_path / "cdo_first", _fetch_returning(_original_eml(cdo_first)))
-    assert res_cdo.quote_source == "original"
-    assert (
-        "mailattic-quoted-body"
-        not in _draft(res_cdo).get_body(preferencelist=("html",)).get_content()
-    )
-
-
-def test_style_with_media_attribute_falls_back_when_link_hint_present(
-    tmp_path: Path,
-) -> None:
-    html = (
-        '<html><head><style media="print">a{color:red}</style></head>'
-        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
-
-
-def test_style_with_all_property_falls_back_when_link_hint_present(
-    tmp_path: Path,
-) -> None:
-    html = (
-        "<html><head><style>a{all:initial}</style></head>"
-        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
-
-
 def test_html_and_body_wrappers_stay_nested_as_divs(tmp_path: Path) -> None:
     html = (
         '<html class="outer"><head><style>.outer .inner p{color:red}</style></head>'
@@ -1344,34 +1167,7 @@ def test_html_and_body_wrappers_stay_nested_as_divs(tmp_path: Path) -> None:
     assert inner.find("p") is not None
 
 
-def test_non_canonical_cid_in_img_src_falls_back(tmp_path: Path) -> None:
-    html = '<html><body><img src="c&#9;id:logo@example.test"></body></html>'
-    eml = _eml_with_cid(html, "logo@example.test")
-    result = _reply(tmp_path, _fetch_returning(eml))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert (
-        "inline-image reference in a form mail clients read differently"
-        in result.quote_note
-    )
-
-
-def test_non_canonical_cid_in_css_url_falls_back(tmp_path: Path) -> None:
-    html = (
-        r'<html><body><p style="background:url(c\9 id:logo@example.test)">x</p>'
-        "</body></html>"
-    )
-    eml = _eml_with_cid(html, "logo@example.test")
-    result = _reply(tmp_path, _fetch_returning(eml))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert (
-        "inline-image reference in a form mail clients read differently"
-        in result.quote_note
-    )
-
-
-def test_style_type_text_css_passes_allowlist(tmp_path: Path) -> None:
+def test_style_type_text_css_quotes_original(tmp_path: Path) -> None:
     html = (
         '<html><head><style type="TEXT/CSS">p{color:black}</style></head>'
         '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
@@ -1380,59 +1176,7 @@ def test_style_type_text_css_passes_allowlist(tmp_path: Path) -> None:
     assert result.quote_source == "original"
 
 
-def test_class_selector_without_matching_anchor_passes_with_vlink(
-    tmp_path: Path,
-) -> None:
-    html = (
-        "<html><head><style>.MsoChpDefault{font-size:10pt}</style></head>"
-        '<body vlink="purple"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "original"
-
-
-def test_class_selector_with_matching_anchor_falls_back_with_vlink(
-    tmp_path: Path,
-) -> None:
-    html = (
-        "<html><head><style>.MsoChpDefault{font-size:10pt}</style></head>"
-        '<body vlink="purple">'
-        '<p><a class="MsoChpDefault" href="https://example.com">x</a></p>'
-        "</body></html>"
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
-
-
-def test_backslash_outside_string_falls_back_when_link_hint_present(
-    tmp_path: Path,
-) -> None:
-    html = (
-        r"<html><head><style>a\:link{color:red}</style></head>"
-        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
-
-
-def test_important_in_non_competing_rule_falls_back_when_link_hint_present(
-    tmp_path: Path,
-) -> None:
-    html = (
-        "<html><head><style>p{color:black !important}</style></head>"
-        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
-
-
-def test_outlook_vml_conditional_style_block_passes_with_link_hints(
+def test_outlook_vml_conditional_style_block_quotes_original(
     tmp_path: Path,
 ) -> None:
     vml_style = (
@@ -1458,9 +1202,6 @@ def test_outlook_vml_conditional_style_block_passes_with_link_hints(
     )
     result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
     assert result.quote_source == "original"
-    quoted_html = _draft(result).get_body(preferencelist=("html",)).get_content()
-    assert "mailattic-quoted-body a:visited{color:#96607D}" in quoted_html
-    assert "mailattic-quoted-body a:link" not in quoted_html
 
 
 def test_double_dot_selector_rule_is_dropped_and_passes(tmp_path: Path) -> None:
@@ -1475,40 +1216,6 @@ def test_double_dot_selector_rule_is_dropped_and_passes(tmp_path: Path) -> None:
     assert result.quote_source == "original"
 
 
-def test_double_dot_selector_drops_whole_rule_including_trailing_a(
-    tmp_path: Path,
-) -> None:
-    html = (
-        "<html><head><style>..x a {color:red}</style></head>"
-        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "original"
-    quoted_html = _draft(result).get_body(preferencelist=("html",)).get_content()
-    assert "mailattic-quoted-body a:link{color:green}" in quoted_html
-
-
-def test_non_wildcard_colon_escape_falls_back_when_link_hint_present(
-    tmp_path: Path,
-) -> None:
-    html = (
-        r"<html><head><style>x\:y {color:red}</style></head>"
-        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
-
-
-def test_style_targeting_div_falls_back_when_wrapper_created(tmp_path: Path) -> None:
-    html = "<style>div>p{display:none}</style><body><p>Visible</p></body>"
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "div" in result.quote_note
-
-
 def test_outlook_div_with_excluding_class_passes(tmp_path: Path) -> None:
     html = (
         "<html><head><style>div.WordSection1{page:WordSection1}</style></head>"
@@ -1518,117 +1225,10 @@ def test_outlook_div_with_excluding_class_passes(tmp_path: Path) -> None:
     assert result.quote_source == "original"
 
 
-def test_style_targeting_div_inside_media_falls_back(tmp_path: Path) -> None:
-    html = (
-        "<html><head><style>@media screen{div>p{display:none}}</style></head>"
-        "<body><p>x</p></body></html>"
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-
-
-def test_style_with_of_type_pseudo_falls_back_when_wrapper_created(
-    tmp_path: Path,
-) -> None:
-    html = (
-        "<html><head><style>p:first-of-type{color:red}</style></head>"
-        "<body><p>x</p></body></html>"
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-
-
-def test_style_targeting_div_matching_wrapper_class_falls_back(
-    tmp_path: Path,
-) -> None:
-    html = (
-        "<html><head><style>div.x>p{color:red}</style></head>"
-        '<body class="x"><p>x</p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-
-
 def test_fragment_without_wrappers_allows_div_selector(tmp_path: Path) -> None:
     html = "<style>div>p{display:none}</style><div><p>x</p></div>"
     result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
     assert result.quote_source == "original"
-
-
-def test_invalid_color_value_does_not_cover_link_hint(tmp_path: Path) -> None:
-    html = (
-        "<html><head><style>a:link{color:bogus}</style></head>"
-        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-
-
-def test_legacy_body_color_value_falls_back(tmp_path: Path) -> None:
-    html = '<html><body bgcolor="ff0000"><p>x</p></body></html>'
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "legacy HTML colour" in result.quote_note
-
-
-def test_duplicate_non_canonical_cid_in_css_falls_back(tmp_path: Path) -> None:
-    html = (
-        r'<html><body><p style="background:url(&quot;cid:logo@x&quot;),'
-        r'url(&quot;c\9 id:logo@x&quot;)">x</p></body></html>'
-    )
-    eml = _eml_with_cid(html, "logo@x")
-    result = _reply(tmp_path, _fetch_returning(eml))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert (
-        "inline-image reference in a form mail clients read differently"
-        in result.quote_note
-    )
-
-
-def test_duplicate_non_canonical_cid_in_attr_falls_back(tmp_path: Path) -> None:
-    html = '<html><body><img srcset="cid:a@x 1x, c&#9;id:a@x 2x"></body></html>'
-    eml = _eml_with_cid(html, "a@x")
-    result = _reply(tmp_path, _fetch_returning(eml))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert (
-        "inline-image reference in a form mail clients read differently"
-        in result.quote_note
-    )
-
-
-def test_tab_inside_cid_id_falls_back(tmp_path: Path) -> None:
-    html = '<html><body><img src="cid:lo&#9;go@x"></body></html>'
-    eml = _eml_with_cid(html, "logo@x")
-    result = _reply(tmp_path, _fetch_returning(eml))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert (
-        "inline-image reference in a form mail clients read differently"
-        in result.quote_note
-    )
-
-
-def test_body_text_hint_with_matching_class_rule_falls_back(tmp_path: Path) -> None:
-    html = (
-        "<html><head><style>.theme{color:blue}</style></head>"
-        '<body class="theme" text="red"><p>x</p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
-
-
-def test_body_text_hint_with_body_rule_falls_back(tmp_path: Path) -> None:
-    html = (
-        "<html><head><style>body{color:blue}</style></head>"
-        '<body text="red"><p>x</p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
 
 
 def test_outlook_live_style_with_bgcolor_and_link_hints_passes(
@@ -1646,7 +1246,6 @@ def test_outlook_live_style_with_bgcolor_and_link_hints_passes(
     assert result.quote_source == "original"
     quoted_html = _draft(result).get_body(preferencelist=("html",)).get_content()
     assert "background-color:white" in quoted_html
-    assert "mailattic-quoted-body a:visited{color:#96607D}" in quoted_html
 
 
 def test_body_text_hint_with_unmatched_class_rule_passes(tmp_path: Path) -> None:
@@ -1658,50 +1257,6 @@ def test_body_text_hint_with_unmatched_class_rule_passes(tmp_path: Path) -> None
     assert result.quote_source == "original"
 
 
-def test_body_bgcolor_hint_with_media_rule_falls_back(tmp_path: Path) -> None:
-    html = (
-        "<html><head><style>@media screen{p{color:blue}}</style></head>"
-        '<body bgcolor="white"><p>x</p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-
-
-def test_original_using_reserved_quote_class_falls_back(tmp_path: Path) -> None:
-    html = (
-        "<html><head><style>.mailattic-quoted-body > p{display:none}</style></head>"
-        '<body link="green"><p>x</p></body></html>'
-    )
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "reserved class name" in result.quote_note
-
-
-def test_cid_with_closing_paren_in_img_src_falls_back(tmp_path: Path) -> None:
-    html = '<html><body><img src="cid:logo@x)trailer"></body></html>'
-    eml = _eml_with_cid(html, "logo@x")
-    result = _reply(tmp_path, _fetch_returning(eml))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert (
-        "inline-image reference in a form mail clients read differently"
-        in result.quote_note
-    )
-
-
-def test_cid_with_opening_paren_in_img_src_falls_back(tmp_path: Path) -> None:
-    html = '<html><body><img src="cid:lo(go@x"></body></html>'
-    eml = _eml_with_cid(html, "lo(go@x")
-    result = _reply(tmp_path, _fetch_returning(eml))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert (
-        "inline-image reference in a form mail clients read differently"
-        in result.quote_note
-    )
-
-
 def test_normal_unquoted_and_quoted_cid_in_css_pass(tmp_path: Path) -> None:
     html = (
         '<html><body><p style="background:url(cid:logo@x)">a</p>'
@@ -1710,76 +1265,6 @@ def test_normal_unquoted_and_quoted_cid_in_css_pass(tmp_path: Path) -> None:
     eml = _eml_with_cid(html, "logo@x")
     result = _reply(tmp_path, _fetch_returning(eml))
     assert result.quote_source == "original"
-
-
-@pytest.mark.parametrize(
-    "css",
-    [
-        ":is(div){display:none}",
-        ":where(div) p{display:none}",
-        "p:not(.x){display:none}",
-        ":root{color:red}",
-    ],
-)
-def test_functional_pseudo_or_root_in_style_falls_back_with_wrapper(
-    tmp_path: Path, css: str
-) -> None:
-    html = f"<html><head><style>{css}</style></head><body><p>x</p></body></html>"
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "div" in result.quote_note
-
-
-def test_css_comment_inside_quoted_cid_is_not_stripped(tmp_path: Path) -> None:
-    html = (
-        '<html><body><p style="background:url(&quot;cid:pic@x/*x*/&quot;)">x</p>'
-        "</body></html>"
-    )
-    eml = _eml_with_cid(html, "pic@x")
-    result = _reply(tmp_path, _fetch_returning(eml))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "pic@x/*x*/" in result.quote_note
-
-    ok_html = (
-        '<html><body><p style="background:url(&quot;cid:pic@x&quot;)/*c*/">x</p>'
-        "</body></html>"
-    )
-    ok_result = _reply(
-        tmp_path / "ok", _fetch_returning(_eml_with_cid(ok_html, "pic@x"))
-    )
-    assert ok_result.quote_source == "original"
-
-
-def test_unicode_nbsp_is_not_css_or_html_whitespace(tmp_path: Path) -> None:
-    css_nbsp = (
-        "<html><head><style>a{color:\u00a0red}</style></head>"
-        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
-    )
-    res_css = _reply(tmp_path / "css", _fetch_returning(_original_eml(css_nbsp)))
-    assert res_css.quote_source == "stored_text"
-
-    html_nbsp = '<html><body bgcolor="\u00a0#ff0000"><p>x</p></body></html>'
-    res_html = _reply(tmp_path / "html", _fetch_returning(_original_eml(html_nbsp)))
-    assert res_html.quote_source == "stored_text"
-
-
-@pytest.mark.parametrize(
-    "html",
-    [
-        "<body link=green></body><a href=x>t</a>",
-        "<html><body><p>x</p></body></html><p>disclaimer</p>",
-        "<html><body><p>a</p></body><body><p>b</p></body></html>",
-    ],
-)
-def test_content_outside_body_or_multiple_bodies_falls_back(
-    tmp_path: Path, html: str
-) -> None:
-    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
-    assert result.quote_source == "stored_text"
-    assert result.quote_note is not None
-    assert "outside" in result.quote_note or "<body>" in result.quote_note
 
 
 def test_head_movable_tag_and_trailing_comments_outside_body_pass(
@@ -1793,43 +1278,162 @@ def test_head_movable_tag_and_trailing_comments_outside_body_pass(
     assert result.quote_source == "original"
 
 
-def test_non_image_or_svg_cid_parts_fall_back(tmp_path: Path) -> None:
-    pdf_msg = EmailMessage()
-    pdf_msg["Subject"] = "Original"
-    pdf_msg["From"] = "customer@example.com"
-    pdf_msg["To"] = "me@example.com"
-    pdf_msg.set_content("plain")
-    pdf_msg.add_alternative(
-        '<html><body><a href="cid:doc@x">doc</a></body></html>', subtype="html"
-    )
-    pdf_html = pdf_msg.get_body(preferencelist=("html",))
-    assert pdf_html is not None
-    pdf_html.add_related(
-        b"%PDF-1.4", maintype="application", subtype="pdf", cid="<doc@x>"
-    )
-    res_pdf = _reply(tmp_path / "pdf", _fetch_returning(pdf_msg.as_bytes()))
-    assert res_pdf.quote_source == "stored_text"
-    assert res_pdf.quote_note is not None
-    assert "attached file" in res_pdf.quote_note
-    assert not any(
-        p.get_content_type() == "application/pdf" for p in _draft(res_pdf).walk()
-    )
+# --- Route 4: best-effort quote + safety cleanup ---
 
-    svg_msg = EmailMessage()
-    svg_msg["Subject"] = "Original"
-    svg_msg["From"] = "customer@example.com"
-    svg_msg["To"] = "me@example.com"
-    svg_msg.set_content("plain")
-    svg_msg.add_alternative(
-        '<html><body><img src="cid:i@x"></body></html>', subtype="html"
+
+def test_route4_style_rule_with_body_link_hint_quotes_original(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>a{color:red}</style></head>"
+        '<body link="green"><p><a href="https://example.test/">link</a></p></body></html>'
     )
-    svg_html = svg_msg.get_body(preferencelist=("html",))
-    assert svg_html is not None
-    svg_html.add_related(
-        b"<svg xmlns='http://www.w3.org/2000/svg'/>",
-        maintype="image",
-        subtype="svg+xml",
-        cid="<i@x>",
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    draft_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    assert "a{color:red}" in draft_html
+    assert "https://example.test/" in draft_html
+
+
+def test_route4_media_important_and_all_initial_styles_preserved(
+    tmp_path: Path,
+) -> None:
+    html = (
+        '<html><head><style media="print">p{color:black}</style>'
+        "<style>@media screen{p{color:blue!important;all:initial}}</style></head>"
+        "<body><p>Hello</p></body></html>"
     )
-    res_svg = _reply(tmp_path / "svg", _fetch_returning(svg_msg.as_bytes()))
-    assert res_svg.quote_source == "stored_text"
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    draft_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    assert 'media="print"' in draft_html
+    assert "@media screen{p{color:blue!important;all:initial}}" in draft_html
+
+
+def test_route4_missing_cid_image_quotes_original_as_written(
+    tmp_path: Path,
+) -> None:
+    html = '<html><body><img src="cid:missing@example.test" alt="x"></body></html>'
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    draft = _draft(result)
+    draft_html = draft.get_body(preferencelist=("html",)).get_content()
+    assert 'src="cid:missing@example.test"' in draft_html
+    assert not any(p.get("Content-ID") for p in draft.walk())
+
+
+def test_route4_link_cid_to_pdf_quotes_original_without_attaching_pdf(
+    tmp_path: Path,
+) -> None:
+    msg = EmailMessage()
+    msg["Subject"] = "Original"
+    msg["From"] = "customer@example.test"
+    msg["To"] = OWN
+    msg["Message-ID"] = SEEDED_MESSAGE_ID
+    msg.set_content("plain")
+    msg.add_alternative(
+        '<html><body><a href="cid:doc@example.test">doc</a></body></html>',
+        subtype="html",
+    )
+    html_part = msg.get_body(preferencelist=("html",))
+    assert html_part is not None
+    html_part.add_related(
+        b"%PDF-1.4", maintype="application", subtype="pdf", cid="<doc@example.test>"
+    )
+    result = _reply(tmp_path, _fetch_returning(msg.as_bytes()))
+    assert result.quote_source == "original"
+    draft = _draft(result)
+    draft_html = draft.get_body(preferencelist=("html",)).get_content()
+    assert 'href="cid:doc@example.test"' in draft_html
+    assert not any(p.get_content_type() == "application/pdf" for p in draft.walk())
+
+
+def test_route4_tab_in_cid_scheme_still_attaches_image(tmp_path: Path) -> None:
+    html = '<html><body><img src="c&#9;id:logo@example.test"></body></html>'
+    eml = _eml_with_cid(html, "logo@example.test")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "original"
+    draft = _draft(result)
+    cids = [str(p.get("Content-ID", "")) for p in draft.walk() if p.get("Content-ID")]
+    assert any("logo@example.test" in cid for cid in cids)
+
+
+def test_route4_outside_body_and_reserved_class_quote_original(
+    tmp_path: Path,
+) -> None:
+    html = (
+        '<html><body><p class="mailattic-quoted-body">inside</p></body>'
+        "<p>outside</p></html>"
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    draft_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    assert "inside" in draft_html
+    assert "outside" in draft_html
+
+
+def test_route4_form_unwrapped_and_controls_removed_keeping_text(
+    tmp_path: Path,
+) -> None:
+    html = (
+        '<html><body><form action="https://x.example.test/">'
+        '<input name="q"><button>Go</button> visible text</form></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    draft_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    quoted_part = draft_html.split("<hr>", 1)[1]
+    assert "<form" not in quoted_part
+    assert "<input" not in quoted_part
+    assert "<button" not in quoted_part
+    assert "action=" not in quoted_part
+    assert "visible text" in quoted_part
+
+
+def test_route4_active_css_removed_from_style_attr_and_tag(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>p{width:expression(1)}</style></head>"
+        '<body><p style="background:url(javascript:alert(1))">Hi</p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    draft_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    quoted_part = draft_html.split("<hr>", 1)[1]
+    assert "expression(" not in quoted_part
+    assert "javascript:" not in quoted_part
+    assert "Hi" in quoted_part
+
+
+def test_route4_safety_removes_scripts_and_unclosed_cond_falls_back(
+    tmp_path: Path,
+) -> None:
+    safe_html = (
+        "<html><body><script>alert(1)</script>"
+        '<p onclick="x()"><a href="javascript:y()">click</a></p></body></html>'
+    )
+    res_safe = _reply(tmp_path / "safe", _fetch_returning(_original_eml(safe_html)))
+    assert res_safe.quote_source == "original"
+    quoted_part = (
+        _draft(res_safe)
+        .get_body(preferencelist=("html",))
+        .get_content()
+        .split("<hr>", 1)[1]
+    )
+    assert "<script" not in quoted_part
+    assert "onclick" not in quoted_part
+    assert "javascript:" not in quoted_part
+    assert "click" in quoted_part
+
+    bad_html = "<html><body><!--[if mso]><p>unclosed</body></html>"
+    res_bad = _reply(tmp_path / "bad", _fetch_returning(_original_eml(bad_html)))
+    assert res_bad.quote_source == "stored_text"
+    assert res_bad.quote_note is not None
+    assert "unsupported structure" in res_bad.quote_note
+
+
+def test_route4_verify_quoted_html_fails_closed_on_script() -> None:
+    reason = verify_quoted_html("<p>Hi</p><script>alert(1)</script>")
+    assert reason is not None
+    assert "script" in reason.lower()

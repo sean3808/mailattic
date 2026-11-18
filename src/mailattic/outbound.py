@@ -1090,14 +1090,6 @@ def _resolve_quotable_original(
             quotable.rejection_reason,
             quote_notice_for_category("unquotable"),
         )
-    if quotable.unresolved_cids:
-        # A broken image in the customer's own message is the look #136 removes.
-        return _QuoteResolution(
-            None,
-            "original references inline images missing from the message: "
-            + ", ".join(quotable.unresolved_cids),
-            quote_notice_for_category("unquotable"),
-        )
     return _QuoteResolution(quotable)
 
 
@@ -1351,12 +1343,7 @@ def assemble_draft_reply(
         original, body_text, font_style=font_style, quotable=quotable
     )
     if quotable is not None:
-        attached_cids = {
-            part.content_id
-            for part in quotable.inline_parts
-            if part.maintype == "image"
-        }
-        gate_error = verify_quoted_html(html_body, attached_cids)
+        gate_error = verify_quoted_html(html_body)
         if gate_error is not None:
             quotable = None
             quote_note = gate_error
