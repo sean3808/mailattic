@@ -1239,3 +1239,69 @@ def test_html_and_body_attributes_are_merged_or_rejected(tmp_path: Path) -> None
     assert quotable_same is not None and quotable_same.rejection_reason is None
     wrapper_same = BeautifulSoup(quotable_same.html_fragment, "html.parser").find("div")
     assert wrapper_same is not None and wrapper_same.get("lang") == "en"
+
+
+def test_modern_outlook_link_hints_and_non_competing_rules(tmp_path: Path) -> None:
+    outlook_style = (
+        "<!--\r\n"
+        "/* Font Definitions */\r\n"
+        "@font-face\r\n\t{font-family:X;}\r\n"
+        "a:link, span.MsoHyperlink\r\n\t{mso-style-priority:99;color:#467886;}\r\n"
+        "span.EmailStyle19\r\n\t{color:windowtext;}\r\n"
+        "-->"
+    )
+    modern_outlook = (
+        f"<html><head><style>{outlook_style}</style></head>"
+        '<body link="#467886" vlink="#96607D">'
+        '<p><a href="https://example.com">x</a></p></body></html>'
+    )
+    res_modern = _reply(
+        tmp_path / "modern", _fetch_returning(_original_eml(modern_outlook))
+    )
+    assert res_modern.quote_source == "original"
+    modern_html = _draft(res_modern).get_body(preferencelist=("html",)).get_content()
+    assert "mailattic-quoted-body a:visited{color:#96607D}" in modern_html
+    assert "a:link" not in modern_html.split("mailattic-quoted-body a:visited")[0][-40:]
+    assert "mailattic-quoted-body a:link" not in modern_html
+
+    # Extra .x {color:red} -> class-only subject could compete for visited -> fallback.
+    with_class_rule = modern_outlook.replace(
+        "-->", "a:link, span.MsoHyperlink {color:#467886;} .x {color:red}\r\n-->"
+    )
+    res_class = _reply(
+        tmp_path / "with_class", _fetch_returning(_original_eml(with_class_rule))
+    )
+    assert res_class.quote_source == "stored_text"
+
+    # Extra a:link.y {color:red} -> only :link, cannot compete with visited -> original.
+    with_link_y = modern_outlook.replace("-->", "a:link.y {color:red}\r\n-->")
+    res_link_y = _reply(
+        tmp_path / "with_link_y", _fetch_returning(_original_eml(with_link_y))
+    )
+    assert res_link_y.quote_source == "original"
+    link_y_html = _draft(res_link_y).get_body(preferencelist=("html",)).get_content()
+    assert "mailattic-quoted-body a:visited{color:#96607D}" in link_y_html
+    assert "mailattic-quoted-body a:link" not in link_y_html
+
+    # Extra .x {color:red} inside @media -> could compete -> fallback.
+    with_media_rule = modern_outlook.replace(
+        "-->", "@media screen { .x {color:red} }\r\n-->"
+    )
+    res_media = _reply(
+        tmp_path / "with_media", _fetch_returning(_original_eml(with_media_rule))
+    )
+    assert res_media.quote_source == "stored_text"
+
+    # First rule right after <!-- covers both link and vlink -> no scoped rules.
+    cdo_first = (
+        "<html><head><style><!--\r\na:link, a:visited {color:#123456}\r\n-->"
+        "</style></head>"
+        '<body link="#467886" vlink="#96607D">'
+        '<p><a href="https://example.com">x</a></p></body></html>'
+    )
+    res_cdo = _reply(tmp_path / "cdo_first", _fetch_returning(_original_eml(cdo_first)))
+    assert res_cdo.quote_source == "original"
+    assert (
+        "mailattic-quoted-body"
+        not in _draft(res_cdo).get_body(preferencelist=("html",)).get_content()
+    )

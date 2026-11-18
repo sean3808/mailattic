@@ -33,8 +33,9 @@ it: comments removed and escapes decoded, so ``@\\69mport`` counts as
 (:func:`_to_fragment_in_place`): ``<body>`` turns into a ``<div>`` keeping its
 attributes (``<html>`` attributes merge into it, unioning ``class`` and falling
 back if any other same-name attribute disagrees; ``<body link/vlink/alink>``
-hints are kept only when no ``<style>`` exists, dropped when covered by a
-live top-level rule setting ``color``, and otherwise fall back), ``<html>`` /
+hints are dropped when covered by a live top-level rule setting ``color``,
+kept as scoped rules when no colour-setting rule in the render view can compete
+with that state, and otherwise fall back), ``<html>`` /
 ``<head>`` lose only their wrappers, and only the DOCTYPE and ``<title>`` are
 dropped, so content outside ``<body>`` is never left behind.
 After sanitising and attaching ``cid:`` parts, :func:`verify_quoted_html`
@@ -190,6 +191,8 @@ _CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|$)", re.DOTALL)
 _CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
 _CSS_LINE_CONTINUATION = re.compile(r"\\(?:\r\n|[\n\r\f])")
 _CSS_CHAR_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
+_CSS_CDO_CDC = re.compile(r"<!--|-->")
+_CSS_TYPE_SELECTOR = re.compile(r"^([a-z][a-z0-9_-]*)")
 # Body attributes that are presentational: carried onto the quote's wrapper.
 _BODY_COLOR = re.compile(r"^#?[0-9A-Za-z]{1,32}$")
 _BODY_COLOR_STYLE = {"bgcolor": "background-color", "text": "color"}
@@ -615,61 +618,155 @@ def _block_sets_color(block_body: str) -> bool:
     return False
 
 
-def _covered_link_pseudos(live_root: BeautifulSoup) -> set[str]:
-    """Return which of ``link``/``visited``/``active`` are covered by live CSS.
-
-    A pseudo is covered when a ``<style>`` in live markup has a top-level rule
-    (outside any at-rule) whose selector list includes ``a``, ``a:<pseudo>``,
-    ``:<pseudo>``, ``a:any-link``, or ``:any-link`` and whose declarations set
-    ``color``.
-    """
-    covered: set[str] = set()
-    for style_tag in live_root.find_all("style"):
-        css = _css_normalised(style_tag.get_text())
-        n = len(css)
-        i = 0
-        prelude_start = 0
-        quote: str | None = None
-        while i < n:
-            ch = css[i]
-            if quote is not None:
-                if ch == quote:
-                    quote = None
-                i += 1
-                continue
-            if ch in ('"', "'"):
-                quote = ch
-                i += 1
-                continue
-            if ch == ";":
-                prelude_start = i + 1
-                i += 1
-                continue
-            if ch == "{":
-                prelude = css[prelude_start:i]
-                block_end = _matching_brace(css, i)
-                if not prelude.lstrip().startswith("@"):
-                    block_body = css[i + 1 : block_end]
-                    if _block_sets_color(block_body):
-                        selectors = {
-                            sel.strip().casefold()
-                            for sel in _split_top_level(prelude, ",")
-                        }
-                        for pseudo in ("link", "visited", "active"):
-                            targets = {
-                                "a",
-                                f"a:{pseudo}",
-                                f":{pseudo}",
-                                "a:any-link",
-                                ":any-link",
-                            }
-                            if selectors & targets:
-                                covered.add(pseudo)
-                i = block_end + 1
-                prelude_start = i
-                continue
+def _iter_css_rules(
+    css: str, *, include_nested_at_rules: bool
+) -> Iterable[tuple[str, str]]:
+    """Yield ``(prelude, block_body)`` for style rules in ``css``."""
+    n = len(css)
+    i = 0
+    prelude_start = 0
+    quote: str | None = None
+    while i < n:
+        ch = css[i]
+        if quote is not None:
+            if ch == quote:
+                quote = None
             i += 1
-    return covered
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            continue
+        if ch == ";":
+            prelude_start = i + 1
+            i += 1
+            continue
+        if ch == "{":
+            prelude = css[prelude_start:i]
+            block_end = _matching_brace(css, i)
+            block_body = css[i + 1 : block_end]
+            if prelude.lstrip().startswith("@"):
+                if include_nested_at_rules:
+                    yield from _iter_css_rules(block_body, include_nested_at_rules=True)
+            else:
+                yield prelude, block_body
+            i = block_end + 1
+            prelude_start = i
+            continue
+        i += 1
+
+
+def _subject_compound(selector: str) -> str:
+    """Return the subject compound after the last combinator outside []/()."""
+    quote: str | None = None
+    paren = 0
+    bracket = 0
+    last_sep_end = 0
+    for i, ch in enumerate(selector):
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif paren == 0 and bracket == 0 and (ch.isspace() or ch in ">+~"):
+            last_sep_end = i + 1
+    return selector[last_sep_end:].strip()
+
+
+def _has_top_level_pseudo(subject: str, target_pseudo: str) -> bool:
+    """Return True if ``target_pseudo`` appears on ``subject`` outside []/()."""
+    quote: str | None = None
+    paren = 0
+    bracket = 0
+    plen = len(target_pseudo)
+    n = len(subject)
+    for i, ch in enumerate(subject):
+        if quote is not None:
+            if ch == quote:
+                quote = None
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif paren == 0 and bracket == 0 and subject.startswith(target_pseudo, i):
+            if i > 0 and subject[i - 1] == ":":
+                continue
+            after = i + plen
+            if after < n and (subject[after].isalnum() or subject[after] in "_-"):
+                continue
+            return True
+    return False
+
+
+def _selector_could_compete(selector: str, pseudo: str) -> bool:
+    """Return True if ``selector`` could compete with a body ``pseudo`` hint."""
+    subject = _subject_compound(selector).casefold()
+    if not subject:
+        return False
+    if (m := _CSS_TYPE_SELECTOR.match(subject)) and m.group(1) != "a":
+        return False
+    if pseudo == "link" and _has_top_level_pseudo(subject, ":visited"):
+        return False
+    return not (pseudo == "visited" and _has_top_level_pseudo(subject, ":link"))
+
+
+def _analyse_link_stylesheets(
+    view: _RenderView,
+) -> tuple[set[str], list[str]]:
+    """Return ``(covered_pseudos, competing_color_selectors)`` across ``view``."""
+    covered: set[str] = set()
+    color_selectors: list[str] = []
+    docs: list[tuple[BeautifulSoup, bool]] = [(view.root, True)]
+    for sub in view.conditional_subdocs:
+        if not sub.comment.decomposed:
+            docs.append((sub.soup, False))
+
+    for doc, is_live in docs:
+        for style_tag in doc.find_all("style"):
+            css = _CSS_CDO_CDC.sub(" ", _css_normalised(style_tag.get_text()))
+            if is_live:
+                for prelude, block_body in _iter_css_rules(
+                    css, include_nested_at_rules=False
+                ):
+                    if not _block_sets_color(block_body):
+                        continue
+                    selectors = {
+                        sel.strip().casefold() for sel in _split_top_level(prelude, ",")
+                    }
+                    for pseudo in ("link", "visited", "active"):
+                        targets = {
+                            "a",
+                            f"a:{pseudo}",
+                            f":{pseudo}",
+                            "a:any-link",
+                            ":any-link",
+                        }
+                        if selectors & targets:
+                            covered.add(pseudo)
+            for prelude, block_body in _iter_css_rules(
+                css, include_nested_at_rules=True
+            ):
+                if _block_sets_color(block_body):
+                    color_selectors.extend(
+                        sel.strip() for sel in _split_top_level(prelude, ",")
+                    )
+    return covered, color_selectors
 
 
 def _to_fragment_in_place(view: _RenderView) -> str | None:
@@ -703,18 +800,24 @@ def _to_fragment_in_place(view: _RenderView) -> str | None:
             html_tag.unwrap()
         else:
             html_tag.name = "div"
-    has_any_style = root.find("style") is not None or any(
-        not sub.comment.decomposed and sub.soup.find("style") is not None
-        for sub in view.conditional_subdocs
-    )
+    covered_pseudos, color_selectors = _analyse_link_stylesheets(view)
     for body in bodies:
-        if reason := _rewrite_body_as_div(root, body, has_any_style=has_any_style):
+        if reason := _rewrite_body_as_div(
+            root,
+            body,
+            covered_pseudos=covered_pseudos,
+            color_selectors=color_selectors,
+        ):
             return reason
     return None
 
 
 def _rewrite_body_as_div(
-    root: BeautifulSoup, body: Tag, *, has_any_style: bool
+    root: BeautifulSoup,
+    body: Tag,
+    *,
+    covered_pseudos: set[str],
+    color_selectors: list[str],
 ) -> str | None:
     """The ``<body>`` becomes the quote's ``<div>``, keeping its presentation.
 
@@ -723,13 +826,13 @@ def _rewrite_body_as_div(
     target it still apply. The presentational body-only attributes have no
     meaning on a ``<div>`` and are translated instead: ``bgcolor`` / ``text``
     / ``background`` become the equivalent CSS; ``link`` / ``vlink`` /
-    ``alink`` become link-colour rules scoped to the quote only when no
-    ``<style>`` exists anywhere in the render view, are dropped when covered
-    by a live top-level rule setting ``color``, and otherwise trigger fallback;
-    values that are not plain colours are dropped rather than written into CSS.
-    A stylesheet rule that targets the ``body`` element by name no longer
-    matches the quote (it is a ``<div>`` inside the reply's own body); that is
-    accepted.
+    ``alink`` are dropped when covered by a live top-level rule setting
+    ``color``, kept as scoped link-colour rules when no colour-setting rule
+    in the render view can compete with that state, and otherwise trigger
+    fallback; values that are not plain colours are dropped rather than
+    written into CSS. A stylesheet rule that targets the ``body`` element by
+    name no longer matches the quote (it is a ``<div>`` inside the reply's
+    own body); that is accepted.
     """
 
     def text_of(name: str) -> str:
@@ -756,19 +859,15 @@ def _rewrite_body_as_div(
         if (color := color_of(name))
     ]
     rules: list[str] = []
-    if link_hints:
-        if not has_any_style:
-            rules = [
-                f".{_QUOTE_BODY_CLASS} a:{pseudo}{{color:{color}}}"
-                for pseudo, color in link_hints
-            ]
-        else:
-            covered = _covered_link_pseudos(root)
-            if any(pseudo not in covered for pseudo, _ in link_hints):
-                return (
-                    "original's link colours depend on its stylesheet, "
-                    "and the quote cannot reproduce that order"
-                )
+    for pseudo, color in link_hints:
+        if pseudo in covered_pseudos:
+            continue
+        if any(_selector_could_compete(sel, pseudo) for sel in color_selectors):
+            return (
+                "original's link colours depend on its stylesheet, "
+                "and the quote cannot reproduce that order"
+            )
+        rules.append(f".{_QUOTE_BODY_CLASS} a:{pseudo}{{color:{color}}}")
     classes = _attr_strings(body.get("class")) + ([_QUOTE_BODY_CLASS] if rules else [])
     attrs: dict[str, str | list[str]] = {}
     if classes:
