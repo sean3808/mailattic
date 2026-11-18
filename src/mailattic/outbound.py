@@ -1350,7 +1350,9 @@ def assemble_draft_reply(
         original, body_text, font_style=font_style, quotable=quotable
     )
     if quotable is not None:
-        gate_error = verify_quoted_html(html_body)
+        gate_error = verify_quoted_html(
+            quotable.html_fragment, inline_parts=quotable.inline_parts
+        )
         if gate_error is not None:
             quotable = None
             quote_note = gate_error
