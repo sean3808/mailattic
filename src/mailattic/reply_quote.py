@@ -613,31 +613,8 @@ def _strip_css_comments_and_check_escapes(raw: str) -> str | None:
     return text
 
 
-def _contains_outside_strings(text: str, needle: str) -> bool:
-    quote: str | None = None
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if quote is not None:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in ('"', "'"):
-            quote = ch
-            i += 1
-            continue
-        if text.startswith(needle, i):
-            return True
-        i += 1
-    return False
-
-
-def _find_open_brace(text: str, start: int) -> int | None:
+def _iter_outside_strings(text: str, start: int = 0) -> Iterable[tuple[int, str]]:
+    """Yield ``(index, char)`` for characters in ``text[start:]`` outside quotes."""
     quote: str | None = None
     i = start
     n = len(text)
@@ -653,36 +630,32 @@ def _find_open_brace(text: str, start: int) -> int | None:
             continue
         if ch in ('"', "'"):
             quote = ch
-        elif ch == "{":
-            return i
-        elif ch in (";", "}"):
-            return None
+            i += 1
+            continue
+        yield i, ch
         i += 1
+
+
+def _contains_outside_strings(text: str, needle: str) -> bool:
+    return any(text.startswith(needle, i) for i, _ in _iter_outside_strings(text))
+
+
+def _find_open_brace(text: str, start: int) -> int | None:
+    for i, ch in _iter_outside_strings(text, start):
+        if ch == "{":
+            return i
+        if ch in (";", "}"):
+            return None
     return None
 
 
 def _find_block_end(text: str, open_idx: int) -> int | None:
-    quote: str | None = None
-    i = open_idx + 1
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if quote is not None:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in ('"', "'"):
-            quote = ch
-        elif ch == "{":
+    for i, ch in _iter_outside_strings(text, open_idx + 1):
+        if ch == "{":
             # Nested braces inside a rule or allowed at-rule are outside the grammar.
             return None
-        elif ch == "}":
+        if ch == "}":
             return i
-        i += 1
     return None
 
 
@@ -736,58 +709,23 @@ def _parse_selector_list(
 
 
 def _has_important_outside_strings(value: str) -> bool:
-    parts: list[str] = []
-    quote: str | None = None
-    i = 0
-    n = len(value)
-    while i < n:
-        ch = value[i]
-        if quote is not None:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in ('"', "'"):
-            quote = ch
-            parts.append(" ")
-            i += 1
-            continue
-        parts.append(ch)
-        i += 1
-    return bool(_CSS_IMPORTANT.search("".join(parts)))
+    outside = "".join(ch for _, ch in _iter_outside_strings(value))
+    return bool(_CSS_IMPORTANT.search(outside))
 
 
 def _split_top_level(text: str, sep: str) -> list[str]:
     """Split ``text`` on ``sep`` outside quotes and parentheses."""
     parts: list[str] = []
     start = 0
-    quote: str | None = None
     paren = 0
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if quote is not None:
-            if ch == "\\":
-                i += 2
-                continue
-            if ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in ('"', "'"):
-            quote = ch
-        elif ch == "(":
+    for i, ch in _iter_outside_strings(text):
+        if ch == "(":
             paren += 1
         elif ch == ")" and paren > 0:
             paren -= 1
         elif ch == sep and paren == 0:
             parts.append(text[start:i])
             start = i + 1
-        i += 1
     parts.append(text[start:])
     return parts
 
