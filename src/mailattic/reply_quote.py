@@ -26,16 +26,22 @@ explicit **render view** (:func:`_build_render_view`):
 - Ordinary HTML comments (not starting with ``[if``) are outside the render
   view: they are neither sanitised nor scanned for ``cid:``.
 
-Active content is removed during sanitising: script/object/frame/meta/base/link
-tags, form controls (``<input>``, ``<button>``, ``<select>``, ``<textarea>``),
-``on*`` event attributes, script URLs, link ``data:`` URLs, and active CSS
-(``expression(``, ``@import``, script URLs in ``style`` attributes or
-``<style>`` blocks). ``<form>`` elements are unwrapped so their visible text
-content stays without an active form element or ``action``. Conditional comments
-whose inner HTML carries no active content are kept byte-for-byte so Word VML
-details are not rewritten.
+Active content is removed during sanitising: script/frame/embed/param/meta/
+base/link tags, form controls (``<input>``, ``<button>``, ``<select>``,
+``<textarea>``), every ``<style>`` block, ``on*`` event attributes, script URLs,
+link ``data:`` URLs, and ``style`` attributes carrying active CSS
+(``expression(``, ``@import``, script URLs) or ``position:fixed``. ``<form>``,
+``<object>`` and ``<applet>`` are unwrapped so the text the reader sees stays.
+``<style>`` blocks go because they reach the whole draft (our reply included)
+and because html.parser reads their text as raw text while a browser reads
+markup inside ``<svg>``/``<math>``; the quote loses the original's class-based
+styling, an accepted visual difference. Conditional comments whose inner HTML
+carries no active content are kept byte-for-byte so Word VML details are not
+rewritten.
 
-``cid:`` references are percent-decoded (RFC 2392) and matched after WHATWG
+``cid:`` references are collected from resource attributes only (``src``,
+``srcset`` candidates, ``background``, ``href`` and the like, plus ``style``
+``url()``), percent-decoded (RFC 2392) and matched after WHATWG
 tab/newline/edge-control stripping. Only ``image/*`` parts other than
 ``image/svg+xml`` are attached; missing, ambiguous, or non-image ``cid:``
 references are left as written with no fallback.
@@ -164,6 +170,7 @@ _ACTIVE_TAGS = (
     "object",
     "embed",
     "applet",
+    "param",
     "form",
     "input",
     "button",
@@ -171,6 +178,30 @@ _ACTIVE_TAGS = (
     "textarea",
     "base",
     "link",
+    # A <style> block reaches the whole draft, our reply included (an original
+    # `table{display:none}` hides a quoted price table), and its text is raw
+    # text to html.parser but markup inside <svg>/<math> to a browser
+    # (`<svg><style><script>` survives as text here and runs there).
+    "style",
+)
+# Unwrapped rather than removed: their children are what the reader sees
+# (a form's text, an <object>'s fallback content).
+_UNWRAP_TAGS = frozenset({"form", "object", "applet"})
+# Attributes that load a resource; a ``cid:`` anywhere else (title, alt, data-*)
+# is text, not a reference, and must not pull a part into the draft.
+_RESOURCE_ATTRIBUTES = frozenset(
+    {
+        "src",
+        "srcset",
+        "background",
+        "poster",
+        "href",
+        "xlink:href",
+        "o:href",
+        "lowsrc",
+        "dynsrc",
+        "data",
+    }
 )
 _ASCII_WS = " \t\n\r\f"
 _ASCII_LOWER_TRANS = str.maketrans(
@@ -195,7 +226,9 @@ _URL_EDGE = re.compile(r"^[\x00-\x20]+|[\x00-\x20]+$")
 _URL_TAB_NEWLINE = re.compile(r"[\t\n\r]")
 _ACTIVE_STYLE = re.compile(
     r"expression[ \t\n\r\f]*\(|(?:javascript|vbscript)[ \t\n\r\f]*:"
-    r"|@import(?![A-Za-z0-9_-])",
+    r"|@import(?![A-Za-z0-9_-])"
+    # Not script, but a fixed box escapes the quote and can cover our reply.
+    r"|position[ \t\n\r\f]*:[ \t\n\r\f]*fixed",
     re.ASCII,
 )
 _CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
@@ -287,6 +320,28 @@ def _attr_cids(text: str) -> set[str]:
         urllib.parse.unquote(raw_id)
         for raw_id in _ATTR_CID_REFERENCE.findall(_url_normalised(text))
     }
+
+
+def _srcset_urls(text: str) -> list[str]:
+    """Candidate URLs of a ``srcset`` (HTML: a URL run ends at whitespace, and
+    trailing commas on it end the candidate; descriptors run to the next comma)."""
+    urls: list[str] = []
+    i, n = 0, len(text)
+    while i < n:
+        while i < n and (text[i] in _ASCII_WS or text[i] == ","):
+            i += 1
+        start = i
+        while i < n and text[i] not in _ASCII_WS:
+            i += 1
+        url = text[start:i]
+        if url.endswith(","):
+            url = url.rstrip(",")
+        else:
+            while i < n and text[i] != ",":
+                i += 1
+        if url:
+            urls.append(url)
+    return urls
 
 
 def _css_cids(text: str) -> set[str]:
@@ -450,13 +505,13 @@ def _inspect_soup(
     changed = False
     if remove_active:
         for tag in soup.find_all(_ACTIVE_TAGS):
-            if tag.decomposed or tag.name.casefold() == "form":
+            if tag.decomposed or tag.name.casefold() in _UNWRAP_TAGS:
                 continue
             tag.decompose()
             changed = True
-        for form in soup.find_all("form"):
-            if not form.decomposed:
-                form.unwrap()
+        for wrapper in soup.find_all(list(_UNWRAP_TAGS)):
+            if not wrapper.decomposed:
+                wrapper.unwrap()
                 changed = True
     referenced_cids: set[str] = set()
 
@@ -480,17 +535,12 @@ def _inspect_soup(
             elif attr_name == "style":
                 for text in _attr_strings(value):
                     referenced_cids.update(_css_cids(text))
-            else:
+            elif attr_name == "srcset":
+                for text in _attr_strings(value):
+                    for url in _srcset_urls(text):
+                        referenced_cids.update(_attr_cids(url))
+            elif attr_name in _RESOURCE_ATTRIBUTES:
                 referenced_cids.update(_extract_cids_from_attr(value))
-        if tag_name == "style":
-            style_text = tag.get_text()
-            if _css_is_active(style_text):
-                if not remove_active:
-                    return violation("original HTML retained active style rule")
-                tag.decompose()
-                changed = True
-            elif style_text:
-                referenced_cids.update(_css_cids(style_text))
     return changed, referenced_cids, None
 
 

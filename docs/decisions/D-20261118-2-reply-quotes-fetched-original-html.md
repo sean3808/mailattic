@@ -21,13 +21,15 @@ title: 回信引用改用即時取回的原信 HTML（盡力保真），信庫�
 
 1. 用寄件設定裡的 IMAP 帳號（與寄出後 APPEND 到寄件備份同一個帳號與連線方式），以匯出原信同一套查找與 Message-ID 驗證取回原信 RFC822。唯讀 SELECT、`BODY.PEEK[]`，不改信件旗標。
 2. 取原信 HTML 本文（解碼沿用入庫的字元集救援），**盡力引用**，但清理所有主動內容（安全考量，與外觀保真無關）：
-   - 移除 script、iframe／frame／frameset、object／embed／applet、`<meta>`、`<base>`、`<link>`、表單控制項（`<input>`／`<button>`／`<select>`／`<textarea>`）、`on*` 事件屬性、任何屬性值裡的 `javascript:`／`vbscript:` 網址、連結開啟 `data:` 文件、以及主動 CSS（`style` 屬性或 `<style>` 內文經去註解與解碼跳脫字元後含 `expression(`／`@import`／script URL）。
-   - `<form>` 拆掉標籤外殼（unwrap），保留裡面客戶看得到的文字與子元素，去掉表單送出與 `action`。
-   - 樣式、遠端圖片、連結、Outlook 條件註解照原樣保留。
-   - 引用片段由清理後的整棵樹**就地轉換**而來：`<html>` 與 `<body>` 各自就地改名成 `<div>`（保留各自清理後的屬性），`<head>` 拆掉外殼保留 `<style>` 與條件註解，DOCTYPE 與 `<title>` 丟棄；`<body>` 的 `bgcolor`／`text`（安全色碼或具名顏色）與 `background` 盡力轉成行內樣式，`link`／`vlink`／`alink` 丟棄。
-   - **外觀差異可接受**：因外殼改名、樣式跨區塊共用或缺乏 `body` 連結提示所致的顏色與間距差異，一律接受，不再改用信庫純文字。
+   - 移除 script、iframe／frame／frameset、embed、`<param>`、`<meta>`、`<base>`、`<link>`、表單控制項（`<input>`／`<button>`／`<select>`／`<textarea>`）、**所有 `<style>` 區塊**、`on*` 事件屬性、任何屬性值裡的 `javascript:`／`vbscript:` 網址、連結開啟 `data:` 文件，以及含主動 CSS 的 `style` 屬性（經去註解與解碼跳脫字元後含 `expression(`／`@import`／script URL，或 `position:fixed`）。
+   - `<form>`、`<object>`、`<applet>` 拆掉標籤外殼（unwrap），保留裡面客戶看得到的文字與子元素（表單文字、`<object>` 的替代內容）。
+   - **`<style>` 區塊不跟著引用**（Gmail 也是這樣做）：它作用於整封草稿，原信的 `table{display:none}` 會把我們回信裡的報價表藏起來；而且 `html.parser` 把它的內文當純文字，瀏覽器在 `<svg>`／`<math>` 裡卻當標記解析（`<svg><style><script>` 在這裡是文字、到了瀏覽器會執行）。代價是原信以 class 套用的字型與顏色不再生效，屬可接受的外觀差異；行內 `style` 屬性照留。
+   - 遠端圖片、連結、行內樣式、Outlook 條件註解照原樣保留。
+   - 引用片段由清理後的整棵樹**就地轉換**而來：`<html>` 與 `<body>` 各自就地改名成 `<div>`（保留各自清理後的屬性），`<head>` 拆掉外殼保留條件註解，DOCTYPE 與 `<title>` 丟棄；`<body>` 的 `bgcolor`／`text`（安全色碼或具名顏色）與 `background` 盡力轉成行內樣式，`link`／`vlink`／`alink` 丟棄。
+   - 草稿裡的引用片段包在自己的方框內（`position:relative; overflow-y:hidden`），原信用絕對定位或負邊距移出去的內容會被裁掉，不會蓋到回信上。
+   - **外觀差異可接受**：外殼改名、拿掉 `<style>`、缺少 `body` 的連結顏色提示所造成的顏色與間距差異都接受，不會因此改用信庫純文字。
    - **渲染視圖與遞迴清理**：清理器、`cid:` 收集器與安全後置檢查共用同一份渲染視圖（live markup ＋ downlevel-hidden 條件註解內文遞迴處理 ＋ downlevel-revealed 與混合式條件註解；普通 HTML 註解不屬渲染視圖）。條件註解內文若無主動內容則原樣保留不重新序列化。
-3. **`cid:` 處理**：`cid:` 參照依 WHATWG URL 前處理（去掉 tab／LF／CR 與頭尾 C0／空白）並依 RFC 2392 做百分號解碼後，比對原信的 `Content-ID`。僅 `image/*` 且非 `image/svg+xml` 的部分以 `multipart/related` 附上；找不到、同一 `Content-ID` 對到兩張不同圖片、或指向非圖片／SVG 的 `cid:`，一律**不附加、也不改用純文字**，保留原信寫法（破圖或連結與原信一致；此點由 Sean 交由 Claude Code 裁決）。
+3. **`cid:` 處理**：只從會載入資源的屬性收集（`src`、`srcset` 的各個候選網址、`background`、`href` 等，以及 `style` 的 `url()`）；`title`、`alt` 這類文字屬性裡的 `cid:` 字樣不算參照，不會把原信的圖片帶進草稿。參照依 WHATWG URL 前處理（去掉 tab／LF／CR 與頭尾 C0／空白）並依 RFC 2392 做百分號解碼後，比對原信的 `Content-ID`。僅 `image/*` 且非 `image/svg+xml` 的部分以 `multipart/related` 附上；找不到、同一 `Content-ID` 對到兩張不同圖片、或指向非圖片／SVG 的 `cid:`，一律**不附加、也不改用純文字**，保留原信寫法（破圖或連結與原信一致；此點由 Sean 交由 Claude Code 裁決）。
 4. **Fail-closed 安全後置檢查（`verify_quoted_html`）**：寫入草稿的最終 HTML 會重新 parse 並建立渲染視圖，僅檢查是否殘留主動內容或遇到無法分類的結構（未閉合或巢狀條件註解、未知 `<!` 宣告）；若不通過才改用信庫純文字並說明原因。
 5. 寄件設定的字體只套在回信本文與引用標頭，不套在原信上。
 6. 無法取回原信或原信無 HTML（PST 來源、寄件設定沒有 IMAP 帳號、伺服器上已刪、連線失敗、原信只有純文字），或未通過安全後置檢查時，改用信庫純文字，並**一定說明原因與意義**：CLI 印 `Quote: stored text (<原因>)` 與 `Quote notice: <說明>`，MCP 回 `quote_source`／`quote_note`／`quote_notice`。
@@ -37,7 +39,8 @@ title: 回信引用改用即時取回的原信 HTML（盡力保真），信庫�
 
 - 在 `html.parser` 的樹上以字串規則無法證明與各家瀏覽器或郵件客戶端的渲染完全等價。
 - 業界郵件用戶端普遍採取盡力引用原信 HTML；外觀微調或選擇器差異屬正常範圍，不應讓客戶看到被壓平的純文字。
-- 安全性（移除主動內容與擋下無法分類的 HTML 結構）是獨立於外觀保真的底線，仍然強制執行。
+- 安全性（移除主動內容與擋下無法分類的 HTML 結構）是獨立於外觀保真的底線，仍然強制執行；我們自己寫的回信文字不被原信影響也屬於這條底線，所以全域作用的 `<style>` 不跟著引用。
+- 已接受的限制：原信行內樣式造成的視覺效果（例如自身元素的顏色、大小）照留；引用方框只裁切溢出，不保證各家用戶端都支援 `overflow`。
 - 原信自身缺少的 `cid:` 圖片照樣引用，破圖狀態與原信一致（遠端圖床圖片本就可能失效，無法保證每張圖都有效）。
 
 ## Consequences

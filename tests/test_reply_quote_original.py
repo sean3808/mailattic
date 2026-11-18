@@ -147,8 +147,8 @@ def test_reply_quotes_the_originals_html_structure(tmp_path: Path) -> None:
     assert len(quoted.find_all("p", class_="MsoNormal")) == len(
         original.find_all("p", class_="MsoNormal")
     )
-    # The sender's paragraph styles travel with the quote.
-    assert "p.MsoNormal" in str(quoted.find("style"))
+    # The sender's <style> block does not travel: it would reach our reply too.
+    assert quoted.find("style") is None
     # The flattened text never reaches the customer.
     assert "[https://" not in str(quoted)
     assert result.quote_source == "original"
@@ -328,7 +328,11 @@ def test_conditional_comment_inside_removed_object_does_not_break_drafting(
 
     assert quotable is not None and quotable.rejection_reason is None
     assert "<object" not in quotable.html_fragment
-    assert "[if mso]" not in quotable.html_fragment
+    # The <object> is unwrapped, so its fallback content (here a conditional
+    # comment) stays, sanitised like any other.
+    assert "<form" not in quotable.html_fragment
+    assert "<script" not in quotable.html_fragment
+    assert "alert(1)" not in quotable.html_fragment
     assert "<p>Hi</p>" in quotable.html_fragment
 
 
@@ -502,7 +506,7 @@ def test_conditional_comment_carrying_active_content_is_removed() -> None:
     )
 
 
-def test_head_conditional_comments_travel_with_the_head_styles() -> None:
+def test_head_conditional_comments_travel_and_head_styles_are_dropped() -> None:
     html = (
         "<html><head><style>p{margin:0}</style>"
         "<!--[if gte mso 9]><xml><o:shapedefaults v:ext='edit'/></xml><![endif]-->"
@@ -513,9 +517,7 @@ def test_head_conditional_comments_travel_with_the_head_styles() -> None:
 
     assert quotable is not None
     assert "o:shapedefaults" in quotable.html_fragment
-    assert quotable.html_fragment.index("p{margin:0}") < quotable.html_fragment.index(
-        "o:shapedefaults"
-    )
+    assert "p{margin:0}" not in quotable.html_fragment
 
 
 def test_cid_inside_a_conditional_comment_missing_part_quotes_original(
@@ -656,7 +658,7 @@ def test_style_tag_import_and_expression_are_removed() -> None:
     assert quotable.rejection_reason is None
     assert "@import" not in quotable.html_fragment
     assert "expression(" not in quotable.html_fragment
-    assert "p{color:blue}" in quotable.html_fragment
+    assert "<style" not in quotable.html_fragment
     assert verify_quoted_html("<style>@import 'x.css';</style><p>Hi</p>") is not None
     assert (
         verify_quoted_html("<style>p{width:expression(1)}</style><p>Hi</p>") is not None
@@ -685,15 +687,17 @@ def test_css_escapes_and_comments_do_not_hide_active_style(css: str) -> None:
     assert "<style>" not in quotable.html_fragment
 
 
-def test_word_vml_behavior_rule_and_escaped_selector_are_kept() -> None:
-    # Every Word-generated mail carries this; it must not count as active.
+def test_word_vml_behavior_rule_does_not_block_the_quote() -> None:
+    # Every Word-generated mail carries this; the block is dropped like any
+    # <style>, and the quote still goes out as the original.
     css = r"v\:* {behavior:url(#default#VML);} o\:* {behavior:url(#default#VML);}"
     html = f"<html><head><style>{css}</style></head><body><p>Hi</p></body></html>"
 
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
     assert quotable is not None and quotable.rejection_reason is None
-    assert css in quotable.html_fragment
+    assert "behavior:" not in quotable.html_fragment
+    assert "<p>Hi</p>" in quotable.html_fragment
 
 
 def test_escaped_cid_in_css_with_missing_part_quotes_original(tmp_path: Path) -> None:
@@ -727,7 +731,7 @@ def test_document_wrappers_become_divs_and_only_doctype_and_title_drop() -> None
     inner = outer.find("div")
     assert inner is not None
     assert inner["lang"] == "EN-US"
-    assert fragment.index("p{color:red}") < fragment.index('<div lang="EN-US">')
+    assert "p{color:red}" not in fragment
 
 
 def test_document_without_body_has_its_html_wrapper_turned_into_a_div() -> None:
@@ -739,7 +743,7 @@ def test_document_without_body_has_its_html_wrapper_turned_into_a_div() -> None:
     assert quotable.html_fragment.strip() == '<div lang="en"><p>Only</p></div>'
 
 
-def test_every_safe_body_attribute_travels_so_its_styles_still_apply() -> None:
+def test_every_safe_body_attribute_travels() -> None:
     html = (
         "<html><head><style>#customer{font-weight:bold}</style></head>"
         '<body id="customer" dir="rtl" title="t" data-x="1" onload="steal()"'
@@ -761,7 +765,7 @@ def test_every_safe_body_attribute_travels_so_its_styles_still_apply() -> None:
         "data-x": "1",
         "topmargin": "0",
     }
-    assert "#customer{font-weight:bold}" in quotable.html_fragment
+    assert "#customer{font-weight:bold}" not in quotable.html_fragment
 
 
 def test_body_presentation_travels_with_the_quote() -> None:
@@ -1158,7 +1162,7 @@ def test_html_and_body_wrappers_stay_nested_as_divs(tmp_path: Path) -> None:
     result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
     assert result.quote_source == "original"
     quoted_html = _draft(result).get_body(preferencelist=("html",)).get_content()
-    assert ".outer .inner p{color:red}" in quoted_html
+    assert ".outer .inner p{color:red}" not in quoted_html
     soup = BeautifulSoup(quoted_html, "html.parser")
     outer = soup.find("div", class_="outer")
     assert outer is not None
@@ -1291,11 +1295,11 @@ def test_route4_style_rule_with_body_link_hint_quotes_original(
     result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
     assert result.quote_source == "original"
     draft_html = _draft(result).get_body(preferencelist=("html",)).get_content()
-    assert "a{color:red}" in draft_html
+    assert "a{color:red}" not in draft_html
     assert "https://example.test/" in draft_html
 
 
-def test_route4_media_important_and_all_initial_styles_preserved(
+def test_route4_media_important_and_all_initial_styles_do_not_block_quote(
     tmp_path: Path,
 ) -> None:
     html = (
@@ -1306,8 +1310,8 @@ def test_route4_media_important_and_all_initial_styles_preserved(
     result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
     assert result.quote_source == "original"
     draft_html = _draft(result).get_body(preferencelist=("html",)).get_content()
-    assert 'media="print"' in draft_html
-    assert "@media screen{p{color:blue!important;all:initial}}" in draft_html
+    assert "<style" not in draft_html
+    assert "<p>Hello</p>" in draft_html
 
 
 def test_route4_missing_cid_image_quotes_original_as_written(
@@ -1437,3 +1441,96 @@ def test_route4_verify_quoted_html_fails_closed_on_script() -> None:
     reason = verify_quoted_html("<p>Hi</p><script>alert(1)</script>")
     assert reason is not None
     assert "script" in reason.lower()
+
+
+# --- Route 4, codex round: global CSS, parser differentials, resource scope ---
+
+
+def test_svg_style_hiding_markup_is_removed_and_gate_rejects_style() -> None:
+    # html.parser reads <style> as raw text; inside <svg> a browser reads markup.
+    html = "<p>x</p><svg><style><script>alert(1)</script></style></svg>"
+
+    quotable = quotable_original_from_rfc822(_original_eml(html))
+
+    assert quotable is not None and quotable.rejection_reason is None
+    assert "<script" not in quotable.html_fragment
+    assert "<style" not in quotable.html_fragment
+    assert "<p>x</p>" in quotable.html_fragment
+    assert verify_quoted_html("<svg><style><script></script></style></svg>")
+
+
+def test_original_stylesheet_cannot_reach_our_reply(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>table{display:none}</style></head>"
+        "<body><p>Orig</p></body></html>"
+    )
+
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+
+    assert result.quote_source == "original"
+    draft_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    assert "display:none" not in draft_html
+    assert "<style" not in draft_html
+
+
+def test_quote_sits_in_its_own_clipping_box_after_the_reply(tmp_path: Path) -> None:
+    html = '<html><body><p style="position:fixed;top:0">Orig</p></body></html>'
+
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+
+    assert result.quote_source == "original"
+    draft_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    box = '<div style="position:relative;overflow-x:auto;overflow-y:hidden">'
+    assert draft_html.index("Thanks, noted.") < draft_html.index(box)
+    assert draft_html.index(box) < draft_html.index("Orig")
+    assert "position:fixed" not in draft_html
+
+
+def test_noscript_attribute_markup_is_escaped_in_the_quote() -> None:
+    html = (
+        '<noscript><p title="</noscript><img src=x onerror=alert(1)>">y</p></noscript>'
+    )
+
+    quotable = quotable_original_from_rfc822(_original_eml(html))
+
+    assert quotable is not None and quotable.rejection_reason is None
+    assert "<img" not in quotable.html_fragment
+    assert "&lt;img" in quotable.html_fragment
+
+
+def test_cid_in_a_text_attribute_does_not_attach_the_part(tmp_path: Path) -> None:
+    eml = _eml_with_cid(
+        '<p title="cid:private@x" alt="cid:private@x">Hello</p>', "private@x"
+    )
+
+    result = _reply(tmp_path, _fetch_returning(eml))
+
+    assert result.quote_source == "original"
+    assert not [p for p in _draft(result).walk() if p.get("Content-ID")]
+
+
+def test_srcset_candidates_are_matched_without_their_separators(tmp_path: Path) -> None:
+    eml = _eml_with_cid(
+        '<img srcset="cid:logo@x, cid:large@x 2x" alt="Logo">', "logo@x"
+    )
+
+    result = _reply(tmp_path, _fetch_returning(eml))
+
+    assert result.quote_source == "original"
+    assert {
+        str(p["Content-ID"]) for p in _draft(result).walk() if p.get("Content-ID")
+    } == {"<logo@x>"}
+
+
+def test_object_fallback_text_is_kept_and_params_removed() -> None:
+    html = (
+        '<object type="image/png" data="x.png"><param name="movie" value="x">'
+        "<p>Order total: 100</p></object>"
+    )
+
+    quotable = quotable_original_from_rfc822(_original_eml(html))
+
+    assert quotable is not None and quotable.rejection_reason is None
+    assert "<p>Order total: 100</p>" in quotable.html_fragment
+    assert "<object" not in quotable.html_fragment
+    assert "<param" not in quotable.html_fragment

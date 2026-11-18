@@ -734,7 +734,14 @@ def build_quoted_reply_bodies(
             reply_and_header = (
                 f'<div style="{font_style}">\n{reply_and_header}\n</div><!-- reply -->'
             )
-        return plain_body, reply_and_header + "\n" + quotable.html_fragment
+        # The quote's own box: absolutely positioned or negatively offset
+        # original content is clipped here instead of covering the reply.
+        quote = (
+            '<div style="position:relative;overflow-x:auto;overflow-y:hidden">\n'
+            + quotable.html_fragment
+            + "\n</div><!-- quote -->"
+        )
+        return plain_body, reply_and_header + "\n" + quote
 
     html_body = header_html + _esc(body_text_val) + "\n</div>"
     if font_style:
