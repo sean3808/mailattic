@@ -210,6 +210,9 @@ _CSS_LIST_AT_RULE = re.compile(r"@list(?:\s+[^;{}]*)?$", re.IGNORECASE)
 _CSS_COMPOUND_LINK_PSEUDO = re.compile(r"^a:(link|visited)$", re.IGNORECASE)
 _CSS_COMPOUND_TAG_CLASS = re.compile(rf"^({_CSS_IDENT})((?:\.{_CSS_IDENT})*)$")
 _CSS_COMPOUND_CLASS_ONLY = re.compile(rf"^((?:\.{_CSS_IDENT})+)$")
+_CSS_COMPOUND_VML_WILDCARD = re.compile(r"^[A-Za-z][A-Za-z0-9]*\\:\*$")
+_CSS_COMPOUND_DOUBLE_DOT = re.compile(rf"^\.\.{_CSS_IDENT}(?:\.{_CSS_IDENT})*$")
+_CSS_VML_ESCAPE_PREFIX = re.compile(r"(?:^|[\s,>}])[A-Za-z][A-Za-z0-9]*$")
 _CSS_PROP_NAME = re.compile(r"^[A-Za-z_-][A-Za-z0-9_-]*$")
 _CSS_IMPORTANT = re.compile(r"!\s*important\b", re.IGNORECASE)
 # Body attributes that are presentational: carried onto the quote's wrapper.
@@ -593,8 +596,6 @@ def _strip_css_comments_and_check_escapes(raw: str) -> str | None:
             out.append(" ")
             i = end + 2
             continue
-        if ch == "\\":
-            return None
         if ch in ('"', "'"):
             quote = ch
         out.append(ch)
@@ -610,6 +611,13 @@ def _strip_css_comments_and_check_escapes(raw: str) -> str | None:
         text, "-->"
     ):
         return None
+    # Equivalence: Outlook VML namespace wildcards (v\:*, o\:*, w\:*) are the only
+    # out-of-string escapes permitted; every other escape outside a string falls back.
+    for idx, ch in _iter_outside_strings(text):
+        if ch == "\\" and not (
+            text.startswith("\\:*", idx) and _CSS_VML_ESCAPE_PREFIX.search(text[:idx])
+        ):
+            return None
     return text
 
 
@@ -659,9 +667,11 @@ def _find_block_end(text: str, open_idx: int) -> int | None:
     return None
 
 
-def _parse_selector_compound(compound: str) -> _SelectorCompound | None:
-    # Equivalence: only tag, tag.class, .class, a:link, and a:visited compounds
-    # have deterministic matching against <a> without attr/id/pseudo complexity.
+def _parse_selector_compound(
+    compound: str,
+) -> _SelectorCompound | Literal["invalid_double_dot"] | None:
+    # Equivalence: only tag, tag.class, .class, a:link, a:visited, VML wildcards,
+    # and invalid double-dot selectors are classified; everything else falls back.
     if m := _CSS_COMPOUND_LINK_PSEUDO.fullmatch(compound):
         return _SelectorCompound(
             tag="a", classes=frozenset(), pseudo=m.group(1).casefold()
@@ -674,6 +684,15 @@ def _parse_selector_compound(compound: str) -> _SelectorCompound | None:
     if m := _CSS_COMPOUND_CLASS_ONLY.fullmatch(compound):
         classes = frozenset(c.casefold() for c in m.group(1).split(".") if c)
         return _SelectorCompound(tag=None, classes=classes, pseudo=None)
+    # Equivalence: Outlook VML namespace wildcards (v\:*, o\:*, w\:*) cannot match <a>.
+    if _CSS_COMPOUND_VML_WILDCARD.fullmatch(compound):
+        return _SelectorCompound(
+            tag=compound.casefold(), classes=frozenset(), pseudo=None
+        )
+    # Equivalence: a double-dot selector (e.g. Outlook's ..MsoChpDefault) is a syntax
+    # error that causes every CSS parser to drop the entire rule.
+    if _CSS_COMPOUND_DOUBLE_DOT.fullmatch(compound):
+        return "invalid_double_dot"
     return None
 
 
@@ -684,6 +703,7 @@ def _parse_selector_list(
     # keeps subject matching independent of sibling order.
     raw_items = selector_text.split(",")
     parsed_items: list[tuple[_SelectorCompound, ...]] = []
+    has_invalid_double_dot = False
     for raw_item in raw_items:
         item = raw_item.strip()
         if not item:
@@ -703,9 +723,12 @@ def _parse_selector_list(
             parsed = _parse_selector_compound(tok)
             if parsed is None:
                 return None
-            compounds.append(parsed)
+            if parsed == "invalid_double_dot":
+                has_invalid_double_dot = True
+            else:
+                compounds.append(parsed)
         parsed_items.append(tuple(compounds))
-    return tuple(parsed_items)
+    return () if has_invalid_double_dot else tuple(parsed_items)
 
 
 def _has_important_outside_strings(value: str) -> bool:
@@ -792,7 +815,10 @@ def _parse_closed_stylesheet(style_tag: Tag) -> list[_StyleRule] | None:
             declares_color = _parse_declarations(text[brace_idx + 1 : close_idx])
             if declares_color is None:
                 return None
-            rules.append(_StyleRule(selectors=selectors, declares_color=declares_color))
+            if selectors:
+                rules.append(
+                    _StyleRule(selectors=selectors, declares_color=declares_color)
+                )
         i = close_idx + 1
     return rules
 

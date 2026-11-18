@@ -1437,3 +1437,72 @@ def test_important_in_non_competing_rule_falls_back_when_link_hint_present(
     assert result.quote_source == "stored_text"
     assert result.quote_note is not None
     assert "stylesheet rules the quote cannot reproduce" in result.quote_note
+
+
+def test_outlook_vml_conditional_style_block_passes_with_link_hints(
+    tmp_path: Path,
+) -> None:
+    vml_style = (
+        "<!--[if !mso]>\r\n"
+        "<style>\r\n"
+        "v\\:* {behavior:url(#default#VML);}\r\n"
+        "o\\:* {behavior:url(#default#VML);}\r\n"
+        "w\\:* {behavior:url(#default#VML);}\r\n"
+        ".shape {behavior:url(#default#VML);}\r\n"
+        "</style>\r\n"
+        "<![endif]-->"
+    )
+    live_style = (
+        "<!--\r\n"
+        "a:link, span.MsoHyperlink {color:#467886;}\r\n"
+        "span.EmailStyle19 {color:windowtext;}\r\n"
+        "-->"
+    )
+    html = (
+        f"<html><head>{vml_style}<style>{live_style}</style></head>"
+        '<body link="#467886" vlink="#96607D">'
+        '<p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    quoted_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    assert "mailattic-quoted-body a:visited{color:#96607D}" in quoted_html
+    assert "mailattic-quoted-body a:link" not in quoted_html
+
+
+def test_double_dot_selector_rule_is_dropped_and_passes(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>"
+        "..MsoChpDefault {mso-style-type:export-only;}"
+        "</style></head>"
+        '<body link="#467886" vlink="#96607D">'
+        '<p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+
+
+def test_double_dot_selector_drops_whole_rule_including_trailing_a(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>..x a {color:red}</style></head>"
+        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    quoted_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    assert "mailattic-quoted-body a:link{color:green}" in quoted_html
+
+
+def test_non_wildcard_colon_escape_falls_back_when_link_hint_present(
+    tmp_path: Path,
+) -> None:
+    html = (
+        r"<html><head><style>x\:y {color:red}</style></head>"
+        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
