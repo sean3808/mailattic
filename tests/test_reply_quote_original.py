@@ -28,6 +28,7 @@ from mailattic.outbound_commands import _handle_draft_reply
 from mailattic.reply_quote import (
     OriginalUnavailable,
     quotable_original_from_rfc822,
+    quote_notice_for_category,
     verify_quoted_html,
 )
 from tests.test_original_export import FakeImapClient, FakeImapConnection
@@ -239,14 +240,14 @@ def test_active_content_is_removed_and_everything_else_kept() -> None:
         '<p onclick="x()" style="color:red">Hi <a href="javascript:x()">a</a> '
         '<a href="https://example.com/q">b</a></p>'
         '<iframe src="https://example.com"></iframe><object></object><embed>'
-        '<form action="https://example.com"><input></form>'
+        '<form action="https://example.com"><p>Inside the form</p></form>'
         '<base href="https://example.com/"><!--[if gte mso 9]><x:o/><![endif]-->'
         "</body></html>"
     )
 
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
-    assert quotable is not None
+    assert quotable is not None and quotable.rejection_reason is None
     fragment = quotable.html_fragment
     for gone in (
         "<script",
@@ -258,12 +259,82 @@ def test_active_content_is_removed_and_everything_else_kept() -> None:
         "<object",
         "<embed",
         "<form",
-        "<input",
+        'example.com"',
         "<base",
     ):
         assert gone not in fragment
-    for kept in ('style="color:red"', 'href="https://example.com/q"', "[if gte mso 9]"):
+    for kept in (
+        'style="color:red"',
+        'href="https://example.com/q"',
+        "[if gte mso 9]",
+        "<p>Inside the form</p>",
+    ):
         assert kept in fragment
+
+
+@pytest.mark.parametrize(
+    "control",
+    [
+        "<input value='Approve'>",
+        "<button>Approve</button>",
+        "<select><option>Blue</option></select>",
+        "<textarea>Notes</textarea>",
+        "<form action='https://example.com'><button>Approve</button></form>",
+        "<!--[if mso]><button>Approve</button><![endif]-->",
+    ],
+)
+def test_form_controls_fall_back_instead_of_disappearing(
+    tmp_path: Path, control: str
+) -> None:
+    # Sean ruling on #136: removing what the customer can see would quote
+    # something other than what they sent, so the quote falls back and says so.
+    html = f"<html><body><p>Hi</p>{control}</body></html>"
+
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None and "form control" in result.quote_note
+    assert result.quote_notice == quote_notice_for_category("unquotable")
+
+
+def test_form_inside_removed_active_content_does_not_break_sanitising() -> None:
+    html = (
+        "<html><body><p>Hi</p>"
+        "<object><form action='https://example.com'><p>x</p></form></object>"
+        "</body></html>"
+    )
+
+    quotable = quotable_original_from_rfc822(_original_eml(html))
+
+    assert quotable is not None and quotable.rejection_reason is None
+    assert "<object" not in quotable.html_fragment
+    assert "<form" not in quotable.html_fragment
+    assert "<p>Hi</p>" in quotable.html_fragment
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        '<html><body><p style="width: expression(alert(1))">e</p></body></html>',
+        r'<html><body><a style="background:url(java\9 script:alert(1))">x</a>'
+        "</body></html>",
+        "<html><head><style>@import url(https://example.com/a.css);"
+        "p{color:blue}</style></head><body><p>Hi</p></body></html>",
+        "<html><head><style>p{width:expression(alert(1))}</style></head>"
+        "<body><p>Hi</p></body></html>",
+        "<html><body><!--[if mso]><style>@import 'x.css';</style><![endif]-->"
+        "<p>Hi</p></body></html>",
+    ],
+)
+def test_active_styles_fall_back_instead_of_dropping_the_layout(
+    tmp_path: Path, html: str
+) -> None:
+    # Sean ruling on #136: dropping a style rule changes the original's layout.
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None and "active style rule" in result.quote_note
+    assert result.quote_notice == quote_notice_for_category("unquotable")
 
 
 def test_meta_refresh_is_removed_even_without_a_body() -> None:
@@ -281,7 +352,6 @@ def test_script_urls_are_refused_in_any_attribute() -> None:
         "<html><body>"
         '<svg><set attributeName="href" to="javascript:alert(1)"/></svg>'
         '<a href="data:text/html,x">d</a>'
-        '<p style="width: expression(alert(1))">e</p>'
         '<img src="data:image/png;base64,AAAA">'
         '<p style="color: red">kept</p>'
         "</body></html>"
@@ -289,9 +359,9 @@ def test_script_urls_are_refused_in_any_attribute() -> None:
 
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
-    assert quotable is not None
+    assert quotable is not None and quotable.rejection_reason is None
     fragment = quotable.html_fragment
-    for gone in ("javascript:", "data:text/html", "expression("):
+    for gone in ("javascript:", "data:text/html"):
         assert gone not in fragment
     assert 'src="data:image/png;base64,AAAA"' in fragment
     assert 'style="color: red"' in fragment
@@ -305,7 +375,6 @@ def test_script_urls_are_refused_in_any_attribute() -> None:
         'href="&#x01; javascript:alert(1)"',
         'href="vb&#13;script:msgbox(1)"',
         'href="da&#9;ta:text/html,x"',
-        r'style="background:url(java\9 script:alert(1))"',
     ],
 )
 def test_script_urls_split_by_tabs_or_controls_are_refused(attribute: str) -> None:
@@ -499,9 +568,8 @@ def test_style_tag_import_and_expression_are_caught() -> None:
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
     assert quotable is not None
-    assert "@import" not in quotable.html_fragment
-    assert "expression(" not in quotable.html_fragment
-    assert "color:blue" in quotable.html_fragment
+    assert quotable.rejection_reason is not None
+    assert "active style rule" in quotable.rejection_reason
     assert (
         verify_quoted_html("<style>@import 'x.css';</style><p>Hi</p>", ()) is not None
     )
@@ -529,8 +597,8 @@ def test_css_escapes_and_comments_do_not_hide_active_style(css: str) -> None:
     assert verify_quoted_html(f'<p style="{css}">Hi</p>', ()) is not None
     html = f"<html><head><style>{css}</style></head><body><p>Hi</p></body></html>"
     quotable = quotable_original_from_rfc822(_original_eml(html))
-    assert quotable is not None and quotable.rejection_reason is None
-    assert css not in quotable.html_fragment
+    assert quotable is not None and quotable.rejection_reason is not None
+    assert "active style rule" in quotable.rejection_reason
 
 
 def test_word_vml_behavior_rule_and_escaped_selector_are_kept() -> None:

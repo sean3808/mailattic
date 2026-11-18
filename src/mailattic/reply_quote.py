@@ -161,6 +161,16 @@ _ACTIVE_TAGS = (
     "base",
     "link",
 )
+# Active tags the reader sees: removing them changes what the customer wrote,
+# so the sanitiser leaves them for the gate to refuse (Sean ruling on #136).
+_VISIBLE_ACTIVE_TAGS = frozenset({"input", "button", "select", "textarea"})
+# Removed as a wrapper only, so the visible content inside it stays.
+_UNWRAPPED_ACTIVE_TAGS = frozenset({"form"})
+# Removing an active style drops the sender's layout, so it is refused instead.
+_ACTIVE_STYLE_REASON = (
+    "original HTML has an active style rule (expression, @import or script URL), "
+    "and removing it would change the original's layout"
+)
 _LINK_ATTRIBUTES = ("href", "xlink:href", "action", "formaction")
 _SCRIPT_URL = re.compile(r"^(?:javascript|vbscript)\s*:", re.IGNORECASE)
 _DATA_URL = re.compile(r"^data\s*:", re.IGNORECASE)
@@ -379,13 +389,22 @@ def _inspect_soup(
     Returns ``(changed, required_cids, optional_cids, violation)``. ``cid:``
     values on ``<a href>`` / ``<area href>`` are optional (attached when present,
     never required to resolve); every other ``cid:`` is required. When
-    ``remove_active`` is true, active tags/attributes/styles are stripped in
-    place; otherwise the first active-content violation is returned.
+    ``remove_active`` is true, active content the reader cannot see is stripped
+    in place; content whose removal would change what the reader sees (form
+    controls, active styles) is left for the gate. Otherwise the first
+    active-content violation is returned.
     """
     changed = False
     if remove_active:
         for tag in soup.find_all(_ACTIVE_TAGS):
-            tag.decompose()
+            tag_name = tag.name.casefold()
+            # Already gone with an active ancestor (e.g. a form inside <object>).
+            if tag.decomposed or tag_name in _VISIBLE_ACTIVE_TAGS:
+                continue
+            if tag_name in _UNWRAPPED_ACTIVE_TAGS:
+                tag.unwrap()
+            else:
+                tag.decompose()
             changed = True
     required_cids: set[str] = set()
     optional_cids: set[str] = set()
@@ -395,12 +414,21 @@ def _inspect_soup(
 
     for tag in soup.find_all(True):
         tag_name = tag.name.casefold()
+        if not remove_active and tag_name in _VISIBLE_ACTIVE_TAGS:
+            return violation(
+                f"original HTML has a form control <{tag.name}>, "
+                "and removing it would change what the customer sent"
+            )
         if not remove_active and tag_name in _ACTIVE_TAGS:
             return violation(f"original HTML retained active tag <{tag.name}>")
         for name in list(tag.attrs):
             attr_name = name.casefold()
             value = tag.attrs[name]
             if _is_active_attribute(attr_name, value):
+                if attr_name == "style":
+                    if not remove_active:
+                        return violation(_ACTIVE_STYLE_REASON)
+                    continue
                 if not remove_active:
                     return violation(f"original HTML retained active attribute {name}")
                 del tag.attrs[name]
@@ -418,9 +446,7 @@ def _inspect_soup(
             style_text = tag.get_text()
             if _css_is_active(style_text):
                 if not remove_active:
-                    return violation("original HTML retained active style rule")
-                tag.decompose()
-                changed = True
+                    return violation(_ACTIVE_STYLE_REASON)
             elif style_text:
                 required_cids.update(_css_cids(style_text))
     return changed, required_cids, optional_cids, None
