@@ -193,7 +193,6 @@ _URL_TAB_NEWLINE = re.compile(r"[\t\n\r]")
 _ACTIVE_STYLE = re.compile(
     r"expression\s*\(|(?:javascript|vbscript)\s*:|@import\b", re.IGNORECASE
 )
-_CID_REFERENCE = re.compile(r"cid:([^\"'\s)>]+)", re.IGNORECASE)
 _CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|$)", re.DOTALL)
 _CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
 _CSS_LINE_CONTINUATION = re.compile(r"\\(?:\r\n|[\n\r\f])")
@@ -203,6 +202,17 @@ _NON_CANONICAL_CID_REASON = (
 )
 _LINK_STYLESHEET_FALLBACK_REASON = (
     "original's link colours depend on stylesheet rules the quote cannot reproduce"
+)
+_BODY_STYLESHEET_FALLBACK_REASON = (
+    "original's body colours depend on stylesheet rules the quote cannot reproduce"
+)
+_RESERVED_CLASS_FALLBACK_REASON = (
+    "original already uses the quote's reserved class name"
+)
+_BAD_CID_CHARS = frozenset("\"'()<>\\")
+_ATTR_CID_REFERENCE = re.compile(r"cid:([^\s]+)", re.IGNORECASE)
+_CSS_URL_TOKEN = re.compile(
+    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)""", re.IGNORECASE
 )
 _DIV_WRAPPER_FALLBACK_REASON = (
     "original's stylesheet targets div elements, "
@@ -431,19 +441,42 @@ def _is_valid_color(value: str, *, allow_alpha_hex: bool) -> bool:
     return bool(hex_re.fullmatch(stripped)) or stripped.casefold() in _CSS_NAMED_COLORS
 
 
-def _cids_in_text_ordered(text: str) -> list[str]:
-    return [urllib.parse.unquote(cid) for cid in _CID_REFERENCE.findall(text)]
+def _attr_cids_ordered(text: str) -> tuple[list[str], bool]:
+    ids: list[str] = []
+    valid = True
+    for raw_id in _ATTR_CID_REFERENCE.findall(text):
+        if any(ch in _BAD_CID_CHARS for ch in raw_id):
+            valid = False
+        ids.append(urllib.parse.unquote(raw_id))
+    return ids, valid
+
+
+def _css_url_cids_ordered(text: str) -> tuple[list[str], bool]:
+    ids: list[str] = []
+    valid = True
+    for match in _CSS_URL_TOKEN.finditer(text):
+        inner = next(g for g in match.groups() if g is not None).strip()
+        if inner[:4].casefold() != "cid:":
+            continue
+        raw_id = inner[4:]
+        if not raw_id or any(ch in _BAD_CID_CHARS or ch.isspace() for ch in raw_id):
+            valid = False
+        ids.append(urllib.parse.unquote(raw_id))
+    return ids, valid
 
 
 def _cids_and_canonical_check(text: str) -> tuple[set[str], bool]:
     """Collect ``cid:`` ids after WHATWG URL pre-processing and check literal match."""
-    literal = _cids_in_text_ordered(text)
-    normalised = _cids_in_text_ordered(_url_normalised(text))
-    return set(normalised), literal == normalised
+    literal, lit_valid = _attr_cids_ordered(text)
+    normalised, norm_valid = _attr_cids_ordered(_url_normalised(text))
+    return set(normalised), lit_valid and norm_valid and literal == normalised
 
 
 def _css_cids(text: str) -> tuple[set[str], bool]:
-    return _cids_and_canonical_check(_css_normalised(text))
+    css = _css_normalised(text)
+    literal, lit_valid = _css_url_cids_ordered(css)
+    normalised, norm_valid = _css_url_cids_ordered(_url_normalised(css))
+    return set(normalised), lit_valid and norm_valid and literal == normalised
 
 
 _HIDDEN_COND_RE = re.compile(
@@ -649,15 +682,17 @@ def _inspect_soup(
                 del tag.attrs[name]
                 changed = True
             else:
-                cids, attr_canonical = _extract_cids_from_attr(value)
-                if not remove_active and not attr_canonical:
-                    return violation(_NON_CANONICAL_CID_REASON)
                 if attr_name == "style":
+                    cids: set[str] = set()
                     for text in _attr_strings(value):
                         css_cids, css_canonical = _css_cids(text)
                         if not remove_active and not css_canonical:
                             return violation(_NON_CANONICAL_CID_REASON)
                         cids |= css_cids
+                else:
+                    cids, attr_canonical = _extract_cids_from_attr(value)
+                    if not remove_active and not attr_canonical:
+                        return violation(_NON_CANONICAL_CID_REASON)
                 if _is_link_href(tag_name, attr_name):
                     optional_cids.update(cids)
                 else:
@@ -994,10 +1029,10 @@ def _parse_closed_stylesheet(style_tag: Tag) -> list[_StyleRule] | None:
     return rules
 
 
-def _analyse_link_stylesheets(
+def _analyse_presentational_stylesheets(
     view: _RenderView,
-) -> tuple[set[str], set[str]] | None:
-    """Return ``(covered, competing)`` pseudos, or ``None`` if outside grammar."""
+) -> tuple[set[str], set[str], bool] | None:
+    """Return ``(covered_link, competing_link, body_competes)``, or ``None``."""
     docs: list[tuple[BeautifulSoup, bool]] = [(view.root, True)]
     for sub in view.conditional_subdocs:
         if not sub.comment.decomposed:
@@ -1008,8 +1043,14 @@ def _analyse_link_stylesheets(
         for doc, _ in docs
         for a_tag in doc.find_all("a")
     ]
+    body_class_sets = [
+        frozenset(c.casefold() for c in _attr_strings(body_tag.get("class")))
+        for doc, _ in docs
+        for body_tag in doc.find_all("body")
+    ]
     covered: set[str] = set()
     competing: set[str] = set()
+    body_competes = False
 
     for doc, is_live in docs:
         for style_tag in doc.find_all("style"):
@@ -1029,6 +1070,18 @@ def _analyse_link_stylesheets(
                                 covered.add(subj.pseudo)
                 for selector in rule.selectors:
                     subj = selector[-1]
+                    if subj.tag == "body":
+                        if not subj.classes or any(
+                            subj.classes <= b_cls for b_cls in body_class_sets
+                        ):
+                            body_competes = True
+                    elif (
+                        subj.tag is None
+                        and subj.classes
+                        and any(subj.classes <= b_cls for b_cls in body_class_sets)
+                    ):
+                        body_competes = True
+
                     if subj.tag is not None and subj.tag != "a":
                         continue
                     if subj.pseudo == "link":
@@ -1040,7 +1093,7 @@ def _analyse_link_stylesheets(
                             competing.update(("link", "visited", "active"))
                     else:
                         competing.update(("link", "visited", "active"))
-    return covered, competing
+    return covered, competing, body_competes
 
 
 def _strip_cdo_cdc_tokens(css: str) -> str:
@@ -1350,8 +1403,26 @@ def _stylesheet_conflicts_with_wrapper_divs(
     return False
 
 
-def _body_has_link_hints(body: Tag) -> bool:
-    for name in _BODY_LINK_ATTRS:
+def _uses_reserved_quote_class(view: _RenderView) -> bool:
+    docs: list[BeautifulSoup] = [view.root]
+    for sub in view.conditional_subdocs:
+        if not sub.comment.decomposed:
+            docs.append(sub.soup)
+    for doc in docs:
+        for tag in doc.find_all(True):
+            if any(
+                _QUOTE_BODY_CLASS in cls.casefold()
+                for cls in _attr_strings(tag.get("class"))
+            ):
+                return True
+        for style_tag in doc.find_all("style"):
+            if _QUOTE_BODY_CLASS in _css_normalised(style_tag.get_text()).casefold():
+                return True
+    return False
+
+
+def _body_has_presentational_hints(body: Tag) -> bool:
+    for name in (*_BODY_COLOR_STYLE, "background", *_BODY_LINK_ATTRS):
         value = body.get(name)
         if isinstance(value, str) and value.strip():
             return True
@@ -1367,11 +1438,13 @@ def _to_fragment_in_place(view: _RenderView) -> str | None:
     document ``<title>`` (plus what the sanitiser already removed). ``<head>``
     loses its wrapper and keeps its ``<style>`` and conditional comments in
     place. ``<html>`` and ``<body>`` each become a ``<div>`` in place (nested,
-    keeping their own attributes). Returns a fallback reason if wrapper
-    ``<div>``s conflict with stylesheet selectors, body colours use legacy
-    values, or link-hint stylesheet analysis falls outside the closed grammar
-    or competes.
+    keeping their own attributes). Returns a fallback reason if the original
+    uses the reserved quote class, wrapper ``<div>``s conflict with stylesheet
+    selectors, body colours use legacy values, or presentational-hint
+    stylesheet analysis falls outside the closed grammar or competes.
     """
+    if _uses_reserved_quote_class(view):
+        return _RESERVED_CLASS_FALLBACK_REASON
     root = view.root
     for node in list(root.descendants):
         if isinstance(node, Doctype):
@@ -1405,17 +1478,19 @@ def _to_fragment_in_place(view: _RenderView) -> str | None:
         html_tag.name = "div"
     covered_pseudos: set[str] = set()
     competing_pseudos: set[str] = set()
-    if any(_body_has_link_hints(body) for body in bodies):
-        analysis = _analyse_link_stylesheets(view)
+    body_competes = False
+    if any(_body_has_presentational_hints(body) for body in bodies):
+        analysis = _analyse_presentational_stylesheets(view)
         if analysis is None:
             return _LINK_STYLESHEET_FALLBACK_REASON
-        covered_pseudos, competing_pseudos = analysis
+        covered_pseudos, competing_pseudos, body_competes = analysis
     for body in bodies:
         if reason := _rewrite_body_as_div(
             root,
             body,
             covered_pseudos=covered_pseudos,
             competing_pseudos=competing_pseudos,
+            body_competes=body_competes,
         ):
             return reason
     return None
@@ -1427,6 +1502,7 @@ def _rewrite_body_as_div(
     *,
     covered_pseudos: set[str],
     competing_pseudos: set[str],
+    body_competes: bool,
 ) -> str | None:
     """The ``<body>`` becomes a ``<div>`` in place, keeping its presentation.
 
@@ -1434,14 +1510,15 @@ def _rewrite_body_as_div(
     ``lang``, ``style``, ...) stays as written, so the original's styles that
     target it still apply. The presentational body-only attributes have no
     meaning on a ``<div>`` and are translated instead: ``bgcolor`` / ``text``
-    / ``background`` become the equivalent CSS; ``link`` / ``vlink`` /
-    ``alink`` are dropped when covered by a live top-level rule setting
-    ``color``, kept as scoped link-colour rules when no competing rule exists
-    in the closed grammar, and otherwise trigger fallback; non-empty values
-    that are not ``#`` + 3/6 hex digits or a CSS named colour trigger
-    fallback. A stylesheet rule that targets the ``body`` element by name no
-    longer matches the quote (it is a ``<div>`` inside the reply's own body);
-    that is accepted.
+    / ``background`` become inline CSS when no rule in the closed grammar can
+    match ``<body>``; ``link`` / ``vlink`` / ``alink`` are dropped when
+    covered by a live top-level rule setting a valid ``color``, kept as
+    scoped link-colour rules when no competing rule exists in the closed
+    grammar, and otherwise trigger fallback; non-empty colour values that are
+    not ``#`` + 3/6 hex digits or a CSS named colour trigger fallback. A
+    stylesheet rule that targets the ``body`` element by name no longer
+    matches the quote (it is a ``<div>`` inside the reply's own body); that
+    is accepted.
     """
 
     def text_of(name: str) -> str:
@@ -1462,8 +1539,12 @@ def _rewrite_body_as_div(
         if color is None:
             return _LEGACY_BODY_COLOR_REASON
         if color:
+            if body_competes:
+                return _BODY_STYLESHEET_FALLBACK_REASON
             declarations.append(f"{prop}:{color}")
     if background := text_of("background"):
+        if body_competes:
+            return _BODY_STYLESHEET_FALLBACK_REASON
         url = urllib.parse.quote(background, safe=_URL_SAFE)
         declarations.append(f'background-image:url("{url}")')
     if body_style := text_of("style"):

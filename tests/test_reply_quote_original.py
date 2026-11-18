@@ -1622,3 +1622,104 @@ def test_tab_inside_cid_id_falls_back(tmp_path: Path) -> None:
         "inline-image reference in a form mail clients read differently"
         in result.quote_note
     )
+
+
+def test_body_text_hint_with_matching_class_rule_falls_back(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>.theme{color:blue}</style></head>"
+        '<body class="theme" text="red"><p>x</p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
+
+
+def test_body_text_hint_with_body_rule_falls_back(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>body{color:blue}</style></head>"
+        '<body text="red"><p>x</p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+
+
+def test_outlook_live_style_with_bgcolor_and_link_hints_passes(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>"
+        "a:link, span.MsoHyperlink{color:#467886}"
+        "span.EmailStyle19{color:windowtext}"
+        "</style></head>"
+        '<body bgcolor="white" link="#467886" vlink="#96607D">'
+        '<p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    quoted_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    assert "background-color:white" in quoted_html
+    assert "mailattic-quoted-body a:visited{color:#96607D}" in quoted_html
+
+
+def test_body_text_hint_with_unmatched_class_rule_passes(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>.theme{color:blue}</style></head>"
+        '<body text="red"><p>x</p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+
+
+def test_body_bgcolor_hint_with_media_rule_falls_back(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>@media screen{p{color:blue}}</style></head>"
+        '<body bgcolor="white"><p>x</p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+
+
+def test_original_using_reserved_quote_class_falls_back(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>.mailattic-quoted-body > p{display:none}</style></head>"
+        '<body link="green"><p>x</p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "reserved class name" in result.quote_note
+
+
+def test_cid_with_closing_paren_in_img_src_falls_back(tmp_path: Path) -> None:
+    html = '<html><body><img src="cid:logo@x)trailer"></body></html>'
+    eml = _eml_with_cid(html, "logo@x")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert (
+        "inline-image reference in a form mail clients read differently"
+        in result.quote_note
+    )
+
+
+def test_cid_with_opening_paren_in_img_src_falls_back(tmp_path: Path) -> None:
+    html = '<html><body><img src="cid:lo(go@x"></body></html>'
+    eml = _eml_with_cid(html, "lo(go@x")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert (
+        "inline-image reference in a form mail clients read differently"
+        in result.quote_note
+    )
+
+
+def test_normal_unquoted_and_quoted_cid_in_css_pass(tmp_path: Path) -> None:
+    html = (
+        '<html><body><p style="background:url(cid:logo@x)">a</p>'
+        '<p style="background:url(&quot;cid:logo@x&quot;)">b</p></body></html>'
+    )
+    eml = _eml_with_cid(html, "logo@x")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "original"
