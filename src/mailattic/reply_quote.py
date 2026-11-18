@@ -70,6 +70,7 @@ from bs4 import (
     Comment,
     Declaration,
     Doctype,
+    NavigableString,
     ProcessingInstruction,
     Tag,
 )
@@ -183,22 +184,59 @@ _ACTIVE_STYLE_REASON = (
     "original HTML has an active style rule (expression, @import or script URL), "
     "and removing it would change the original's layout"
 )
+_CSS_WS = " \t\n\r\f"
+_HTML_WS = " \t\n\r\f"
+_CSS_WS_RE = re.compile(r"[ \t\n\r\f]+")
+_ASCII_LOWER_TRANS = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+)
+
+
+def _ascii_lower(text: str) -> str:
+    return text.translate(_ASCII_LOWER_TRANS)
+
+
+def _css_strip(text: str) -> str:
+    return text.strip(_CSS_WS)
+
+
+def _css_lstrip(text: str) -> str:
+    return text.lstrip(_CSS_WS)
+
+
+def _css_rstrip(text: str) -> str:
+    return text.rstrip(_CSS_WS)
+
+
+def _html_strip(text: str) -> str:
+    return text.strip(_HTML_WS)
+
+
+def _css_split_ws(text: str) -> list[str]:
+    stripped = _css_strip(text)
+    return _CSS_WS_RE.split(stripped) if stripped else []
+
+
 _LINK_ATTRIBUTES = ("href", "xlink:href", "action", "formaction")
-_SCRIPT_URL = re.compile(r"^(?:javascript|vbscript)\s*:", re.IGNORECASE)
-_DATA_URL = re.compile(r"^data\s*:", re.IGNORECASE)
+_SCRIPT_URL = re.compile(r"^(?:javascript|vbscript)[ \t\n\r\f]*:", re.ASCII)
+_DATA_URL = re.compile(r"^data[ \t\n\r\f]*:", re.ASCII)
 # What a URL parser drops before reading the scheme (WHATWG URL: leading and
 # trailing C0 controls and spaces, and every tab or newline anywhere).
 _URL_EDGE = re.compile(r"^[\x00-\x20]+|[\x00-\x20]+$")
 _URL_TAB_NEWLINE = re.compile(r"[\t\n\r]")
 _ACTIVE_STYLE = re.compile(
-    r"expression\s*\(|(?:javascript|vbscript)\s*:|@import\b", re.IGNORECASE
+    r"expression[ \t\n\r\f]*\(|(?:javascript|vbscript)[ \t\n\r\f]*:"
+    r"|@import(?![A-Za-z0-9_-])",
+    re.ASCII,
 )
-_CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|$)", re.DOTALL)
 _CSS_HEX_ESCAPE = re.compile(r"\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?")
 _CSS_LINE_CONTINUATION = re.compile(r"\\(?:\r\n|[\n\r\f])")
 _CSS_CHAR_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
 _NON_CANONICAL_CID_REASON = (
     "original writes an inline-image reference in a form mail clients read differently"
+)
+_NON_ATTACHABLE_LINK_CID_REASON = (
+    "original links to an attached file the quote cannot carry"
 )
 _LINK_STYLESHEET_FALLBACK_REASON = (
     "original's link colours depend on stylesheet rules the quote cannot reproduce"
@@ -209,10 +247,16 @@ _BODY_STYLESHEET_FALLBACK_REASON = (
 _RESERVED_CLASS_FALLBACK_REASON = (
     "original already uses the quote's reserved class name"
 )
+_OUTSIDE_BODY_FALLBACK_REASON = (
+    "original has content outside its <body>, which mail clients move into the body"
+)
+_HEAD_MOVABLE_TAGS = frozenset(
+    {"style", "meta", "link", "title", "base", "script", "noscript", "template"}
+)
 _BAD_CID_CHARS = frozenset("\"'()<>\\")
-_ATTR_CID_REFERENCE = re.compile(r"cid:([^\s]+)", re.IGNORECASE)
+_ATTR_CID_REFERENCE = re.compile(r"[Cc][Ii][Dd]:([^ \t\n\r\f]+)")
 _CSS_URL_TOKEN = re.compile(
-    r"""url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)""", re.IGNORECASE
+    r"""[Uu][Rr][Ll]\([ \t\n\r\f]*(?:"([^"]*)"|'([^']*)'|([^)]*))[ \t\n\r\f]*\)"""
 )
 _DIV_WRAPPER_FALLBACK_REASON = (
     "original's stylesheet targets div elements, "
@@ -222,16 +266,16 @@ _LEGACY_BODY_COLOR_REASON = (
     "original's body colour uses a legacy HTML colour value the quote cannot reproduce"
 )
 _CSS_IDENT = r"[A-Za-z_][A-Za-z0-9_-]*"
-_CSS_PAGE_AT_RULE = re.compile(rf"@page(?:\s+{_CSS_IDENT})?$", re.IGNORECASE)
-_CSS_LIST_AT_RULE = re.compile(r"@list(?:\s+[^;{}]*)?$", re.IGNORECASE)
-_CSS_COMPOUND_LINK_PSEUDO = re.compile(r"^a:(link|visited)$", re.IGNORECASE)
+_CSS_PAGE_AT_RULE = re.compile(rf"@page(?:[ \t\n\r\f]+{_CSS_IDENT})?$", re.ASCII)
+_CSS_LIST_AT_RULE = re.compile(r"@list(?:[ \t\n\r\f]+[^;{}]*)?$", re.ASCII)
+_CSS_COMPOUND_LINK_PSEUDO = re.compile(r"^a:(link|visited)$", re.ASCII)
 _CSS_COMPOUND_TAG_CLASS = re.compile(rf"^({_CSS_IDENT})((?:\.{_CSS_IDENT})*)$")
 _CSS_COMPOUND_CLASS_ONLY = re.compile(rf"^((?:\.{_CSS_IDENT})+)$")
 _CSS_COMPOUND_VML_WILDCARD = re.compile(r"^[A-Za-z][A-Za-z0-9]*\\:\*$")
 _CSS_COMPOUND_DOUBLE_DOT = re.compile(rf"^\.\.{_CSS_IDENT}(?:\.{_CSS_IDENT})*$")
-_CSS_VML_ESCAPE_PREFIX = re.compile(r"(?:^|[\s,>}])[A-Za-z][A-Za-z0-9]*$")
+_CSS_VML_ESCAPE_PREFIX = re.compile(r"(?:^|[ \t\n\r\f,>}])[A-Za-z][A-Za-z0-9]*$")
 _CSS_PROP_NAME = re.compile(r"^[A-Za-z_-][A-Za-z0-9_-]*$")
-_CSS_IMPORTANT = re.compile(r"!\s*important\b", re.IGNORECASE)
+_CSS_IMPORTANT = re.compile(r"![ \t\n\r\f]*important(?![A-Za-z0-9_-])", re.ASCII)
 _CSS_HEX_COLOR_36 = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
 _CSS_HEX_COLOR_3468 = re.compile(
     r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
@@ -388,8 +432,15 @@ _CSS_NAMED_COLORS = frozenset(
         "yellowgreen",
     }
 )
-_CSS_OF_TYPE_PSEUDO = re.compile(r":[A-Za-z-]*-of-type\b", re.IGNORECASE)
-_CSS_DIV_TYPE_PREFIX = re.compile(r"^div(?:$|[.#\[:])", re.IGNORECASE)
+_CSS_OF_TYPE_PSEUDO = re.compile(r":[A-Za-z-]*-of-type(?![A-Za-z0-9_-])", re.ASCII)
+_CSS_FUNC_PSEUDO = re.compile(
+    r":(?:is|where|not|has|matches|-webkit-any|-moz-any)\(", re.ASCII
+)
+_CSS_ROOT_PSEUDO = re.compile(r":root(?![A-Za-z0-9_-])", re.ASCII)
+_CSS_DIV_TYPE_PREFIX = re.compile(r"^div(?:$|[.#\[:])", re.ASCII)
+_CSS_DIV_ANYWHERE = re.compile(
+    r"(?:^|[ \t\n\r\f,>+~(])div(?=$|[ \t\n\r\f,>+~).#\[:])", re.ASCII
+)
 _CSS_SKIP_AT_RULES = frozenset({"@font-face", "@page", "@list"})
 # Body attributes that are presentational: carried onto the quote's wrapper.
 _BODY_COLOR_STYLE = {"bgcolor": "background-color", "text": "color"}
@@ -404,6 +455,39 @@ _QUOTE_BODY_CLASS = "mailattic-quoted-body"
 _URL_SAFE = ":/?#[]@!$&*+,;=%~-._"
 
 
+def _strip_css_comments_preserving_strings(text: str) -> str:
+    """Strip ``/* ... */`` comments outside quoted strings."""
+    out: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\":
+                if i + 1 < n:
+                    out.append(text[i : i + 2])
+                    i += 2
+                    continue
+                out.append(ch)
+                i += 1
+                continue
+            out.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _css_normalised(text: str) -> str:
     """CSS text as a CSS parser reads it: comments removed, escapes decoded.
 
@@ -415,7 +499,7 @@ def _css_normalised(text: str) -> str:
         code = int(match.group(1), 16)
         return chr(code) if 0 < code <= 0x10FFFF else "\ufffd"
 
-    text = _CSS_COMMENT.sub("", text)
+    text = _strip_css_comments_preserving_strings(text)
     text = _CSS_LINE_CONTINUATION.sub("", text)
     text = _CSS_HEX_ESCAPE.sub(hex_char, text)
     return _CSS_CHAR_ESCAPE.sub(lambda match: match.group(1), text)
@@ -429,16 +513,18 @@ def _url_normalised(text: str) -> str:
 def _css_is_active(text: str) -> bool:
     # url() values go through the URL parser too, so tabs and newlines inside
     # a scheme (`java\9 script:`) vanish before the browser reads it.
-    css = _css_normalised(text)
+    css = _ascii_lower(_css_normalised(text))
     return bool(
         _ACTIVE_STYLE.search(css) or _ACTIVE_STYLE.search(_URL_TAB_NEWLINE.sub("", css))
     )
 
 
 def _is_valid_color(value: str, *, allow_alpha_hex: bool) -> bool:
-    stripped = value.strip()
+    stripped = _css_strip(value)
     hex_re = _CSS_HEX_COLOR_3468 if allow_alpha_hex else _CSS_HEX_COLOR_36
-    return bool(hex_re.fullmatch(stripped)) or stripped.casefold() in _CSS_NAMED_COLORS
+    return (
+        bool(hex_re.fullmatch(stripped)) or _ascii_lower(stripped) in _CSS_NAMED_COLORS
+    )
 
 
 def _attr_cids_ordered(text: str) -> tuple[list[str], bool]:
@@ -455,11 +541,11 @@ def _css_url_cids_ordered(text: str) -> tuple[list[str], bool]:
     ids: list[str] = []
     valid = True
     for match in _CSS_URL_TOKEN.finditer(text):
-        inner = next(g for g in match.groups() if g is not None).strip()
-        if inner[:4].casefold() != "cid:":
+        inner = _css_strip(next(g for g in match.groups() if g is not None))
+        if _ascii_lower(inner[:4]) != "cid:":
             continue
         raw_id = inner[4:]
-        if not raw_id or any(ch in _BAD_CID_CHARS or ch.isspace() for ch in raw_id):
+        if not raw_id or any(ch in _BAD_CID_CHARS or ch in _CSS_WS for ch in raw_id):
             valid = False
         ids.append(urllib.parse.unquote(raw_id))
     return ids, valid
@@ -607,11 +693,19 @@ def quotable_original_from_rfc822(rfc822: bytes) -> QuotableOriginal | None:
     fragment, required_cids, optional_cids, fragment_rejection = _sanitised_fragment(
         source_html
     )
-    inline_parts = _referenced_inline_parts(message, required_cids | optional_cids)
-    attached_images = {
-        part.content_id.casefold() for part in inline_parts if part.maintype == "image"
-    }
-    rejection = verify_quoted_html(fragment, attached_images) or fragment_rejection
+    inline_parts, non_attachable_cids = _referenced_inline_parts(
+        message, required_cids | optional_cids
+    )
+    attached_images = {part.content_id.casefold() for part in inline_parts}
+    link_non_attachable = any(
+        cid.casefold() in non_attachable_cids and cid.casefold() not in attached_images
+        for cid in optional_cids
+    )
+    rejection = (
+        verify_quoted_html(fragment, attached_images)
+        or (_NON_ATTACHABLE_LINK_CID_REASON if link_non_attachable else None)
+        or fragment_rejection
+    )
     unresolved = tuple(
         sorted(cid for cid in required_cids if cid.casefold() not in attached_images)
     )
@@ -768,10 +862,10 @@ def _style_tag_is_unconditional(style_tag: Tag) -> bool:
     if len(attrs) != 1:
         return False
     ((name, value),) = attrs.items()
-    if name.casefold() != "type":
+    if _ascii_lower(name) != "type":
         return False
     strings = _attr_strings(value)
-    return len(strings) == 1 and strings[0].strip().casefold() == "text/css"
+    return len(strings) == 1 and _ascii_lower(_css_strip(strings[0])) == "text/css"
 
 
 def _strip_css_comments_and_check_escapes(raw: str) -> str | None:
@@ -808,11 +902,11 @@ def _strip_css_comments_and_check_escapes(raw: str) -> str | None:
         i += 1
     if quote is not None:
         return None
-    text = "".join(out).strip()
+    text = _css_strip("".join(out))
     if text.startswith("<!--"):
-        text = text[4:].lstrip()
+        text = _css_lstrip(text[4:])
     if text.endswith("-->"):
-        text = text[:-3].rstrip()
+        text = _css_rstrip(text[:-3])
     if _contains_outside_strings(text, "<!--") or _contains_outside_strings(
         text, "-->"
     ):
@@ -878,22 +972,20 @@ def _parse_selector_compound(
 ) -> _SelectorCompound | Literal["invalid_double_dot"] | None:
     # Equivalence: only tag, tag.class, .class, a:link, a:visited, VML wildcards,
     # and invalid double-dot selectors are classified; everything else falls back.
-    if m := _CSS_COMPOUND_LINK_PSEUDO.fullmatch(compound):
-        return _SelectorCompound(
-            tag="a", classes=frozenset(), pseudo=m.group(1).casefold()
-        )
+    if m := _CSS_COMPOUND_LINK_PSEUDO.fullmatch(_ascii_lower(compound)):
+        return _SelectorCompound(tag="a", classes=frozenset(), pseudo=m.group(1))
     if m := _CSS_COMPOUND_TAG_CLASS.fullmatch(compound):
-        classes = frozenset(c.casefold() for c in m.group(2).split(".") if c)
+        classes = frozenset(_ascii_lower(c) for c in m.group(2).split(".") if c)
         return _SelectorCompound(
-            tag=m.group(1).casefold(), classes=classes, pseudo=None
+            tag=_ascii_lower(m.group(1)), classes=classes, pseudo=None
         )
     if m := _CSS_COMPOUND_CLASS_ONLY.fullmatch(compound):
-        classes = frozenset(c.casefold() for c in m.group(1).split(".") if c)
+        classes = frozenset(_ascii_lower(c) for c in m.group(1).split(".") if c)
         return _SelectorCompound(tag=None, classes=classes, pseudo=None)
     # Equivalence: Outlook VML namespace wildcards (v\:*, o\:*, w\:*) cannot match <a>.
     if _CSS_COMPOUND_VML_WILDCARD.fullmatch(compound):
         return _SelectorCompound(
-            tag=compound.casefold(), classes=frozenset(), pseudo=None
+            tag=_ascii_lower(compound), classes=frozenset(), pseudo=None
         )
     # Equivalence: a double-dot selector (e.g. Outlook's ..MsoChpDefault) is a syntax
     # error that causes every CSS parser to drop the entire rule.
@@ -911,10 +1003,10 @@ def _parse_selector_list(
     parsed_items: list[tuple[_SelectorCompound, ...]] = []
     has_invalid_double_dot = False
     for raw_item in raw_items:
-        item = raw_item.strip()
+        item = _css_strip(raw_item)
         if not item:
             return None
-        tokens = re.sub(r"\s*>\s*", " > ", item).split()
+        tokens = _css_split_ws(re.sub(r"[ \t\n\r\f]*>[ \t\n\r\f]*", " > ", item))
         if not tokens or tokens[0] == ">" or tokens[-1] == ">":
             return None
         compounds: list[_SelectorCompound] = []
@@ -939,7 +1031,7 @@ def _parse_selector_list(
 
 def _has_important_outside_strings(value: str) -> bool:
     outside = "".join(ch for _, ch in _iter_outside_strings(value))
-    return bool(_CSS_IMPORTANT.search(outside))
+    return bool(_CSS_IMPORTANT.search(_ascii_lower(outside)))
 
 
 def _split_top_level(text: str, sep: str) -> list[str]:
@@ -964,14 +1056,14 @@ def _parse_declarations(block_body: str) -> bool | None:
     # or overrides the link-hint cascade; only 'color' affects link hints.
     declares_color = False
     for raw_decl in _split_top_level(block_body, ";"):
-        decl = raw_decl.strip()
+        decl = _css_strip(raw_decl)
         if not decl:
             continue
         if ":" not in decl:
             return None
         prop, val = decl.split(":", 1)
-        prop_cf = prop.strip().casefold()
-        val_stripped = val.strip()
+        prop_cf = _ascii_lower(_css_strip(prop))
+        val_stripped = _css_strip(val)
         if not _CSS_PROP_NAME.fullmatch(prop_cf) or not val_stripped:
             return None
         if prop_cf == "all":
@@ -995,23 +1087,23 @@ def _parse_closed_stylesheet(style_tag: Tag) -> list[_StyleRule] | None:
     i = 0
     n = len(text)
     while i < n:
-        while i < n and text[i].isspace():
+        while i < n and text[i] in _CSS_WS:
             i += 1
         if i >= n:
             break
         brace_idx = _find_open_brace(text, i)
         if brace_idx is None:
             return None
-        prelude = text[i:brace_idx].strip()
+        prelude = _css_strip(text[i:brace_idx])
         close_idx = _find_block_end(text, brace_idx)
         if close_idx is None:
             return None
         if prelude.startswith("@"):
-            prelude_cf = prelude.casefold()
+            prelude_cf = _ascii_lower(prelude)
             if not (
                 prelude_cf == "@font-face"
-                or _CSS_PAGE_AT_RULE.fullmatch(prelude)
-                or _CSS_LIST_AT_RULE.fullmatch(prelude)
+                or _CSS_PAGE_AT_RULE.fullmatch(prelude_cf)
+                or _CSS_LIST_AT_RULE.fullmatch(prelude_cf)
             ):
                 return None
         else:
@@ -1039,12 +1131,12 @@ def _analyse_presentational_stylesheets(
             docs.append((sub.soup, False))
 
     a_class_sets = [
-        frozenset(c.casefold() for c in _attr_strings(a_tag.get("class")))
+        frozenset(_ascii_lower(c) for c in _attr_strings(a_tag.get("class")))
         for doc, _ in docs
         for a_tag in doc.find_all("a")
     ]
     body_class_sets = [
-        frozenset(c.casefold() for c in _attr_strings(body_tag.get("class")))
+        frozenset(_ascii_lower(c) for c in _attr_strings(body_tag.get("class")))
         for doc, _ in docs
         for body_tag in doc.find_all("body")
     ]
@@ -1097,11 +1189,11 @@ def _analyse_presentational_stylesheets(
 
 
 def _strip_cdo_cdc_tokens(css: str) -> str:
-    text = css.strip()
+    text = _css_strip(css)
     if text.startswith("<!--"):
-        text = text[4:].lstrip()
+        text = _css_lstrip(text[4:])
     if text.endswith("-->"):
-        text = text[:-3].rstrip()
+        text = _css_rstrip(text[:-3])
     return text
 
 
@@ -1261,7 +1353,7 @@ def _split_compounds(selector: str) -> list[str] | None:
             bracket -= 1
             if bracket < 0:
                 return None
-        elif paren == 0 and bracket == 0 and (ch.isspace() or ch in ">+~"):
+        elif paren == 0 and bracket == 0 and (ch in _CSS_WS or ch in ">+~"):
             if start is not None:
                 compounds.append(selector[start:i])
                 start = None
@@ -1319,21 +1411,33 @@ def _prelude_conflicts_with_wrapper_divs(
     if selectors is None:
         return True
     for sel in selectors:
-        if _CSS_OF_TYPE_PSEUDO.search(sel):
+        sel_outside = "".join(ch for _, ch in _iter_outside_strings(sel))
+        sel_lower = _ascii_lower(sel_outside)
+        if (
+            _CSS_OF_TYPE_PSEUDO.search(sel_lower)
+            or _CSS_FUNC_PSEUDO.search(sel_lower)
+            or _CSS_ROOT_PSEUDO.search(sel_lower)
+        ):
             return True
         compounds = _split_compounds(sel)
         if compounds is None:
             return True
+        matched_div_compounds = 0
         for compound in compounds:
-            if not _CSS_DIV_TYPE_PREFIX.match(compound):
+            if not _CSS_DIV_TYPE_PREFIX.match(_ascii_lower(compound)):
                 continue
+            matched_div_compounds += 1
             top = _top_level_compound_chars(compound)
-            classes = {c.casefold() for c in re.findall(rf"\.({_CSS_IDENT})", top)}
-            ids = {id_val.casefold() for id_val in re.findall(rf"#({_CSS_IDENT})", top)}
+            classes = {_ascii_lower(c) for c in re.findall(rf"\.({_CSS_IDENT})", top)}
+            ids = {
+                _ascii_lower(id_val) for id_val in re.findall(rf"#({_CSS_IDENT})", top)
+            }
             if any(c not in wrapper_classes for c in classes) or any(
                 id_val not in wrapper_ids for id_val in ids
             ):
                 continue
+            return True
+        if _CSS_DIV_ANYWHERE.search(sel_lower) and matched_div_compounds == 0:
             return True
     return False
 
@@ -1348,7 +1452,7 @@ def _scan_div_wrapper_conflicts(
     i = 0
     n = len(css)
     while i < n:
-        while i < n and (css[i].isspace() or css[i] == ";"):
+        while i < n and (css[i] in _CSS_WS or css[i] == ";"):
             i += 1
         if i >= n:
             break
@@ -1358,13 +1462,14 @@ def _scan_div_wrapper_conflicts(
         if css[brace_idx] == ";":
             i = brace_idx + 1
             continue
-        prelude = css[i:brace_idx].strip()
+        prelude = _css_strip(css[i:brace_idx])
         close_idx = _find_matching_brace_balanced(css, brace_idx)
         if close_idx is None:
             return True
         body = css[brace_idx + 1 : close_idx]
         if prelude.startswith("@"):
-            at_name = prelude.split(None, 1)[0].casefold()
+            at_tokens = _css_split_ws(prelude)
+            at_name = _ascii_lower(at_tokens[0]) if at_tokens else ""
             if at_name not in _CSS_SKIP_AT_RULES and _scan_div_wrapper_conflicts(
                 body,
                 wrapper_classes=wrapper_classes,
@@ -1411,12 +1516,12 @@ def _uses_reserved_quote_class(view: _RenderView) -> bool:
     for doc in docs:
         for tag in doc.find_all(True):
             if any(
-                _QUOTE_BODY_CLASS in cls.casefold()
+                _QUOTE_BODY_CLASS in _ascii_lower(cls)
                 for cls in _attr_strings(tag.get("class"))
             ):
                 return True
         for style_tag in doc.find_all("style"):
-            if _QUOTE_BODY_CLASS in _css_normalised(style_tag.get_text()).casefold():
+            if _QUOTE_BODY_CLASS in _ascii_lower(_css_normalised(style_tag.get_text())):
                 return True
     return False
 
@@ -1424,28 +1529,65 @@ def _uses_reserved_quote_class(view: _RenderView) -> bool:
 def _body_has_presentational_hints(body: Tag) -> bool:
     for name in (*_BODY_COLOR_STYLE, "background", *_BODY_LINK_ATTRS):
         value = body.get(name)
-        if isinstance(value, str) and value.strip():
+        if isinstance(value, str) and _html_strip(value):
             return True
+    return False
+
+
+def _is_benign_outside_node(node: object, *, allow_head_movable: bool) -> bool:
+    if isinstance(node, (Comment, Doctype)):
+        return True
+    if isinstance(node, NavigableString):
+        return not _html_strip(str(node))
+    if isinstance(node, Tag):
+        return allow_head_movable and _ascii_lower(node.name) in _HEAD_MOVABLE_TAGS
+    return False
+
+
+def _has_content_outside_body(bodies: list[Tag]) -> bool:
+    if not bodies:
+        return False
+    if len(bodies) > 1:
+        return True
+    body = bodies[0]
+    for node in body.next_siblings:
+        if not _is_benign_outside_node(node, allow_head_movable=False):
+            return True
+    for node in body.previous_siblings:
+        if isinstance(node, Tag) and _ascii_lower(node.name) == "head":
+            continue
+        if not _is_benign_outside_node(node, allow_head_movable=True):
+            return True
+    parent = body.parent
+    if isinstance(parent, Tag) and _ascii_lower(parent.name) == "html":
+        for node in parent.next_siblings:
+            if not _is_benign_outside_node(node, allow_head_movable=False):
+                return True
+        for node in parent.previous_siblings:
+            if not _is_benign_outside_node(node, allow_head_movable=True):
+                return True
     return False
 
 
 def _to_fragment_in_place(view: _RenderView) -> str | None:
     """Turn the sanitised document into an embeddable fragment, in place (#136).
 
-    Nothing is picked out of the document, so nothing is left behind: content
-    before ``<body>``, after ``</body>`` or after ``</html>`` stays where it
-    was, in order. Only a closed list is dropped: the DOCTYPE and the
-    document ``<title>`` (plus what the sanitiser already removed). ``<head>``
-    loses its wrapper and keeps its ``<style>`` and conditional comments in
-    place. ``<html>`` and ``<body>`` each become a ``<div>`` in place (nested,
-    keeping their own attributes). Returns a fallback reason if the original
-    uses the reserved quote class, wrapper ``<div>``s conflict with stylesheet
-    selectors, body colours use legacy values, or presentational-hint
+    Nothing is picked out of the document, so nothing is left behind: only a
+    closed list is dropped: the DOCTYPE and the document ``<title>`` (plus what
+    the sanitiser already removed). ``<head>`` loses its wrapper and keeps its
+    ``<style>`` and conditional comments in place. ``<html>`` and ``<body>``
+    each become a ``<div>`` in place (nested, keeping their own attributes).
+    Returns a fallback reason if content appears outside ``<body>``, the
+    original uses the reserved quote class, wrapper ``<div>``s conflict with
+    stylesheet selectors, body colours use legacy values, or presentational-hint
     stylesheet analysis falls outside the closed grammar or competes.
     """
     if _uses_reserved_quote_class(view):
         return _RESERVED_CLASS_FALLBACK_REASON
     root = view.root
+    bodies = root.find_all("body")
+    if _has_content_outside_body(bodies):
+        return _OUTSIDE_BODY_FALLBACK_REASON
     for node in list(root.descendants):
         if isinstance(node, Doctype):
             node.extract()
@@ -1455,18 +1597,17 @@ def _to_fragment_in_place(view: _RenderView) -> str | None:
     for head in root.find_all("head"):
         head.unwrap()
     html_tags = root.find_all("html")
-    bodies = root.find_all("body")
     if html_tags or bodies:
         wrapper_classes = frozenset(
-            c.casefold()
+            _ascii_lower(c)
             for tag in (*html_tags, *bodies)
             for c in _attr_strings(tag.get("class"))
         )
         wrapper_ids = frozenset(
-            id_val.strip().casefold()
+            _ascii_lower(_html_strip(id_val))
             for tag in (*html_tags, *bodies)
             for id_val in _attr_strings(tag.get("id"))
-            if id_val.strip()
+            if _html_strip(id_val)
         )
         if _stylesheet_conflicts_with_wrapper_divs(
             view,
@@ -1523,7 +1664,7 @@ def _rewrite_body_as_div(
 
     def text_of(name: str) -> str:
         value = body.get(name)
-        return value.strip() if isinstance(value, str) else ""
+        return _html_strip(value) if isinstance(value, str) else ""
 
     def color_of(name: str) -> str | None:
         value = text_of(name)
@@ -1642,7 +1783,7 @@ def _is_active_attribute(name: str, value: object) -> bool:
     if name.startswith("on"):
         return True
     for text in _attr_strings(value):
-        url = _url_normalised(text)
+        url = _ascii_lower(_url_normalised(text))
         if _SCRIPT_URL.match(url):
             return True
         if name in _LINK_ATTRIBUTES and _DATA_URL.match(url):
@@ -1654,12 +1795,13 @@ def _is_active_attribute(name: str, value: object) -> bool:
 
 def _referenced_inline_parts(
     message: EmailMessage, referenced_cids: set[str]
-) -> tuple[InlinePart, ...]:
+) -> tuple[tuple[InlinePart, ...], set[str]]:
     referenced = {cid.casefold() for cid in referenced_cids}
     if not referenced:
-        return ()
+        return (), set()
     found: dict[str, InlinePart] = {}
     ambiguous: set[str] = set()
+    non_attachable: set[str] = set()
     for part in message.walk():
         if part.is_multipart():
             continue
@@ -1670,13 +1812,18 @@ def _referenced_inline_parts(
         key = cid.casefold()
         if key not in referenced:
             continue
+        maintype = _ascii_lower(part.get_content_maintype())
+        subtype = _ascii_lower(part.get_content_subtype())
+        if maintype != "image" or subtype == "svg+xml":
+            non_attachable.add(key)
+            continue
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes):
             continue
         candidate = InlinePart(
             content_id=cid,
-            maintype=part.get_content_maintype(),
-            subtype=part.get_content_subtype(),
+            maintype=maintype,
+            subtype=subtype,
             payload=payload,
             filename=part.get_filename(),
         )
@@ -1689,4 +1836,5 @@ def _referenced_inline_parts(
             ambiguous.add(key)
     # Two different parts under one Content-ID: which one the sender's client
     # showed is unknowable, so neither is attached and the cid stays unresolved.
-    return tuple(part for key, part in found.items() if key not in ambiguous)
+    attachable = tuple(part for key, part in found.items() if key not in ambiguous)
+    return attachable, non_attachable

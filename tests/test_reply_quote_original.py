@@ -701,36 +701,23 @@ def test_escaped_cid_in_css_must_resolve(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("html", "kept"),
+    "html",
     [
         # A gateway disclaimer after </body> or after </html>.
-        (
-            "<html><body><p>First</p></body><p>Second</p></html>",
-            ["First", "Second"],
-        ),
-        (
-            "<html><body><p>First</p></body></html><p>Disclaimer</p>",
-            ["First", "Disclaimer"],
-        ),
+        "<html><body><p>First</p></body><p>Second</p></html>",
+        "<html><body><p>First</p></body></html><p>Disclaimer</p>",
         # Content between </head> and <body>, and before <html>.
         (
             "Lead<html><head><style>p{}</style></head><p>Pre</p><body><p>B</p></body>"
-            "</html>",
-            ["Lead", "Pre", "B"],
+            "</html>"
         ),
     ],
 )
-def test_visible_content_outside_body_stays_in_the_quote(
-    html: str, kept: list[str]
-) -> None:
+def test_visible_content_outside_body_falls_back(html: str) -> None:
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
-    assert quotable is not None and quotable.rejection_reason is None
-    text = BeautifulSoup(quotable.html_fragment, "html.parser").get_text()
-    positions = [text.index(word) for word in kept]
-    assert positions == sorted(positions)
-    for wrapper in ("<html", "<head", "<body", "</body>", "</html>"):
-        assert wrapper not in quotable.html_fragment
+    assert quotable is not None and quotable.rejection_reason is not None
+    assert "outside its <body>" in quotable.rejection_reason
 
 
 def test_document_wrappers_become_divs_and_only_doctype_and_title_drop() -> None:
@@ -1723,3 +1710,126 @@ def test_normal_unquoted_and_quoted_cid_in_css_pass(tmp_path: Path) -> None:
     eml = _eml_with_cid(html, "logo@x")
     result = _reply(tmp_path, _fetch_returning(eml))
     assert result.quote_source == "original"
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        ":is(div){display:none}",
+        ":where(div) p{display:none}",
+        "p:not(.x){display:none}",
+        ":root{color:red}",
+    ],
+)
+def test_functional_pseudo_or_root_in_style_falls_back_with_wrapper(
+    tmp_path: Path, css: str
+) -> None:
+    html = f"<html><head><style>{css}</style></head><body><p>x</p></body></html>"
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "div" in result.quote_note
+
+
+def test_css_comment_inside_quoted_cid_is_not_stripped(tmp_path: Path) -> None:
+    html = (
+        '<html><body><p style="background:url(&quot;cid:pic@x/*x*/&quot;)">x</p>'
+        "</body></html>"
+    )
+    eml = _eml_with_cid(html, "pic@x")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "pic@x/*x*/" in result.quote_note
+
+    ok_html = (
+        '<html><body><p style="background:url(&quot;cid:pic@x&quot;)/*c*/">x</p>'
+        "</body></html>"
+    )
+    ok_result = _reply(
+        tmp_path / "ok", _fetch_returning(_eml_with_cid(ok_html, "pic@x"))
+    )
+    assert ok_result.quote_source == "original"
+
+
+def test_unicode_nbsp_is_not_css_or_html_whitespace(tmp_path: Path) -> None:
+    css_nbsp = (
+        "<html><head><style>a{color:\u00a0red}</style></head>"
+        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    res_css = _reply(tmp_path / "css", _fetch_returning(_original_eml(css_nbsp)))
+    assert res_css.quote_source == "stored_text"
+
+    html_nbsp = '<html><body bgcolor="\u00a0#ff0000"><p>x</p></body></html>'
+    res_html = _reply(tmp_path / "html", _fetch_returning(_original_eml(html_nbsp)))
+    assert res_html.quote_source == "stored_text"
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<body link=green></body><a href=x>t</a>",
+        "<html><body><p>x</p></body></html><p>disclaimer</p>",
+        "<html><body><p>a</p></body><body><p>b</p></body></html>",
+    ],
+)
+def test_content_outside_body_or_multiple_bodies_falls_back(
+    tmp_path: Path, html: str
+) -> None:
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "outside" in result.quote_note or "<body>" in result.quote_note
+
+
+def test_head_movable_tag_and_trailing_comments_outside_body_pass(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head></head><style>p{}</style><body><p>x</p></body>"
+        "<!-- trailing --></html>\n<!--[if mso]><![endif]-->"
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+
+
+def test_non_image_or_svg_cid_parts_fall_back(tmp_path: Path) -> None:
+    pdf_msg = EmailMessage()
+    pdf_msg["Subject"] = "Original"
+    pdf_msg["From"] = "customer@example.com"
+    pdf_msg["To"] = "me@example.com"
+    pdf_msg.set_content("plain")
+    pdf_msg.add_alternative(
+        '<html><body><a href="cid:doc@x">doc</a></body></html>', subtype="html"
+    )
+    pdf_html = pdf_msg.get_body(preferencelist=("html",))
+    assert pdf_html is not None
+    pdf_html.add_related(
+        b"%PDF-1.4", maintype="application", subtype="pdf", cid="<doc@x>"
+    )
+    res_pdf = _reply(tmp_path / "pdf", _fetch_returning(pdf_msg.as_bytes()))
+    assert res_pdf.quote_source == "stored_text"
+    assert res_pdf.quote_note is not None
+    assert "attached file" in res_pdf.quote_note
+    assert not any(
+        p.get_content_type() == "application/pdf" for p in _draft(res_pdf).walk()
+    )
+
+    svg_msg = EmailMessage()
+    svg_msg["Subject"] = "Original"
+    svg_msg["From"] = "customer@example.com"
+    svg_msg["To"] = "me@example.com"
+    svg_msg.set_content("plain")
+    svg_msg.add_alternative(
+        '<html><body><img src="cid:i@x"></body></html>', subtype="html"
+    )
+    svg_html = svg_msg.get_body(preferencelist=("html",))
+    assert svg_html is not None
+    svg_html.add_related(
+        b"<svg xmlns='http://www.w3.org/2000/svg'/>",
+        maintype="image",
+        subtype="svg+xml",
+        cid="<i@x>",
+    )
+    res_svg = _reply(tmp_path / "svg", _fetch_returning(svg_msg.as_bytes()))
+    assert res_svg.quote_source == "stored_text"
