@@ -204,6 +204,13 @@ _NON_CANONICAL_CID_REASON = (
 _LINK_STYLESHEET_FALLBACK_REASON = (
     "original's link colours depend on stylesheet rules the quote cannot reproduce"
 )
+_DIV_WRAPPER_FALLBACK_REASON = (
+    "original's stylesheet targets div elements, "
+    "and the quote's wrapper divs would change what it matches"
+)
+_LEGACY_BODY_COLOR_REASON = (
+    "original's body colour uses a legacy HTML colour value the quote cannot reproduce"
+)
 _CSS_IDENT = r"[A-Za-z_][A-Za-z0-9_-]*"
 _CSS_PAGE_AT_RULE = re.compile(rf"@page(?:\s+{_CSS_IDENT})?$", re.IGNORECASE)
 _CSS_LIST_AT_RULE = re.compile(r"@list(?:\s+[^;{}]*)?$", re.IGNORECASE)
@@ -215,8 +222,166 @@ _CSS_COMPOUND_DOUBLE_DOT = re.compile(rf"^\.\.{_CSS_IDENT}(?:\.{_CSS_IDENT})*$")
 _CSS_VML_ESCAPE_PREFIX = re.compile(r"(?:^|[\s,>}])[A-Za-z][A-Za-z0-9]*$")
 _CSS_PROP_NAME = re.compile(r"^[A-Za-z_-][A-Za-z0-9_-]*$")
 _CSS_IMPORTANT = re.compile(r"!\s*important\b", re.IGNORECASE)
+_CSS_HEX_COLOR_36 = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+_CSS_HEX_COLOR_3468 = re.compile(
+    r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+)
+_CSS_NAMED_COLORS = frozenset(
+    {
+        "aliceblue",
+        "antiquewhite",
+        "aqua",
+        "aquamarine",
+        "azure",
+        "beige",
+        "bisque",
+        "black",
+        "blanchedalmond",
+        "blue",
+        "blueviolet",
+        "brown",
+        "burlywood",
+        "cadetblue",
+        "chartreuse",
+        "chocolate",
+        "coral",
+        "cornflowerblue",
+        "cornsilk",
+        "crimson",
+        "cyan",
+        "darkblue",
+        "darkcyan",
+        "darkgoldenrod",
+        "darkgray",
+        "darkgreen",
+        "darkgrey",
+        "darkkhaki",
+        "darkmagenta",
+        "darkolivegreen",
+        "darkorange",
+        "darkorchid",
+        "darkred",
+        "darksalmon",
+        "darkseagreen",
+        "darkslateblue",
+        "darkslategray",
+        "darkslategrey",
+        "darkturquoise",
+        "darkviolet",
+        "deeppink",
+        "deepskyblue",
+        "dimgray",
+        "dimgrey",
+        "dodgerblue",
+        "firebrick",
+        "floralwhite",
+        "forestgreen",
+        "fuchsia",
+        "gainsboro",
+        "ghostwhite",
+        "gold",
+        "goldenrod",
+        "gray",
+        "green",
+        "greenyellow",
+        "grey",
+        "honeydew",
+        "hotpink",
+        "indianred",
+        "indigo",
+        "ivory",
+        "khaki",
+        "lavender",
+        "lavenderblush",
+        "lawngreen",
+        "lemonchiffon",
+        "lightblue",
+        "lightcoral",
+        "lightcyan",
+        "lightgoldenrodyellow",
+        "lightgray",
+        "lightgreen",
+        "lightgrey",
+        "lightpink",
+        "lightsalmon",
+        "lightseagreen",
+        "lightskyblue",
+        "lightslategray",
+        "lightslategrey",
+        "lightsteelblue",
+        "lightyellow",
+        "lime",
+        "limegreen",
+        "linen",
+        "magenta",
+        "maroon",
+        "mediumaquamarine",
+        "mediumblue",
+        "mediumorchid",
+        "mediumpurple",
+        "mediumseagreen",
+        "mediumslateblue",
+        "mediumspringgreen",
+        "mediumturquoise",
+        "mediumvioletred",
+        "midnightblue",
+        "mintcream",
+        "mistyrose",
+        "moccasin",
+        "navajowhite",
+        "navy",
+        "oldlace",
+        "olive",
+        "olivedrab",
+        "orange",
+        "orangered",
+        "orchid",
+        "palegoldenrod",
+        "palegreen",
+        "paleturquoise",
+        "palevioletred",
+        "papayawhip",
+        "peachpuff",
+        "peru",
+        "pink",
+        "plum",
+        "powderblue",
+        "purple",
+        "rebeccapurple",
+        "red",
+        "rosybrown",
+        "royalblue",
+        "saddlebrown",
+        "salmon",
+        "sandybrown",
+        "seagreen",
+        "seashell",
+        "sienna",
+        "silver",
+        "skyblue",
+        "slateblue",
+        "slategray",
+        "slategrey",
+        "snow",
+        "springgreen",
+        "steelblue",
+        "tan",
+        "teal",
+        "thistle",
+        "tomato",
+        "turquoise",
+        "violet",
+        "wheat",
+        "white",
+        "whitesmoke",
+        "yellow",
+        "yellowgreen",
+    }
+)
+_CSS_OF_TYPE_PSEUDO = re.compile(r":[A-Za-z-]*-of-type\b", re.IGNORECASE)
+_CSS_DIV_TYPE_PREFIX = re.compile(r"^div(?:$|[.#\[:])", re.IGNORECASE)
+_CSS_SKIP_AT_RULES = frozenset({"@font-face", "@page", "@list"})
 # Body attributes that are presentational: carried onto the quote's wrapper.
-_BODY_COLOR = re.compile(r"^#?[0-9A-Za-z]{1,32}$")
 _BODY_COLOR_STYLE = {"bgcolor": "background-color", "text": "color"}
 _BODY_LINK_ATTRS = {"link": "link", "vlink": "visited", "alink": "active"}
 # Handled by _rewrite_body_as_div itself (class/style merged, the rest translated).
@@ -260,15 +425,21 @@ def _css_is_active(text: str) -> bool:
     )
 
 
-def _cids_in_text(text: str) -> set[str]:
-    return {urllib.parse.unquote(cid) for cid in _CID_REFERENCE.findall(text)}
+def _is_valid_color(value: str, *, allow_alpha_hex: bool) -> bool:
+    stripped = value.strip()
+    hex_re = _CSS_HEX_COLOR_3468 if allow_alpha_hex else _CSS_HEX_COLOR_36
+    return bool(hex_re.fullmatch(stripped)) or stripped.casefold() in _CSS_NAMED_COLORS
+
+
+def _cids_in_text_ordered(text: str) -> list[str]:
+    return [urllib.parse.unquote(cid) for cid in _CID_REFERENCE.findall(text)]
 
 
 def _cids_and_canonical_check(text: str) -> tuple[set[str], bool]:
     """Collect ``cid:`` ids after WHATWG URL pre-processing and check literal match."""
-    literal = _cids_in_text(text)
-    normalised = _cids_in_text(_url_normalised(text))
-    return normalised, literal == normalised
+    literal = _cids_in_text_ordered(text)
+    normalised = _cids_in_text_ordered(_url_normalised(text))
+    return set(normalised), literal == normalised
 
 
 def _css_cids(text: str) -> tuple[set[str], bool]:
@@ -772,7 +943,7 @@ def _parse_declarations(block_body: str) -> bool | None:
             return None
         if _has_important_outside_strings(val_stripped):
             return None
-        if prop_cf == "color":
+        if prop_cf == "color" and _is_valid_color(val_stripped, allow_alpha_hex=True):
             declares_color = True
     return declares_color
 
@@ -872,10 +1043,317 @@ def _analyse_link_stylesheets(
     return covered, competing
 
 
+def _strip_cdo_cdc_tokens(css: str) -> str:
+    text = css.strip()
+    if text.startswith("<!--"):
+        text = text[4:].lstrip()
+    if text.endswith("-->"):
+        text = text[:-3].rstrip()
+    return text
+
+
+def _find_next_block_or_stmt(css: str, start: int) -> int | None:
+    quote: str | None = None
+    paren = 0
+    bracket = 0
+    i = start
+    n = len(css)
+    while i < n:
+        ch = css[i]
+        if quote is not None:
+            if ch == "\\":
+                if i + 1 >= n:
+                    return None
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren -= 1
+            if paren < 0:
+                return None
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket -= 1
+            if bracket < 0:
+                return None
+        elif paren == 0 and bracket == 0:
+            if ch == "{":
+                return i
+            if ch == ";":
+                return i if css[start:i].lstrip().startswith("@") else None
+            if ch == "}":
+                return None
+        i += 1
+    return None
+
+
+def _find_matching_brace_balanced(css: str, open_idx: int) -> int | None:
+    depth = 1
+    quote: str | None = None
+    i = open_idx + 1
+    n = len(css)
+    while i < n:
+        ch = css[i]
+        if quote is not None:
+            if ch == "\\":
+                if i + 1 >= n:
+                    return None
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i
+        i += 1
+    return None
+
+
+def _split_top_level_full(text: str, sep: str) -> list[str] | None:
+    parts: list[str] = []
+    start = 0
+    quote: str | None = None
+    paren = 0
+    bracket = 0
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote is not None:
+            if ch == "\\":
+                if i + 1 >= n:
+                    return None
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "(":
+            paren += 1
+        elif ch == ")":
+            paren -= 1
+            if paren < 0:
+                return None
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]":
+            bracket -= 1
+            if bracket < 0:
+                return None
+        elif ch == sep and paren == 0 and bracket == 0:
+            parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    if quote is not None or paren != 0 or bracket != 0:
+        return None
+    parts.append(text[start:])
+    return parts
+
+
+def _split_compounds(selector: str) -> list[str] | None:
+    compounds: list[str] = []
+    start: int | None = None
+    quote: str | None = None
+    paren = 0
+    bracket = 0
+    i = 0
+    n = len(selector)
+    while i < n:
+        ch = selector[i]
+        if quote is not None:
+            if ch == "\\":
+                if i + 1 >= n:
+                    return None
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            if start is None:
+                start = i
+            quote = ch
+        elif ch == "(":
+            if start is None:
+                start = i
+            paren += 1
+        elif ch == ")":
+            paren -= 1
+            if paren < 0:
+                return None
+        elif ch == "[":
+            if start is None:
+                start = i
+            bracket += 1
+        elif ch == "]":
+            bracket -= 1
+            if bracket < 0:
+                return None
+        elif paren == 0 and bracket == 0 and (ch.isspace() or ch in ">+~"):
+            if start is not None:
+                compounds.append(selector[start:i])
+                start = None
+        else:
+            if start is None:
+                start = i
+        i += 1
+    if quote is not None or paren != 0 or bracket != 0:
+        return None
+    if start is not None:
+        compounds.append(selector[start:])
+    return compounds
+
+
+def _top_level_compound_chars(compound: str) -> str:
+    out: list[str] = []
+    quote: str | None = None
+    paren = 0
+    bracket = 0
+    i = 0
+    n = len(compound)
+    while i < n:
+        ch = compound[i]
+        if quote is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+        elif ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif paren == 0 and bracket == 0:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _prelude_conflicts_with_wrapper_divs(
+    prelude: str,
+    *,
+    wrapper_classes: frozenset[str],
+    wrapper_ids: frozenset[str],
+) -> bool:
+    selectors = _split_top_level_full(prelude, ",")
+    if selectors is None:
+        return True
+    for sel in selectors:
+        if _CSS_OF_TYPE_PSEUDO.search(sel):
+            return True
+        compounds = _split_compounds(sel)
+        if compounds is None:
+            return True
+        for compound in compounds:
+            if not _CSS_DIV_TYPE_PREFIX.match(compound):
+                continue
+            top = _top_level_compound_chars(compound)
+            classes = {c.casefold() for c in re.findall(rf"\.({_CSS_IDENT})", top)}
+            ids = {id_val.casefold() for id_val in re.findall(rf"#({_CSS_IDENT})", top)}
+            if any(c not in wrapper_classes for c in classes) or any(
+                id_val not in wrapper_ids for id_val in ids
+            ):
+                continue
+            return True
+    return False
+
+
+def _scan_div_wrapper_conflicts(
+    css: str,
+    *,
+    wrapper_classes: frozenset[str],
+    wrapper_ids: frozenset[str],
+) -> bool:
+    """Return True if ``css`` may match a wrapper ``<div>`` or cannot be scanned."""
+    i = 0
+    n = len(css)
+    while i < n:
+        while i < n and (css[i].isspace() or css[i] == ";"):
+            i += 1
+        if i >= n:
+            break
+        brace_idx = _find_next_block_or_stmt(css, i)
+        if brace_idx is None:
+            return True
+        if css[brace_idx] == ";":
+            i = brace_idx + 1
+            continue
+        prelude = css[i:brace_idx].strip()
+        close_idx = _find_matching_brace_balanced(css, brace_idx)
+        if close_idx is None:
+            return True
+        body = css[brace_idx + 1 : close_idx]
+        if prelude.startswith("@"):
+            at_name = prelude.split(None, 1)[0].casefold()
+            if at_name not in _CSS_SKIP_AT_RULES and _scan_div_wrapper_conflicts(
+                body,
+                wrapper_classes=wrapper_classes,
+                wrapper_ids=wrapper_ids,
+            ):
+                return True
+        elif _prelude_conflicts_with_wrapper_divs(
+            prelude,
+            wrapper_classes=wrapper_classes,
+            wrapper_ids=wrapper_ids,
+        ):
+            return True
+        i = close_idx + 1
+    return False
+
+
+def _stylesheet_conflicts_with_wrapper_divs(
+    view: _RenderView,
+    *,
+    wrapper_classes: frozenset[str],
+    wrapper_ids: frozenset[str],
+) -> bool:
+    docs: list[BeautifulSoup] = [view.root]
+    for sub in view.conditional_subdocs:
+        if not sub.comment.decomposed:
+            docs.append(sub.soup)
+    for doc in docs:
+        for style_tag in doc.find_all("style"):
+            css = _strip_cdo_cdc_tokens(_css_normalised(style_tag.get_text()))
+            if _scan_div_wrapper_conflicts(
+                css,
+                wrapper_classes=wrapper_classes,
+                wrapper_ids=wrapper_ids,
+            ):
+                return True
+    return False
+
+
 def _body_has_link_hints(body: Tag) -> bool:
     for name in _BODY_LINK_ATTRS:
         value = body.get(name)
-        if isinstance(value, str) and _BODY_COLOR.match(value.strip()):
+        if isinstance(value, str) and value.strip():
             return True
     return False
 
@@ -889,8 +1367,10 @@ def _to_fragment_in_place(view: _RenderView) -> str | None:
     document ``<title>`` (plus what the sanitiser already removed). ``<head>``
     loses its wrapper and keeps its ``<style>`` and conditional comments in
     place. ``<html>`` and ``<body>`` each become a ``<div>`` in place (nested,
-    keeping their own attributes). Returns a fallback reason if link-hint
-    stylesheet analysis falls outside the closed grammar or competes.
+    keeping their own attributes). Returns a fallback reason if wrapper
+    ``<div>``s conflict with stylesheet selectors, body colours use legacy
+    values, or link-hint stylesheet analysis falls outside the closed grammar
+    or competes.
     """
     root = view.root
     for node in list(root.descendants):
@@ -901,9 +1381,28 @@ def _to_fragment_in_place(view: _RenderView) -> str | None:
             title.decompose()
     for head in root.find_all("head"):
         head.unwrap()
-    for html_tag in root.find_all("html"):
-        html_tag.name = "div"
+    html_tags = root.find_all("html")
     bodies = root.find_all("body")
+    if html_tags or bodies:
+        wrapper_classes = frozenset(
+            c.casefold()
+            for tag in (*html_tags, *bodies)
+            for c in _attr_strings(tag.get("class"))
+        )
+        wrapper_ids = frozenset(
+            id_val.strip().casefold()
+            for tag in (*html_tags, *bodies)
+            for id_val in _attr_strings(tag.get("id"))
+            if id_val.strip()
+        )
+        if _stylesheet_conflicts_with_wrapper_divs(
+            view,
+            wrapper_classes=wrapper_classes,
+            wrapper_ids=wrapper_ids,
+        ):
+            return _DIV_WRAPPER_FALLBACK_REASON
+    for html_tag in html_tags:
+        html_tag.name = "div"
     covered_pseudos: set[str] = set()
     competing_pseudos: set[str] = set()
     if any(_body_has_link_hints(body) for body in bodies):
@@ -938,35 +1437,44 @@ def _rewrite_body_as_div(
     / ``background`` become the equivalent CSS; ``link`` / ``vlink`` /
     ``alink`` are dropped when covered by a live top-level rule setting
     ``color``, kept as scoped link-colour rules when no competing rule exists
-    in the closed grammar, and otherwise trigger fallback; values that are not
-    plain colours are dropped rather than written into CSS. A stylesheet rule
-    that targets the ``body`` element by name no longer matches the quote (it
-    is a ``<div>`` inside the reply's own body); that is accepted.
+    in the closed grammar, and otherwise trigger fallback; non-empty values
+    that are not ``#`` + 3/6 hex digits or a CSS named colour trigger
+    fallback. A stylesheet rule that targets the ``body`` element by name no
+    longer matches the quote (it is a ``<div>`` inside the reply's own body);
+    that is accepted.
     """
 
     def text_of(name: str) -> str:
         value = body.get(name)
         return value.strip() if isinstance(value, str) else ""
 
-    def color_of(name: str) -> str:
+    def color_of(name: str) -> str | None:
         value = text_of(name)
-        return value if _BODY_COLOR.match(value) else ""
+        if not value:
+            return ""
+        if not _is_valid_color(value, allow_alpha_hex=False):
+            return None
+        return value
 
-    declarations = [
-        f"{prop}:{color}"
-        for name, prop in _BODY_COLOR_STYLE.items()
-        if (color := color_of(name))
-    ]
+    declarations: list[str] = []
+    for name, prop in _BODY_COLOR_STYLE.items():
+        color = color_of(name)
+        if color is None:
+            return _LEGACY_BODY_COLOR_REASON
+        if color:
+            declarations.append(f"{prop}:{color}")
     if background := text_of("background"):
         url = urllib.parse.quote(background, safe=_URL_SAFE)
         declarations.append(f'background-image:url("{url}")')
     if body_style := text_of("style"):
         declarations.append(body_style)
-    link_hints = [
-        (pseudo, color)
-        for name, pseudo in _BODY_LINK_ATTRS.items()
-        if (color := color_of(name))
-    ]
+    link_hints: list[tuple[str, str]] = []
+    for name, pseudo in _BODY_LINK_ATTRS.items():
+        color = color_of(name)
+        if color is None:
+            return _LEGACY_BODY_COLOR_REASON
+        if color:
+            link_hints.append((pseudo, color))
     rules: list[str] = []
     for pseudo, color in link_hints:
         if pseudo in covered_pseudos:

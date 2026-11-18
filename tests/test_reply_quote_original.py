@@ -822,13 +822,20 @@ def test_body_presentation_travels_with_the_quote() -> None:
 
 
 def test_body_attribute_values_cannot_break_out_of_css() -> None:
-    html = (
+    # Non-standard bgcolor/link colour values fall back rather than entering CSS.
+    bad_colors = (
         '<html><body bgcolor="red;background:url(https://example.com/x)"'
-        ' link="red}*{color:red"'
-        ' background="https://example.com/a.png&quot;);color:red;x:(&quot;"'
+        ' link="red}*{color:red"><p>Hi</p></body></html>'
+    )
+    rejected = quotable_original_from_rfc822(_original_eml(bad_colors))
+    assert rejected is not None and rejected.rejection_reason is not None
+    assert "legacy HTML colour" in rejected.rejection_reason
+
+    # background URL is percent-encoded so quotes/parens cannot break out of url("...").
+    html = (
+        '<html><body background="https://example.com/a.png&quot;);color:red;x:(&quot;"'
         "><p>Hi</p></body></html>"
     )
-
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
     assert quotable is not None and quotable.rejection_reason is None
@@ -837,7 +844,6 @@ def test_body_attribute_values_cannot_break_out_of_css() -> None:
     wrapper = outer.find("div")
     assert wrapper is not None
     style = str(wrapper["style"])
-    assert "background-color" not in style
     assert style.count('url("') == 1 and '");color:red' not in style
     assert "<style>" not in quotable.html_fragment
 
@@ -1506,3 +1512,113 @@ def test_non_wildcard_colon_escape_falls_back_when_link_hint_present(
     assert result.quote_source == "stored_text"
     assert result.quote_note is not None
     assert "stylesheet rules the quote cannot reproduce" in result.quote_note
+
+
+def test_style_targeting_div_falls_back_when_wrapper_created(tmp_path: Path) -> None:
+    html = "<style>div>p{display:none}</style><body><p>Visible</p></body>"
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "div" in result.quote_note
+
+
+def test_outlook_div_with_excluding_class_passes(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>div.WordSection1{page:WordSection1}</style></head>"
+        '<body><div class="WordSection1"><p>x</p></div></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+
+
+def test_style_targeting_div_inside_media_falls_back(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>@media screen{div>p{display:none}}</style></head>"
+        "<body><p>x</p></body></html>"
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+
+
+def test_style_with_of_type_pseudo_falls_back_when_wrapper_created(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>p:first-of-type{color:red}</style></head>"
+        "<body><p>x</p></body></html>"
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+
+
+def test_style_targeting_div_matching_wrapper_class_falls_back(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>div.x>p{color:red}</style></head>"
+        '<body class="x"><p>x</p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+
+
+def test_fragment_without_wrappers_allows_div_selector(tmp_path: Path) -> None:
+    html = "<style>div>p{display:none}</style><div><p>x</p></div>"
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+
+
+def test_invalid_color_value_does_not_cover_link_hint(tmp_path: Path) -> None:
+    html = (
+        "<html><head><style>a:link{color:bogus}</style></head>"
+        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+
+
+def test_legacy_body_color_value_falls_back(tmp_path: Path) -> None:
+    html = '<html><body bgcolor="ff0000"><p>x</p></body></html>'
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "legacy HTML colour" in result.quote_note
+
+
+def test_duplicate_non_canonical_cid_in_css_falls_back(tmp_path: Path) -> None:
+    html = (
+        r'<html><body><p style="background:url(&quot;cid:logo@x&quot;),'
+        r'url(&quot;c\9 id:logo@x&quot;)">x</p></body></html>'
+    )
+    eml = _eml_with_cid(html, "logo@x")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert (
+        "inline-image reference in a form mail clients read differently"
+        in result.quote_note
+    )
+
+
+def test_duplicate_non_canonical_cid_in_attr_falls_back(tmp_path: Path) -> None:
+    html = '<html><body><img srcset="cid:a@x 1x, c&#9;id:a@x 2x"></body></html>'
+    eml = _eml_with_cid(html, "a@x")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert (
+        "inline-image reference in a form mail clients read differently"
+        in result.quote_note
+    )
+
+
+def test_tab_inside_cid_id_falls_back(tmp_path: Path) -> None:
+    html = '<html><body><img src="cid:lo&#9;go@x"></body></html>'
+    eml = _eml_with_cid(html, "logo@x")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert (
+        "inline-image reference in a form mail clients read differently"
+        in result.quote_note
+    )
