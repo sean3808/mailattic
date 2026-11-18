@@ -313,6 +313,87 @@ def test_form_inside_removed_active_content_does_not_break_sanitising() -> None:
 
 
 @pytest.mark.parametrize(
+    "inner", ["<form><p>Note</p></form>", "<script>alert(1)</script>"]
+)
+def test_conditional_comment_inside_removed_object_does_not_break_drafting(
+    inner: str,
+) -> None:
+    html = (
+        f"<html><body><object><!--[if mso]>{inner}<![endif]--></object>"
+        "<p>Hi</p></body></html>"
+    )
+
+    quotable = quotable_original_from_rfc822(_original_eml(html))
+
+    assert quotable is not None and quotable.rejection_reason is None
+    assert "<object" not in quotable.html_fragment
+    assert "[if mso]" not in quotable.html_fragment
+    assert "<p>Hi</p>" in quotable.html_fragment
+
+
+def test_form_keeps_its_box_and_styling_without_what_submits() -> None:
+    html = (
+        '<html><body><form action="https://example.com/x" method="post" '
+        'class="note" style="margin:0;color:#333"><p>Note</p></form></body></html>'
+    )
+
+    quotable = quotable_original_from_rfc822(_original_eml(html))
+
+    assert quotable is not None and quotable.rejection_reason is None
+    box = BeautifulSoup(quotable.html_fragment, "html.parser").find(class_="note")
+    assert box is not None and box.name == "div"
+    assert box.get("style") == "margin:0;color:#333"
+    assert "action" not in box.attrs and "method" not in box.attrs
+    assert box.decode_contents() == "<p>Note</p>"
+
+
+def test_hidden_conditional_inside_revealed_section_is_refused() -> None:
+    html = (
+        "<html><body><![if !mso]><!--[if mso]><p>Note</p><![endif]--><![endif]>"
+        "<p>Hi</p></body></html>"
+    )
+
+    quotable = quotable_original_from_rfc822(_original_eml(html))
+
+    assert quotable is not None
+    assert quotable.rejection_reason is not None
+    assert "nested conditional comment" in quotable.rejection_reason
+
+
+def _eml_with_two_parts_under_one_cid(second_payload: bytes) -> bytes:
+    msg = EmailMessage()
+    msg["Message-ID"] = SEEDED_MESSAGE_ID
+    msg.set_content("x")
+    msg.get_body(preferencelist=("plain",)).add_related(
+        LOGO_PNG, "image", "png", cid="<logo@x>", filename="a.png"
+    )
+    msg.add_alternative('<p><img src="cid:logo@x"></p>', subtype="html")
+    msg.get_body(preferencelist=("html",)).add_related(
+        second_payload, "image", "png", cid="<logo@x>", filename="b.png"
+    )
+    return msg.as_bytes()
+
+
+def test_two_different_images_under_one_content_id_fall_back(tmp_path: Path) -> None:
+    eml = _eml_with_two_parts_under_one_cid(LOGO_PNG + b"different")
+
+    result = _reply(tmp_path, _fetch_returning(eml))
+
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None and "logo@x" in result.quote_note
+
+
+def test_the_same_image_repeated_under_one_content_id_still_quotes(
+    tmp_path: Path,
+) -> None:
+    eml = _eml_with_two_parts_under_one_cid(LOGO_PNG)
+
+    result = _reply(tmp_path, _fetch_returning(eml))
+
+    assert result.quote_source == "original"
+
+
+@pytest.mark.parametrize(
     "html",
     [
         '<html><body><p style="width: expression(alert(1))">e</p></body></html>',
@@ -324,6 +405,8 @@ def test_form_inside_removed_active_content_does_not_break_sanitising() -> None:
         "<body><p>Hi</p></body></html>",
         "<html><body><!--[if mso]><style>@import 'x.css';</style><![endif]-->"
         "<p>Hi</p></body></html>",
+        '<html><body><form style="width:expression(1)"><p>Note</p></form>'
+        "</body></html>",
     ],
 )
 def test_active_styles_fall_back_instead_of_dropping_the_layout(

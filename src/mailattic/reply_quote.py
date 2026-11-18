@@ -164,8 +164,22 @@ _ACTIVE_TAGS = (
 # Active tags the reader sees: removing them changes what the customer wrote,
 # so the sanitiser leaves them for the gate to refuse (Sean ruling on #136).
 _VISIBLE_ACTIVE_TAGS = frozenset({"input", "button", "select", "textarea"})
-# Removed as a wrapper only, so the visible content inside it stays.
-_UNWRAPPED_ACTIVE_TAGS = frozenset({"form"})
+# Turned into a plain <div>, so its visible content and styling stay; any
+# active style left on it is then refused by the gate like on any element.
+_DEFUSED_ACTIVE_TAGS = frozenset({"form"})
+_FORM_SUBMISSION_ATTRIBUTES = frozenset(
+    {
+        "action",
+        "method",
+        "enctype",
+        "target",
+        "accept-charset",
+        "autocomplete",
+        "novalidate",
+        "name",
+        "rel",
+    }
+)
 # Removing an active style drops the sender's layout, so it is refused instead.
 _ACTIVE_STYLE_REASON = (
     "original HTML has an active style rule (expression, @import or script URL), "
@@ -310,7 +324,7 @@ def _build_render_view(html_text: str) -> _RenderView:
         hidden = _HIDDEN_COND_RE.match(text)
         if hidden is not None:
             prefix, inner, suffix = hidden.groups()
-            if _NESTED_COND_RE.search(inner):
+            if revealed_depth > 0 or _NESTED_COND_RE.search(inner):
                 raise _UnclassifiableHtml("nested conditional comment")
             _scan_unknown_declarations(inner)
             inner_soup = BeautifulSoup(inner, "html.parser")
@@ -401,8 +415,12 @@ def _inspect_soup(
             # Already gone with an active ancestor (e.g. a form inside <object>).
             if tag.decomposed or tag_name in _VISIBLE_ACTIVE_TAGS:
                 continue
-            if tag_name in _UNWRAPPED_ACTIVE_TAGS:
-                tag.unwrap()
+            if tag_name in _DEFUSED_ACTIVE_TAGS:
+                # Keep the box and its presentation; drop only what submits.
+                tag.name = "div"
+                for name in list(tag.attrs):
+                    if name.casefold() in _FORM_SUBMISSION_ATTRIBUTES:
+                        del tag.attrs[name]
             else:
                 tag.decompose()
             changed = True
@@ -471,6 +489,9 @@ def _sanitised_fragment(source_html: str) -> tuple[str, set[str], set[str]]:
 
     _, required_cids, optional_cids = _sanitise_soup(view.root)
     for subdoc in view.conditional_subdocs:
+        if subdoc.comment.decomposed:
+            # Went with an active ancestor (e.g. inside <object>): not quoted.
+            continue
         sub_changed, sub_required, sub_optional = _sanitise_soup(subdoc.soup)
         required_cids.update(sub_required)
         optional_cids.update(sub_optional)
@@ -643,8 +664,8 @@ def _referenced_inline_parts(
     referenced = {cid.casefold() for cid in referenced_cids}
     if not referenced:
         return ()
-    parts: list[InlinePart] = []
-    seen: set[str] = set()
+    found: dict[str, InlinePart] = {}
+    ambiguous: set[str] = set()
     for part in message.walk():
         if part.is_multipart():
             continue
@@ -653,19 +674,25 @@ def _referenced_inline_parts(
             continue
         cid = str(raw_cid).strip().strip("<>").strip()
         key = cid.casefold()
-        if key not in referenced or key in seen:
+        if key not in referenced:
             continue
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes):
             continue
-        seen.add(key)
-        parts.append(
-            InlinePart(
-                content_id=cid,
-                maintype=part.get_content_maintype(),
-                subtype=part.get_content_subtype(),
-                payload=payload,
-                filename=part.get_filename(),
-            )
+        candidate = InlinePart(
+            content_id=cid,
+            maintype=part.get_content_maintype(),
+            subtype=part.get_content_subtype(),
+            payload=payload,
+            filename=part.get_filename(),
         )
-    return tuple(parts)
+        earlier = found.setdefault(key, candidate)
+        if (earlier.maintype, earlier.subtype, earlier.payload) != (
+            candidate.maintype,
+            candidate.subtype,
+            candidate.payload,
+        ):
+            ambiguous.add(key)
+    # Two different parts under one Content-ID: which one the sender's client
+    # showed is unknowable, so neither is attached and the cid stays unresolved.
+    return tuple(part for key, part in found.items() if key not in ambiguous)
