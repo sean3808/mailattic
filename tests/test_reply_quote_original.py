@@ -328,7 +328,7 @@ def test_conditional_comment_inside_removed_object_does_not_break_drafting(
     assert "<p>Hi</p>" in quotable.html_fragment
 
 
-def test_form_keeps_its_box_and_styling_without_what_submits() -> None:
+def test_styled_form_with_action_falls_back_instead_of_stripping_attrs() -> None:
     html = (
         '<html><body><form action="https://example.com/x" method="post" '
         'class="note" style="margin:0;color:#333"><p>Note</p></form></body></html>'

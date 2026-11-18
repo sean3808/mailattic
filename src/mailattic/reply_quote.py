@@ -235,11 +235,12 @@ def _css_is_active(text: str) -> bool:
     )
 
 
+def _cids_in_text(text: str) -> set[str]:
+    return {urllib.parse.unquote(cid) for cid in _CID_REFERENCE.findall(text)}
+
+
 def _css_cids(text: str) -> set[str]:
-    return {
-        urllib.parse.unquote(cid)
-        for cid in _CID_REFERENCE.findall(_css_normalised(text))
-    }
+    return _cids_in_text(_css_normalised(text))
 
 
 _HIDDEN_COND_RE = re.compile(
@@ -561,29 +562,50 @@ def _split_top_level(text: str, sep: str) -> list[str]:
     return parts
 
 
-def _block_sets_color(block_body: str) -> bool:
-    """Return True if any top-level declaration in ``block_body`` sets ``color``."""
-    # Strip any nested { ... } blocks so only top-level declarations are checked.
-    top_chars: list[str] = []
-    depth = 0
+def _matching_brace(text: str, open_idx: int) -> int:
+    """Return the index of the '}' matching '{' at ``open_idx``, or ``len(text)``."""
+    depth = 1
     quote: str | None = None
-    for ch in block_body:
+    i = open_idx + 1
+    n = len(text)
+    while i < n and depth > 0:
+        ch = text[i]
         if quote is not None:
-            if depth == 0:
-                top_chars.append(ch)
             if ch == quote:
                 quote = None
+        elif ch in ('"', "'"):
+            quote = ch
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        i += 1
+    return i - 1 if depth == 0 else n
+
+
+def _block_sets_color(block_body: str) -> bool:
+    """Return True if any top-level declaration in ``block_body`` sets ``color``."""
+    top_chars: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(block_body)
+    while i < n:
+        ch = block_body[i]
+        if quote is not None:
+            top_chars.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
             continue
         if ch in ('"', "'"):
             quote = ch
-            if depth == 0:
-                top_chars.append(ch)
-        elif ch == "{":
-            depth += 1
-        elif ch == "}" and depth > 0:
-            depth -= 1
-        elif depth == 0:
             top_chars.append(ch)
+            i += 1
+        elif ch == "{":
+            i = _matching_brace(block_body, i) + 1
+        else:
+            top_chars.append(ch)
+            i += 1
     for decl in _split_top_level("".join(top_chars), ";"):
         if ":" not in decl:
             continue
@@ -625,25 +647,9 @@ def _covered_link_pseudos(live_root: BeautifulSoup) -> set[str]:
                 continue
             if ch == "{":
                 prelude = css[prelude_start:i]
-                depth = 1
-                block_start = i + 1
-                i += 1
-                block_quote: str | None = None
-                while i < n and depth > 0:
-                    bch = css[i]
-                    if block_quote is not None:
-                        if bch == block_quote:
-                            block_quote = None
-                    elif bch in ('"', "'"):
-                        block_quote = bch
-                    elif bch == "{":
-                        depth += 1
-                    elif bch == "}":
-                        depth -= 1
-                    i += 1
-                block_end = i - 1 if depth == 0 else n
+                block_end = _matching_brace(css, i)
                 if not prelude.lstrip().startswith("@"):
-                    block_body = css[block_start:block_end]
+                    block_body = css[i + 1 : block_end]
                     if _block_sets_color(block_body):
                         selectors = {
                             sel.strip().casefold()
@@ -659,6 +665,7 @@ def _covered_link_pseudos(live_root: BeautifulSoup) -> set[str]:
                             }
                             if selectors & targets:
                                 covered.add(pseudo)
+                i = block_end + 1
                 prelude_start = i
                 continue
             i += 1
@@ -823,7 +830,7 @@ def _attr_strings(value: object) -> list[str]:
 def _extract_cids_from_attr(value: object) -> set[str]:
     cids: set[str] = set()
     for text in _attr_strings(value):
-        cids.update(urllib.parse.unquote(cid) for cid in _CID_REFERENCE.findall(text))
+        cids.update(_cids_in_text(text))
     return cids
 
 
