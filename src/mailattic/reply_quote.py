@@ -172,8 +172,7 @@ _ACTIVE_TAGS = (
     "base",
     "link",
 )
-_CSS_WS = " \t\n\r\f"
-_HTML_WS = " \t\n\r\f"
+_ASCII_WS = " \t\n\r\f"
 _ASCII_LOWER_TRANS = str.maketrans(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
 )
@@ -183,12 +182,8 @@ def _ascii_lower(text: str) -> str:
     return text.translate(_ASCII_LOWER_TRANS)
 
 
-def _css_strip(text: str) -> str:
-    return text.strip(_CSS_WS)
-
-
-def _html_strip(text: str) -> str:
-    return text.strip(_HTML_WS)
+def _ascii_strip(text: str) -> str:
+    return text.strip(_ASCII_WS)
 
 
 _LINK_ATTRIBUTES = ("href", "xlink:href", "action", "formaction")
@@ -298,7 +293,7 @@ def _css_cids(text: str) -> set[str]:
     css = _url_normalised(_css_normalised(text))
     ids: set[str] = set()
     for match in _CSS_URL_TOKEN.finditer(css):
-        inner = _css_strip(next(g for g in match.groups() if g is not None))
+        inner = _ascii_strip(next(g for g in match.groups() if g is not None))
         if _ascii_lower(inner[:4]) != "cid:":
             continue
         raw_id = inner[4:]
@@ -562,7 +557,7 @@ def _rewrite_body_as_div(body: Tag) -> None:
 
     def text_of(name: str) -> str:
         value = body.get(name)
-        return _html_strip(value) if isinstance(value, str) else ""
+        return _ascii_strip(value) if isinstance(value, str) else ""
 
     declarations: list[str] = []
     for name, prop in _BODY_COLOR_STYLE.items():
