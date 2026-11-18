@@ -746,13 +746,14 @@ def test_document_wrappers_become_divs_and_only_doctype_and_title_drop() -> None
     assert quotable is not None and quotable.rejection_reason is None
     fragment = quotable.html_fragment
     assert "DOCTYPE" not in fragment and "Subject line" not in fragment
-    assert fragment.index("p{color:red}") < fragment.index("<div")
     assert "<!--[if gte mso 9]><xml><o:x/></xml><![endif]-->" in fragment
-    wrapper = BeautifulSoup(fragment, "html.parser").find("div")
-    assert wrapper is not None
-    # body's attributes stay and html's non-conflicting attributes move onto the div.
-    assert wrapper["lang"] == "EN-US"
-    assert wrapper["xmlns:v"] == "urn:schemas-microsoft-com:vml"
+    outer = BeautifulSoup(fragment, "html.parser").find("div")
+    assert outer is not None
+    assert outer["xmlns:v"] == "urn:schemas-microsoft-com:vml"
+    inner = outer.find("div")
+    assert inner is not None
+    assert inner["lang"] == "EN-US"
+    assert fragment.index("p{color:red}") < fragment.index('<div lang="EN-US">')
 
 
 def test_document_without_body_has_its_html_wrapper_turned_into_a_div() -> None:
@@ -775,7 +776,9 @@ def test_every_safe_body_attribute_travels_so_its_styles_still_apply() -> None:
 
     assert quotable is not None and quotable.rejection_reason is None
     soup = BeautifulSoup(quotable.html_fragment, "html.parser")
-    wrapper = soup.find("div")
+    outer = soup.find("div")
+    assert outer is not None
+    wrapper = outer.find("div")
     assert wrapper is not None
     assert wrapper.attrs == {
         "id": "customer",
@@ -798,7 +801,9 @@ def test_body_presentation_travels_with_the_quote() -> None:
 
     assert quotable is not None and quotable.rejection_reason is None
     soup = BeautifulSoup(quotable.html_fragment, "html.parser")
-    wrapper = soup.find("div")
+    outer = soup.find("div")
+    assert outer is not None
+    wrapper = outer.find("div")
     assert wrapper is not None
     assert "blue" in wrapper["class"]
     assert wrapper["lang"] == "ZH-TW"
@@ -827,7 +832,9 @@ def test_body_attribute_values_cannot_break_out_of_css() -> None:
     quotable = quotable_original_from_rfc822(_original_eml(html))
 
     assert quotable is not None and quotable.rejection_reason is None
-    wrapper = BeautifulSoup(quotable.html_fragment, "html.parser").find("div")
+    outer = BeautifulSoup(quotable.html_fragment, "html.parser").find("div")
+    assert outer is not None
+    wrapper = outer.find("div")
     assert wrapper is not None
     style = str(wrapper["style"])
     assert "background-color" not in style
@@ -1209,43 +1216,38 @@ def test_body_link_attributes_respect_stylesheet_cascade(tmp_path: Path) -> None
     assert res_in_media.quote_source == "stored_text"
 
 
-def test_html_and_body_attributes_are_merged_or_rejected(tmp_path: Path) -> None:
-    # class: union (body's classes first, then html's not already present).
+def test_html_and_body_attributes_keep_nested_divs(tmp_path: Path) -> None:
+    # html and body each become a nested div keeping their own classes.
     both_classes = (
         '<html class="theme"><head><style>.theme p{font-weight:bold}</style></head>'
         '<body class="message"><p>Hi</p></body></html>'
     )
     quotable = quotable_original_from_rfc822(_original_eml(both_classes))
     assert quotable is not None and quotable.rejection_reason is None
-    wrapper = BeautifulSoup(quotable.html_fragment, "html.parser").find("div")
-    assert wrapper is not None
-    assert wrapper.get("class") == ["message", "theme"]
+    outer = BeautifulSoup(quotable.html_fragment, "html.parser").find("div")
+    assert outer is not None and outer.get("class") == ["theme"]
+    inner = outer.find("div")
+    assert inner is not None and inner.get("class") == ["message"]
 
-    # Different value on same-name attribute -> fallback.
+    # Different value on same-name attribute -> original with both divs keeping theirs.
     diff_lang = '<html lang="en"><body lang="zh-TW"><p>Hi</p></body></html>'
     res_diff = _reply(
         tmp_path / "diff_lang", _fetch_returning(_original_eml(diff_lang))
     )
-    assert res_diff.quote_source == "stored_text"
-    assert res_diff.quote_note is not None and "lang" in res_diff.quote_note
-
-    # Same value on same-name attribute -> original.
-    same_lang = '<html lang="en"><body lang="en"><p>Hi</p></body></html>'
-    res_same = _reply(
-        tmp_path / "same_lang", _fetch_returning(_original_eml(same_lang))
-    )
-    assert res_same.quote_source == "original"
-    quotable_same = quotable_original_from_rfc822(_original_eml(same_lang))
-    assert quotable_same is not None and quotable_same.rejection_reason is None
-    wrapper_same = BeautifulSoup(quotable_same.html_fragment, "html.parser").find("div")
-    assert wrapper_same is not None and wrapper_same.get("lang") == "en"
+    assert res_diff.quote_source == "original"
+    quotable_diff = quotable_original_from_rfc822(_original_eml(diff_lang))
+    assert quotable_diff is not None and quotable_diff.rejection_reason is None
+    outer_diff = BeautifulSoup(quotable_diff.html_fragment, "html.parser").find("div")
+    assert outer_diff is not None and outer_diff.get("lang") == "en"
+    inner_diff = outer_diff.find("div")
+    assert inner_diff is not None and inner_diff.get("lang") == "zh-TW"
 
 
 def test_modern_outlook_link_hints_and_non_competing_rules(tmp_path: Path) -> None:
     outlook_style = (
         "<!--\r\n"
         "/* Font Definitions */\r\n"
-        "@font-face\r\n\t{font-family:X;}\r\n"
+        '@font-face\r\n\t{font-family:"\\65B0\\7D30\\660E\\9AD4";}\r\n'
         "a:link, span.MsoHyperlink\r\n\t{mso-style-priority:99;color:#467886;}\r\n"
         "span.EmailStyle19\r\n\t{color:windowtext;}\r\n"
         "-->"
@@ -1264,24 +1266,23 @@ def test_modern_outlook_link_hints_and_non_competing_rules(tmp_path: Path) -> No
     assert "a:link" not in modern_html.split("mailattic-quoted-body a:visited")[0][-40:]
     assert "mailattic-quoted-body a:link" not in modern_html
 
-    # Extra .x {color:red} -> class-only subject could compete for visited -> fallback.
+    # Extra .x {color:red} with <a class="x"> -> competes for visited -> fallback.
     with_class_rule = modern_outlook.replace(
         "-->", "a:link, span.MsoHyperlink {color:#467886;} .x {color:red}\r\n-->"
+    ).replace(
+        '<a href="https://example.com">', '<a class="x" href="https://example.com">'
     )
     res_class = _reply(
         tmp_path / "with_class", _fetch_returning(_original_eml(with_class_rule))
     )
     assert res_class.quote_source == "stored_text"
 
-    # Extra a:link.y {color:red} -> only :link, cannot compete with visited -> original.
+    # Extra a:link.y {color:red} -> outside closed selector grammar -> fallback.
     with_link_y = modern_outlook.replace("-->", "a:link.y {color:red}\r\n-->")
     res_link_y = _reply(
         tmp_path / "with_link_y", _fetch_returning(_original_eml(with_link_y))
     )
-    assert res_link_y.quote_source == "original"
-    link_y_html = _draft(res_link_y).get_body(preferencelist=("html",)).get_content()
-    assert "mailattic-quoted-body a:visited{color:#96607D}" in link_y_html
-    assert "mailattic-quoted-body a:link" not in link_y_html
+    assert res_link_y.quote_source == "stored_text"
 
     # Extra .x {color:red} inside @media -> could compete -> fallback.
     with_media_rule = modern_outlook.replace(
@@ -1305,3 +1306,134 @@ def test_modern_outlook_link_hints_and_non_competing_rules(tmp_path: Path) -> No
         "mailattic-quoted-body"
         not in _draft(res_cdo).get_body(preferencelist=("html",)).get_content()
     )
+
+
+def test_style_with_media_attribute_falls_back_when_link_hint_present(
+    tmp_path: Path,
+) -> None:
+    html = (
+        '<html><head><style media="print">a{color:red}</style></head>'
+        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
+
+
+def test_style_with_all_property_falls_back_when_link_hint_present(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>a{all:initial}</style></head>"
+        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
+
+
+def test_html_and_body_wrappers_stay_nested_as_divs(tmp_path: Path) -> None:
+    html = (
+        '<html class="outer"><head><style>.outer .inner p{color:red}</style></head>'
+        '<body class="inner"><p>x</p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+    quoted_html = _draft(result).get_body(preferencelist=("html",)).get_content()
+    assert ".outer .inner p{color:red}" in quoted_html
+    soup = BeautifulSoup(quoted_html, "html.parser")
+    outer = soup.find("div", class_="outer")
+    assert outer is not None
+    inner = outer.find("div", class_="inner")
+    assert inner is not None
+    assert inner.find("p") is not None
+
+
+def test_non_canonical_cid_in_img_src_falls_back(tmp_path: Path) -> None:
+    html = '<html><body><img src="c&#9;id:logo@example.test"></body></html>'
+    eml = _eml_with_cid(html, "logo@example.test")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert (
+        "inline-image reference in a form mail clients read differently"
+        in result.quote_note
+    )
+
+
+def test_non_canonical_cid_in_css_url_falls_back(tmp_path: Path) -> None:
+    html = (
+        r'<html><body><p style="background:url(c\9 id:logo@example.test)">x</p>'
+        "</body></html>"
+    )
+    eml = _eml_with_cid(html, "logo@example.test")
+    result = _reply(tmp_path, _fetch_returning(eml))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert (
+        "inline-image reference in a form mail clients read differently"
+        in result.quote_note
+    )
+
+
+def test_style_type_text_css_passes_allowlist(tmp_path: Path) -> None:
+    html = (
+        '<html><head><style type="TEXT/CSS">p{color:black}</style></head>'
+        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+
+
+def test_class_selector_without_matching_anchor_passes_with_vlink(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>.MsoChpDefault{font-size:10pt}</style></head>"
+        '<body vlink="purple"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original"
+
+
+def test_class_selector_with_matching_anchor_falls_back_with_vlink(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>.MsoChpDefault{font-size:10pt}</style></head>"
+        '<body vlink="purple">'
+        '<p><a class="MsoChpDefault" href="https://example.com">x</a></p>'
+        "</body></html>"
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
+
+
+def test_backslash_outside_string_falls_back_when_link_hint_present(
+    tmp_path: Path,
+) -> None:
+    html = (
+        r"<html><head><style>a\:link{color:red}</style></head>"
+        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
+
+
+def test_important_in_non_competing_rule_falls_back_when_link_hint_present(
+    tmp_path: Path,
+) -> None:
+    html = (
+        "<html><head><style>p{color:black !important}</style></head>"
+        '<body link="green"><p><a href="https://example.com">x</a></p></body></html>'
+    )
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "stored_text"
+    assert result.quote_note is not None
+    assert "stylesheet rules the quote cannot reproduce" in result.quote_note
