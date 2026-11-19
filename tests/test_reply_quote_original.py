@@ -1315,3 +1315,27 @@ def test_route5_ac16_verify_quoted_html_rejects_violations_and_cid_mismatch() ->
         filename="a.png",
     )
     assert verify_quoted_html("<p>no img</p>", inline_parts=(orphan,)) is not None
+
+
+@pytest.mark.parametrize(
+    "pre_open",
+    ["<pre>", '<pre style="color:red">', '<pre title="a&gt;b">'],
+)
+def test_pre_starting_with_a_blank_line_quotes_original_and_keeps_it(
+    tmp_path: Path, pre_open: str
+) -> None:
+    # The parser drops the newline right after <pre>; a sanitiser serialiser
+    # that does not double it back loses one per pass, so the gate's
+    # idempotence check used to refuse this shape (real-mail sample, #136).
+    html = f"<p>Before</p>{pre_open}\n\nFirst line after a blank\nSecond</pre>"
+    result = _reply(tmp_path, _fetch_returning(_original_eml(html)))
+    assert result.quote_source == "original", result.quote_note
+    quoted = (
+        _draft(result)
+        .get_body(preferencelist=("html",))
+        .get_content()
+        .split("<hr>", 1)[1]
+    )
+    pre = BeautifulSoup(quoted, "html5lib").find("pre")
+    assert pre is not None
+    assert pre.get_text() == "\nFirst line after a blank\nSecond"

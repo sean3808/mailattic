@@ -433,10 +433,23 @@ def _nh3_attributes() -> dict[str, set[str]]:
     return {tag: set(attrs) for tag, attrs in ALLOWED_ATTRIBUTES.items()}
 
 
+# A ``<pre>`` start tag as nh3 serialises it (attribute values always
+# double-quoted with ``"`` escaped), immediately followed by a newline.
+_PRE_START_THEN_NEWLINE = re.compile(r'(<pre(?: [a-z-]+="[^"]*")*>)\n')
+
+
 def _run_nh3_clean(
     html_text: str, attribute_filter: Callable[[str, str, str], str | None]
 ) -> str:
-    return nh3.clean(
+    """Clean with the one shared config, keeping the result a parse fixed point.
+
+    The HTML parser drops the newline right after ``<pre>``, and nh3's
+    serialiser does not double a leading newline back, so a ``<pre>`` whose
+    text starts with a blank line loses one newline per pass. Doubling it here
+    restores the round trip, which keeps the gate's idempotence check honest
+    (#136 real-mail sample) and the original's blank line visible.
+    """
+    cleaned = nh3.clean(
         html_text,
         tags=set(ALLOWED_TAGS),
         clean_content_tags=set(CLEAN_CONTENT_TAGS),
@@ -447,6 +460,7 @@ def _run_nh3_clean(
         url_schemes=set(ALLOWED_URL_SCHEMES),
         url_relative=URL_RELATIVE,
     )
+    return _PRE_START_THEN_NEWLINE.sub("\\1\n\n", cleaned)
 
 
 def _clean_fragment(source_html: str, attachable: dict[str, InlinePart]) -> str:
