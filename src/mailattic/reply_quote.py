@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -357,13 +357,27 @@ def _sanitise_style(style_value: str) -> str | None:
     return "; ".join(kept) if kept else None
 
 
+def _own_leaf_parts(message: EmailMessage) -> Iterator[EmailMessage]:
+    """Yield the message's leaf parts without entering attached messages.
+
+    ``walk()`` descends into ``message/rfc822`` attachments, whose images
+    belong to someone else's mail: they must neither shadow nor supply the
+    Content-IDs the quoted body refers to.
+    """
+    for part in message.iter_parts():
+        if part.get_content_maintype() == "message":
+            continue
+        if part.is_multipart():
+            yield from _own_leaf_parts(part)
+        else:
+            yield part
+
+
 def _index_attachable_parts(message: EmailMessage) -> dict[str, InlinePart]:
     """Index unique ``image/*`` (non-SVG) parts by casefolded Content-ID."""
     found: dict[str, InlinePart] = {}
     ambiguous: set[str] = set()
-    for part in message.walk():
-        if part.is_multipart():
-            continue
+    for part in _own_leaf_parts(message):
         raw_cid = part.get("Content-ID")
         if not raw_cid:
             continue

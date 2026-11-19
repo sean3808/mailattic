@@ -1339,3 +1339,42 @@ def test_pre_starting_with_a_blank_line_quotes_original_and_keeps_it(
     pre = BeautifulSoup(quoted, "html5lib").find("pre")
     assert pre is not None
     assert pre.get_text() == "\nFirst line after a blank\nSecond"
+
+
+def test_cid_lookup_ignores_images_inside_an_attached_message() -> None:
+    # The outer body is what the customer saw; an attached .eml is someone
+    # else's mail. Its images must neither shadow nor supply the outer cids.
+    inner = EmailMessage()
+    inner["Subject"] = "forwarded"
+    inner.set_content("inner text")
+    inner.add_alternative("<p>inner</p>", subtype="html")
+    inner_html = inner.get_body(preferencelist=("html",))
+    inner_html.add_related(
+        b"\x89PNG\r\n\x1a\ninner-shared",
+        maintype="image",
+        subtype="png",
+        cid="<shared@x>",
+    )
+    inner_html.add_related(
+        b"\x89PNG\r\n\x1a\ninner-only", maintype="image", subtype="png", cid="<inner@x>"
+    )
+
+    outer = EmailMessage()
+    outer["Subject"] = "outer"
+    outer.set_content("outer text")
+    outer.add_alternative(
+        '<p>Outer</p><img src="cid:shared@x" alt="s"><img src="cid:inner@x" alt="i">',
+        subtype="html",
+    )
+    outer.get_body(preferencelist=("html",)).add_related(
+        LOGO_PNG, maintype="image", subtype="png", cid="<shared@x>"
+    )
+    outer.add_attachment(inner)
+
+    quotable = quotable_original_from_rfc822(outer.as_bytes())
+    assert quotable is not None
+    assert quotable.rejection_reason is None
+    assert [(p.content_id, p.payload) for p in quotable.inline_parts] == [
+        ("shared@x", LOGO_PNG)
+    ]
+    assert 'src="cid:inner@x"' not in quotable.html_fragment
