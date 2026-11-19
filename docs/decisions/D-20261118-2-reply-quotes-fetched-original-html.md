@@ -23,7 +23,7 @@ title: 回信引用改用即時取回的原信 HTML（允許清單清洗），�
    - **HTML 註解與 VML**：`strip_comments=True`，所有註解（含 Outlook 條件註解與 VML）一律丟棄，屬已接受的外觀差異。
    - **允許屬性（`ALLOWED_ATTRIBUTES`）**：每標籤最小集，含通用 `style`, `dir`, `lang`, `title`, `align`, `valign`；`a` 含 `href`（`nh3` 自動加 `rel="noopener noreferrer"`）；`img` 含 `src`, `alt`, `width`, `height`, `border`；表格與儲存格含 `colspan`, `rowspan`, `width`, `height`, `bgcolor`, `border`, `cellpadding`, `cellspacing`；`font` 含 `color`, `face`, `size`；`hr` 含 `width`。排除 `class`、`id`、`background`、`srcset` 與所有 `on*` 事件屬性。背景圖（`background` 屬性與 CSS `background`/`background-image`）依 Sean 裁決屬裝飾，不帶入。
    - **行內 `style` 過濾（`tinycss2`）**：只保留安全屬性白名單（顏色、`background-color`、字型、對齊、裝飾、行高、邊框、`padding*`、`width`/`height`/`max-width`/`min-width`/`max-height`/`min-height`、`list-style-type`、`direction`、`unicode-bidi`），排除 `position`、`top`/`right`/`bottom`/`left`/`inset*`、`margin*`、`z-index`、`transform*`、`float`、`clip*`、`display`、`visibility`、`opacity`、`content`、`behavior`、`-moz-binding`、`background`/`background-image`、`mso-*` 與自訂屬性 `--*`；值 token 僅允許 `rgb`/`rgba`/`hsl`/`hsla` 函式，禁止 `url(`、`var(` 與負數，並以 `tinycss2` 重新序列化。
-   - **網址過濾**：套用 WHATWG 前處理（去頭尾 C0+空白、移除 tab/LF/CR）。`a@href` 僅留 `http`/`https`/`mailto`；`img@src` 僅留 `http`/`https`、`data:image/(png|gif|jpeg|webp)` 與可解析的 `cid:`；`url_relative="deny"`。
+   - **網址過濾**：套用 WHATWG 前處理（去頭尾 C0+空白、移除 tab/LF/CR）。`a@href` 僅留 `http`/`https`/`mailto`；`img@src` 僅留 `http`/`https`、`data:image/(png|gif|jpeg|webp)` 與可解析的 `cid:`；`url_relative="deny"`。`data:` 點陣圖不在 #136 路線五留言列的 http／https／cid 之內，是實作時的技術決定：這四種格式不會執行任何東西，拿掉會讓原信的內嵌圖消失（路線四定義的缺陷「原信圖片被弄丟」）；SVG 與其他 `data:` 類型一律不放。
 3. **`cid:` 收集與附件**：
    - 清洗前先索引原信所有非歧義的 `image/*`（非 `image/svg+xml`）part。
    - `cid:` 依 RFC 2392 百分號解碼後對照索引；找到則改寫為正規化的 `cid:<encoded>`；找不到則移除 `src` 保留 `alt`、不退回純文字。
@@ -38,6 +38,8 @@ title: 回信引用改用即時取回的原信 HTML（允許清單清洗），�
 - 允許清單（`nh3` + `tinycss2`）不依賴窮舉所有危險語法或繞過手法，未列入清單的標籤、屬性、CSS 宣告與協定一概不輸出，根本消除解析器差異與 CSS 逃逸類別的漏洞。
 - 以 `html5lib` 作為獨立第二解析器驗證輸出與 `cid:` 附件集合雙向一致，確保清洗器與閘門之間沒有單一解析器盲點。
 - **殘餘風險**：允許保留的行內 CSS（例如字型、顏色、表格邊框與 `padding`）在 Outlook Word 排版引擎中的實際視覺呈現未逐一實測驗證；外觀微調屬路線四／五已接受的範圍。
+- **殘餘風險（罕見形狀，接受、不另處理）**：只有 `srcset`、沒有 `src` 的 `<img>` 不帶圖（`srcset` 不在允許清單）；`<select>` 拆殼後 `<optgroup label>` 的群組名稱不保留；同一個 Content-ID 在原信不同分支對到兩張不同的圖時視為歧義、兩張都不附（判斷不出寄件端顯示的是哪一張，寧可破圖也不附錯圖）。
+- **`<pre>` 開頭空行**：HTML 解析會吃掉 `<pre>` 後的第一個換行，`nh3` 序列化時不補回，清洗兩次結果就不同；清洗器與閘門共用的 `_run_nh3_clean` 在 `<pre …>` 後緊接換行處補一個換行，維持冪等並保留原信的空行（真實信件抽樣中發現）。
 
 ## Consequences
 
