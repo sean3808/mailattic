@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from email.message import EmailMessage
 from email.parser import BytesParser
@@ -420,11 +420,7 @@ def _filter_attribute_with_index(
             if not decoded:
                 return None
             if attachable is None:
-                return (
-                    norm
-                    if norm == _canonical_cid_url(decoded)
-                    else _canonical_cid_url(decoded)
-                )
+                return _canonical_cid_url(decoded)
             part = attachable.get(decoded.casefold())
             if part is None:
                 return None
@@ -437,21 +433,27 @@ def _nh3_attributes() -> dict[str, set[str]]:
     return {tag: set(attrs) for tag, attrs in ALLOWED_ATTRIBUTES.items()}
 
 
-def _clean_fragment(source_html: str, attachable: dict[str, InlinePart]) -> str:
-    def _attr_filter(tag: str, attr: str, value: str) -> str | None:
-        return _filter_attribute_with_index(tag, attr, value, attachable)
-
+def _run_nh3_clean(
+    html_text: str, attribute_filter: Callable[[str, str, str], str | None]
+) -> str:
     return nh3.clean(
-        source_html,
+        html_text,
         tags=set(ALLOWED_TAGS),
         clean_content_tags=set(CLEAN_CONTENT_TAGS),
         attributes=_nh3_attributes(),
-        attribute_filter=_attr_filter,
+        attribute_filter=attribute_filter,
         strip_comments=STRIP_COMMENTS,
         link_rel=LINK_REL,
         url_schemes=set(ALLOWED_URL_SCHEMES),
         url_relative=URL_RELATIVE,
     )
+
+
+def _clean_fragment(source_html: str, attachable: dict[str, InlinePart]) -> str:
+    def _attr_filter(tag: str, attr: str, value: str) -> str | None:
+        return _filter_attribute_with_index(tag, attr, value, attachable)
+
+    return _run_nh3_clean(source_html, _attr_filter)
 
 
 def _collect_output_cids(fragment: str) -> list[str]:
@@ -588,17 +590,7 @@ def verify_quoted_html(
     if output_cid_keys != attached_keys:
         return "quoted HTML img cid references do not match attached inline parts"
 
-    recleaned = nh3.clean(
-        html_text,
-        tags=set(ALLOWED_TAGS),
-        clean_content_tags=set(CLEAN_CONTENT_TAGS),
-        attributes=_nh3_attributes(),
-        attribute_filter=_verify_attribute_filter,
-        strip_comments=STRIP_COMMENTS,
-        link_rel=LINK_REL,
-        url_schemes=set(ALLOWED_URL_SCHEMES),
-        url_relative=URL_RELATIVE,
-    )
+    recleaned = _run_nh3_clean(html_text, _verify_attribute_filter)
     if recleaned != html_text:
         return "quoted HTML failed sanitiser idempotence check"
     return None
