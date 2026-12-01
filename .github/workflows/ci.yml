@@ -44,7 +44,7 @@ jobs:
       # Pinned to the exact release measured in the #60 spike. setup-uv
       # publishes no `v9` moving major tag -- `@v9` fails to resolve, verified
       # on run 30686339783 -- so a major-tag pin is not available here.
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
       # No uv cache is restored on purpose: an empty environment is the point of
       # this job, and a restored cache would weaken the claim it makes. setup-uv
@@ -90,7 +90,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
       - name: Build the wheel
         run: uv build
@@ -126,7 +126,7 @@ jobs:
         shell: bash
         run: echo "::notice title=tested-tree::$(git rev-parse 'HEAD^{tree}')"
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
       - name: Sync the locked environment
         run: uv sync --locked
@@ -143,7 +143,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.0
 
       - name: Sync the locked environment
         run: uv sync --locked
