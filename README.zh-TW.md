@@ -1,5 +1,11 @@
 # mailattic
 
+[![CI](https://github.com/sean3808/mailattic/actions/workflows/ci.yml/badge.svg)](https://github.com/sean3808/mailattic/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sean3808/mailattic)](https://github.com/sean3808/mailattic/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/sean3808/mailattic)](LICENSE)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6)
+![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB)
+
 [English](README.md)
 
 mailattic 把多年的 Outlook PST 存檔和 IMAP 增量同步收進一顆本機 SQLite 資料庫，建好全文檢索，讓 AI agent 透過 CLI、Python API 或 MCP server 查信。

@@ -1,5 +1,11 @@
 # mailattic
 
+[![CI](https://github.com/sean3808/mailattic/actions/workflows/ci.yml/badge.svg)](https://github.com/sean3808/mailattic/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sean3808/mailattic)](https://github.com/sean3808/mailattic/releases/latest)
+[![License: MIT](https://img.shields.io/github/license/sean3808/mailattic)](LICENSE)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6)
+![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB)
+
 [繁體中文](README.zh-TW.md)
 
 mailattic turns years of Outlook PST archives plus an incremental IMAP sync into one local SQLite database with full-text search. AI agents query it through a CLI, a Python API, or an MCP server.
