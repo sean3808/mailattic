@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from tests._skill_fake_release import make_fake_release
+
 SCRIPT = (
     Path(__file__).resolve().parents[1] / "skills/mailattic/scripts/ball-in-court.py"
 )
@@ -31,8 +33,6 @@ def test_skill_uses_global_release_from_other_cwd(
     body: str,
     expected: str,
 ):
-    released = tmp_path / "released bin"
-    released.mkdir()
     message = {
         "id": 42,
         "sent_at": "2026-09-16T01:00:00",
@@ -43,15 +43,7 @@ def test_skill_uses_global_release_from_other_cwd(
     payload = tmp_path / "payload.json"
     payload.write_text(json.dumps(message if single else [message]), encoding="utf-8")
     log = tmp_path / "args.txt"
-    (released / "bes.cmd").write_text(
-        f'@echo off\necho %* > "{log}"\ntype "{payload}"\n', encoding="utf-8"
-    )
-    # uv run can prepend a working-tree virtualenv. It must not supply BES.
-    (tmp_path / "bes.cmd").write_text("@echo off\necho UNRELEASED\nexit /b 9\n")
-    (tmp_path / "uv.cmd").write_text(f"@echo off\necho {released}\n")
-    poison = tmp_path / "mailattic"
-    poison.mkdir()
-    (poison / "__init__.py").write_text("raise RuntimeError('working tree imported')")
+    make_fake_release(tmp_path, f'echo %* > "{log}"\ntype "{payload}"\n', guarded=True)
     env = {
         **os.environ,
         "PATH": f"{tmp_path};{os.environ['PATH']}",
@@ -96,9 +88,8 @@ def test_skill_uses_global_release_from_other_cwd(
 def test_skill_reports_cli_failures(
     tmp_path: Path, response: str, code: int, error: str
 ):
-    (tmp_path / "uv.cmd").write_text(f"@echo off\necho {tmp_path}\n")
-    (tmp_path / "bes.cmd").write_text(
-        f"@echo off\necho {response or 'BES failed 1>&2'}\nexit /b {code}\n"
+    make_fake_release(
+        tmp_path, f"echo {response or 'BES failed 1>&2'}\nexit /b {code}\n"
     )
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--seed-db-id", "42"],
@@ -115,3 +106,26 @@ def test_skill_reports_cli_failures(
     assert result.returncode != 0
     assert error in result.stderr
     assert "[BALL-IN-COURT]" not in result.stdout
+
+
+def test_released_bes_does_not_inherit_virtual_env(tmp_path: Path):
+    record = tmp_path / "virtual-env.txt"
+    sentinel = str(tmp_path / "unique-virtual-env-sentinel")
+    make_fake_release(tmp_path, f'echo %VIRTUAL_ENV% > "{record}"\necho []\n')
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--seed-db-id", "42"],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{tmp_path};{os.environ['PATH']}",
+            "PYTHONIOENCODING": "utf-8",
+            "VIRTUAL_ENV": sentinel,
+        },
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert result.returncode != 0
+    assert "thread empty" in result.stderr
+    assert record.is_file()
+    assert sentinel not in record.read_text(encoding="utf-8")

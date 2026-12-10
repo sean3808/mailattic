@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests._skill_fake_release import make_fake_release
+
 SCRIPT = (
     Path(__file__).resolve().parents[1] / "skills/mailattic/scripts/ball-in-court.py"
 )
@@ -16,10 +18,7 @@ def _run(tmp_path: Path, messages: list[dict], stderr: str = ""):
     payload.write_text(json.dumps(messages), encoding="utf-8")
     err = tmp_path / "err.txt"
     err.write_text(stderr, encoding="utf-8")
-    (tmp_path / "uv.cmd").write_text(f"@echo off\necho {tmp_path}\n")
-    (tmp_path / "bes.cmd").write_text(
-        f'@echo off\ntype "{payload}"\ntype "{err}" 1>&2\n', encoding="utf-8"
-    )
+    make_fake_release(tmp_path, f'type "{payload}"\ntype "{err}" 1>&2\n')
     return subprocess.run(
         [sys.executable, str(SCRIPT), "--seed-db-id", "1"],
         cwd=tmp_path,
