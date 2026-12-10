@@ -1,5 +1,6 @@
 """Public CLI coverage for reviewing saved drafts."""
 
+import hashlib
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 from pathlib import Path
@@ -7,7 +8,6 @@ from pathlib import Path
 import pytest
 
 from mailattic.cli import main
-from mailattic.outbound import draft_fingerprint
 from mailattic.storage import initialize_database
 from tests.test_outbound_quoted_reply import _seed_db
 
@@ -76,7 +76,7 @@ def test_real_new_draft(
     assert "Subject: Quote" in out
     assert "quote.pdf (8 bytes)" in out
     assert "| example | 250 |" in out.split("===== HTML part")[1]
-    assert f"fingerprint: {draft_fingerprint(draft.read_bytes())}" in out
+    assert f"fingerprint: {hashlib.sha256(draft.read_bytes()).hexdigest()}" in out
     assert "In-Reply-To:" not in out
     assert "\\x0d" not in out
     assert not (tmp_path / "outbound/markers").exists()
@@ -291,5 +291,23 @@ def test_fallback_missing_bad_id_and_unreadable(
     assert captured.out == "" and "not a draft id" in captured.err
     _save(tmp_path, b"Content-Type: text/html; charset=x-no-such-charset\r\n\r\nbody")
     assert main(["show-draft", "draft"]) == 2
+    captured = capsys.readouterr()
+    assert captured.out == "" and "cannot be read as a draft" in captured.err
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        b"To: () :[",
+        b"From: ():/",
+        b"Content-Type: text/plain; *;utf-8*",
+        b"Content-Disposition: attachment; filename*",
+    ],
+)
+def test_headers_the_email_package_cannot_parse_exit_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], header: bytes
+) -> None:
+    _save(tmp_path, header + b"\r\n\r\nbody")
+    assert _show(tmp_path) == 2
     captured = capsys.readouterr()
     assert captured.out == "" and "cannot be read as a draft" in captured.err

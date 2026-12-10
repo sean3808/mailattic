@@ -593,7 +593,7 @@ _HTML_SKIPPED_TAGS = {"style", "script", "head", "title"}
 
 
 class _HtmlText(HTMLParser):
-    """Render HTML as text; merged cells appear once, unlike bes's renderer."""
+    """Render HTML as text; a merged cell appears once, unlike parser.py tables."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -672,22 +672,15 @@ def _escape_review_text(value: object, *, keep_lines: bool = False) -> str:
 
 
 class _UnreadableDraft(ValueError):
-    """A draft cannot be parsed or its body cannot be decoded."""
+    """A draft whose headers, parts or bodies cannot be parsed or decoded."""
 
 
-def _decode_draft_body(part: EmailMessage) -> str:
-    try:
-        return part.get_content()
-    except (LookupError, UnicodeError) as exc:
-        raise _UnreadableDraft(str(exc)) from exc
-
-
-def _review_draft(raw: bytes) -> str:
-    """Render a saved draft for review."""
+def _read_draft(raw: bytes) -> tuple[list[str], str | None]:
+    """Parse a draft into its review lines up to the plain part, and the HTML."""
     msg = message_from_bytes(raw, policy=policy.default)
     if not isinstance(msg, EmailMessage):
         raise _UnreadableDraft("the file did not parse as an email message")
-    out = []
+    out: list[str] = []
     for name in ("From", "To", "Cc", "Bcc", "Subject"):
         header = msg.get(name, "")
         out.append(f"{name}: {_escape_review_text(header)}")
@@ -724,17 +717,30 @@ def _review_draft(raw: bytes) -> str:
     out.append("")
     out.append("===== plain-text part =====")
     out.append(
-        _escape_review_text(_decode_draft_body(plain).rstrip(), keep_lines=True)
+        _escape_review_text(plain.get_content().rstrip(), keep_lines=True)
         if plain is not None
         else "(none)"
     )
+    return out, None if html is None else html.get_content()
+
+
+def _review_draft(raw: bytes) -> str:
+    """Render a saved draft for review."""
+    # The email package raises these lazily, on whichever header or part is
+    # read first (IndexError is a LookupError, UnicodeError a ValueError). The
+    # HTML rendering below stays outside so a bug there is not blamed on the
+    # draft.
+    try:
+        out, html = _read_draft(raw)
+    except (LookupError, ValueError) as exc:
+        raise _UnreadableDraft(str(exc)) from exc
     out.append("")
     out.append("===== HTML part, as text (what the recipient sees) =====")
     if html is None:
         out.append("(none)")
     else:
         parser = _HtmlText()
-        parser.feed(_decode_draft_body(html))
+        parser.feed(html)
         out.append(_escape_review_text(parser.text(), keep_lines=True) or "(empty)")
         remote = [
             src for src in parser.images if src.startswith(("http://", "https://"))
