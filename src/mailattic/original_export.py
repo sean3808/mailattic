@@ -1450,9 +1450,12 @@ def imap_original_fetcher(
     """A reply draft's way to fetch the original it quotes (#136).
 
     Uses the IMAP account in the send settings and the same verified lookup as
-    original export. Every reason the original is not available is raised as
-    :class:`OriginalUnavailable`, so the draft falls back to the stored text and
-    reports why. PST anchors are not fetched: Outlook does not yield RFC822.
+    original export. An unfetchable source, missing settings, an IMAP connection
+    or protocol error, a missing original, and any error the lookup reports
+    (including ones it catches itself) raise :class:`OriginalUnavailable`, so the
+    draft falls back to the stored text and reports why. Any other exception
+    propagates unchanged. PST anchors are not fetched: Outlook does not yield
+    RFC822.
     """
     factory = client_factory or send_settings_imap_client
 
@@ -1476,14 +1479,14 @@ def imap_original_fetcher(
             )
         try:
             client = factory(env)
-        except Exception as exc:  # noqa: BLE001 -- any connect failure falls back
+        except (*_IMAP_CONNECTION_ERRORS, imaplib.IMAP4.error) as exc:
             raise OriginalUnavailable(
                 f"IMAP server connection failed: {exc}",
                 category="temporary",
             ) from exc
         try:
             rfc822, err = _find_imap_rfc822(client, message)
-        except Exception as exc:  # noqa: BLE001 -- any lookup failure falls back
+        except (*_IMAP_CONNECTION_ERRORS, imaplib.IMAP4.error) as exc:
             raise OriginalUnavailable(
                 f"IMAP lookup failed: {exc}",
                 category="temporary",
