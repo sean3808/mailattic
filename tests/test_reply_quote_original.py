@@ -9,6 +9,7 @@ and says so; it never falls back silently.
 
 from __future__ import annotations
 
+import imaplib
 from collections.abc import Mapping
 from email import message_from_bytes, policy
 from email.message import EmailMessage
@@ -711,13 +712,53 @@ def test_fetcher_does_not_reach_outlook_for_a_pst_anchor() -> None:
 
 def test_fetcher_turns_connection_failure_into_unavailable() -> None:
     def broken(_env):
-        raise OSError("connection refused")
+        raise ConnectionResetError("connection refused")
 
     fetch = imap_original_fetcher(IMAP_ENV, client_factory=broken)
 
     with pytest.raises(OriginalUnavailable, match="connection refused") as exc_info:
         fetch(IMAP_ANCHOR)
     assert exc_info.value.category == "temporary"
+
+
+def test_fetcher_propagates_unexpected_connection_error() -> None:
+    def broken(_env):
+        raise TypeError("connection bug")
+
+    fetch = imap_original_fetcher(IMAP_ENV, client_factory=broken)
+
+    with pytest.raises(TypeError, match="connection bug"):
+        fetch(IMAP_ANCHOR)
+
+
+def test_fetcher_turns_imap_lookup_error_into_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(_client, _message):
+        raise imaplib.IMAP4.error("lookup failed")
+
+    monkeypatch.setattr("mailattic.original_export._find_imap_rfc822", broken)
+    fake = FakeImapClient(FakeImapConnection({}))
+    fetch = imap_original_fetcher(IMAP_ENV, client_factory=lambda _env: fake)
+
+    with pytest.raises(OriginalUnavailable, match="lookup failed") as exc_info:
+        fetch(IMAP_ANCHOR)
+    assert exc_info.value.category == "temporary"
+
+
+def test_fetcher_propagates_unexpected_lookup_error_and_closes_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def broken(_client, _message):
+        raise TypeError("lookup bug")
+
+    monkeypatch.setattr("mailattic.original_export._find_imap_rfc822", broken)
+    fake = FakeImapClient(FakeImapConnection({}))
+    fetch = imap_original_fetcher(IMAP_ENV, client_factory=lambda _env: fake)
+
+    with pytest.raises(TypeError, match="lookup bug"):
+        fetch(IMAP_ANCHOR)
+    assert fake.close_calls == 1
 
 
 def test_mcp_draft_reply_returns_quote_notice(
