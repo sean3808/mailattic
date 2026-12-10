@@ -1451,8 +1451,10 @@ def imap_original_fetcher(
 
     Uses the IMAP account in the send settings and the same verified lookup as
     original export. Expected availability failures raise :class:`OriginalUnavailable`,
-    so the draft falls back to the stored text and reports why. Unexpected errors
-    propagate. PST anchors are not fetched: Outlook does not yield RFC822.
+    so the draft falls back to the stored text and reports why. Non-connection,
+    non-protocol exceptions that reach the fetcher propagate unchanged; errors
+    reported by the lookup, including those it catches internally, remain temporary.
+    PST anchors are not fetched: Outlook does not yield RFC822.
     """
     factory = client_factory or send_settings_imap_client
 
