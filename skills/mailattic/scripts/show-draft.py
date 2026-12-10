@@ -21,6 +21,7 @@ Read-only. Exit 0 on success; exit 2 when the draft cannot be found or read.
 import argparse
 import hashlib
 import os
+import re
 import sys
 from email import message_from_bytes, policy
 from email.message import EmailMessage
@@ -112,6 +113,8 @@ class _HtmlText(HTMLParser):
 def resolve_eml(args: argparse.Namespace) -> Path:
     if args.eml:
         return Path(args.eml)
+    if not re.fullmatch(r"[0-9A-Za-z-]+", args.draft_id):
+        raise FileNotFoundError(f"not a draft id: {args.draft_id!r}")
     database = args.database or os.environ.get("MAILATTIC_DB", "").strip()
     if not database:
         raise FileNotFoundError(
@@ -124,7 +127,8 @@ def resolve_eml(args: argparse.Namespace) -> Path:
 
 def review(raw: bytes) -> str:
     msg = message_from_bytes(raw, policy=policy.default)
-    assert isinstance(msg, EmailMessage)
+    if not isinstance(msg, EmailMessage):
+        raise ValueError("the file did not parse as an email message")
     out = [
         f"{name}: {msg.get(name, '')}"
         for name in ("From", "To", "Cc", "Bcc", "Subject")
@@ -191,9 +195,14 @@ def main() -> int:
     except OSError as exc:
         print(f"show-draft: {exc}", file=sys.stderr)
         return 2
+    try:
+        text = review(raw)
+    except Exception as exc:  # noqa: BLE001 -- any parse failure is "cannot read"
+        print(f"show-draft: {path} cannot be read as a draft: {exc}", file=sys.stderr)
+        return 2
     sys.stdout.reconfigure(encoding="utf-8")
     print(f"draft: {path}")
-    print(review(raw))
+    print(text)
     return 0
 
 

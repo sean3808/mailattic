@@ -104,9 +104,14 @@ def _fake_release(tmp_path: Path, stdout: str, exit_code: int) -> dict[str, str]
     # A bes earlier on PATH (a caller venv shadow) must not be used.
     (tmp_path / "bes.cmd").write_text("@echo off\necho SHADOW\nexit /b 9\n")
     (tmp_path / "uv.cmd").write_text(f"@echo off\necho {released}\n")
+    # The script must never import the working tree.
+    poison = tmp_path / "mailattic"
+    poison.mkdir()
+    (poison / "__init__.py").write_text("raise RuntimeError('working tree imported')")
     return {
         **os.environ,
         "PATH": f"{tmp_path};{os.environ['PATH']}",
+        "PYTHONPATH": str(tmp_path),
         "PYTHONIOENCODING": "utf-8",
         "VIRTUAL_ENV": str(tmp_path / "caller-venv"),
     }

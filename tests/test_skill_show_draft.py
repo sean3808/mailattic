@@ -110,6 +110,22 @@ def test_eml_path_and_missing_draft(
     assert missing.stdout == ""
 
 
+def test_unreadable_draft_and_bad_id_exit_2(tmp_path: Path) -> None:
+    eml = tmp_path / "bad.eml"
+    eml.write_bytes(
+        b"From: me@own.test\r\nContent-Type: text/html; charset=x-no-such-charset\r\n"
+        b"\r\n<p>body</p>\r\n"
+    )
+    unreadable = _run("--eml", str(eml))
+    assert unreadable.returncode == 2
+    assert "cannot be read as a draft" in unreadable.stderr
+    assert unreadable.stdout == ""
+
+    bad_id = _run("../../secrets", "--database", str(tmp_path / "mail.db"))
+    assert bad_id.returncode == 2
+    assert "not a draft id" in bad_id.stderr
+
+
 def test_no_database_given_exits_2(tmp_path: Path) -> None:
     result = _run("some-id", env={"MAILATTIC_DB": ""})
     assert result.returncode == 2
@@ -133,8 +149,14 @@ def test_html_quote_is_rendered_and_remote_images_listed(tmp_path: Path) -> None
         subtype="html",
     )
     html_part = msg.get_payload()[1]
+    # Same keywords as outbound._add_inline_parts.
     html_part.add_related(
-        b"\x89PNG fake", maintype="image", subtype="png", cid="<image001.png@01D0>"
+        b"\x89PNG fake",
+        maintype="image",
+        subtype="png",
+        cid="<image001.png@01D0>",
+        disposition="inline",
+        filename="image001.png",
     )
     eml = tmp_path / "reply.eml"
     eml.write_bytes(bytes(msg))

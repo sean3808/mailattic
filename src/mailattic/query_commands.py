@@ -393,13 +393,23 @@ def register_contact_history_command(
         "--date-from",
         dest="date_from",
         default=None,
-        help="Inclusive sent-at lower bound (YYYY-MM-DD).",
+        help=(
+            "Inclusive sent-at lower bound (note: --date-from, not search's "
+            "--from-date). A YYYY-MM-DD or YYYY-M-D date means the whole "
+            "Asia/Taipei calendar day; a timestamp with a UTC offset selects "
+            "that instant; a timestamp without one is read as Asia/Taipei."
+        ),
     )
     contact_history_parser.add_argument(
         "--date-to",
         dest="date_to",
         default=None,
-        help="Inclusive sent-at upper bound (YYYY-MM-DD).",
+        help=(
+            "Inclusive sent-at upper bound (note: --date-to, not search's "
+            "--to-date). A YYYY-MM-DD or YYYY-M-D date means the whole "
+            "Asia/Taipei calendar day; a timestamp with a UTC offset selects "
+            "that instant; a timestamp without one is read as Asia/Taipei."
+        ),
     )
     contact_history_parser.add_argument(
         "--format",

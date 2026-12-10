@@ -25,7 +25,7 @@ Two identifiers: the integer `id` (db_id) addresses a mail in `bes show` / `bes 
 
 ## Rules for every capability
 
-1. **Zero hits is unverified.** Before saying a mail does not exist, run `uv run {SKILL_DIR}/scripts/zero-hit-verdict.py` and follow its first line: `[search-again]` → search once more; `[true-negative]` → report "no matching mail in the archive"; `[cannot-confirm]` → report that the archive may be incomplete.
+1. **Zero hits is unverified.** Before saying a mail does not exist, run `uv run {SKILL_DIR}/scripts/zero-hit-verdict.py` and follow its first line: `[search-again]` → search once more, and a second zero is a verified "no matching mail in the archive"; `[true-negative]` → report "no matching mail in the archive"; `[cannot-confirm]` → report that the archive may be incomplete.
 2. **Sean approves every send.** Present the draft as `references/review-and-send.md` describes, wait until Sean says to send, then send with `--fingerprint`.
 3. **A mail that went out stays sent.** After a partial send, an SMTP close warning, an append warning, or a draft stuck in `sending`, follow `references/review-and-send.md`; the mail is never resent whole.
 4. **Sean decides irreversible maintenance.** `bes sync-imap --full-resync` and `bes db abandon-attachment-failure` run only after Sean says so; leave `--yes` to him.
@@ -51,6 +51,7 @@ A reply needs the original's `message_id`; without it, find the mail first. A re
 - Editing a saved draft: delete it and generate a new one.
 - Sending every pending draft at once: `send-batch` takes an explicit list.
 - An HTTP or MCP route for this agent: the CLI is the interface.
+- `bes scrape-archive` as a routine step: it is a manual fallback Sean runs himself; `bes sync-imap` already brings in sent mail.
 
 ## Reporting problems
 
