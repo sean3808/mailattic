@@ -2124,6 +2124,7 @@ def _submit_prepared_draft(
     left at 'sending' for SMTP failure or a failed 'sent' marker write.
     A DB failure before commit is a warning and step 7 still runs; a close
     failure after commit does not report a failed archive record.
+    A finalization interrupt warns, attempts APPEND, and is re-raised.
 
     Raises:
       SendRefused: invariant violation, or SMTP failure (marker stays 'sending')
@@ -2235,6 +2236,23 @@ def _submit_prepared_draft(
             committed = True
         finally:
             connection.close()
+    except KeyboardInterrupt as interrupt:
+        print(
+            "SMTP accepted the mail; it WAS sent. Do NOT resend the draft. "
+            "The local archive record may not have been written. "
+            f"draft_id={draft_id} message_id={message_id}",
+            file=sys.stderr,
+        )
+        try:
+            _append_sent_copy(
+                env=env,
+                smtp_user=smtp_config.user,
+                draft_id=draft_id,
+                message_id=message_id,
+                msg=msg,
+            )
+        finally:
+            raise interrupt
     except Exception as exc:
         if not committed:
             record_warning = (

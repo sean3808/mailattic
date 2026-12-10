@@ -527,6 +527,41 @@ def test_post_submit_db_failure_records_sent_and_still_appends(
     assert _read_marker_status(db_path, message_id) == "sent"
 
 
+def test_interrupt_during_finalization_still_appends_and_reraises(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db_path = initialize_database(tmp_path / "test.db")
+    message_id = "<interrupt@mailattic.test>"
+    draft_id = "draft-interrupt"
+    _write_draft(tmp_path, draft_id, message_id)
+    _patch_smtp(monkeypatch)
+    _auto_authorize(monkeypatch)
+    _patch_imap_client(monkeypatch)
+    interrupt = KeyboardInterrupt()
+    original_connect = outbound_module.connect_database
+
+    def interrupt_finalization(*args, **kwargs):
+        if kwargs:
+            return original_connect(*args, **kwargs)
+        raise interrupt
+
+    monkeypatch.setattr(outbound_module, "connect_database", interrupt_finalization)
+
+    with pytest.raises(KeyboardInterrupt) as raised:
+        send_draft(draft_id, db_path, _smtp_config(), env=_MATCHING_IMAP_ENV)
+
+    assert raised.value is interrupt
+    assert _read_marker_status(db_path, message_id) == "sent"
+    assert len(_FakeImapClient.instances) == 1
+    assert len(_FakeImapClient.instances[0].append_calls) == 1
+    warning = capsys.readouterr().err
+    assert "Do NOT resend" in warning
+    assert draft_id in warning
+    assert message_id in warning
+
+
 def test_sent_marker_failure_keeps_sending_and_skips_append(tmp_path, monkeypatch):
     db_path = initialize_database(tmp_path / "test.db")
     message_id = "<marker-fail@mailattic.test>"
