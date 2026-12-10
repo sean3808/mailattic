@@ -301,6 +301,18 @@ def _is_allowed_data_image(url: str) -> bool:
     return _DATA_IMAGE_RE.match(url) is not None
 
 
+_MAX_CSS_NESTING = 32
+
+
+def _has_control_char(text: str) -> bool:
+    """True when ``text`` holds a C0 control or DEL (CR/LF included).
+
+    Such a Content-ID or filename cannot become a header of the draft's
+    image part, so it must never reach ``add_related``.
+    """
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text)
+
+
 def _canonical_cid_url(content_id: str) -> str:
     return "cid:" + urllib.parse.quote(content_id, safe=_CID_QUOTE_SAFE)
 
@@ -315,24 +327,32 @@ def _decode_cid_from_url(url: str) -> str | None:
 
 
 def _tokens_are_safe(tokens: Sequence[object]) -> bool:
-    """Recursively verify CSS value tokens contain no url, var(), unsafe fn, or < 0."""
-    for token in tokens:
-        t_type = getattr(token, "type", None)
-        if t_type in ("url", "error"):
+    """Verify CSS value tokens contain no url, var(), unsafe fn, or < 0.
+
+    Walks nested blocks with an explicit stack: a hostile mail can nest
+    thousands of brackets, which would exhaust Python's recursion limit.
+    Nesting deeper than ``_MAX_CSS_NESTING`` counts as unsafe.
+    """
+    stack: list[tuple[Sequence[object], int]] = [(tokens, 0)]
+    while stack:
+        current, depth = stack.pop()
+        if depth > _MAX_CSS_NESTING:
             return False
-        if t_type == "function":
-            fn_name = getattr(token, "lower_name", "")
-            if fn_name not in ALLOWED_CSS_FUNCTIONS:
+        for token in current:
+            t_type = getattr(token, "type", None)
+            if t_type in ("url", "error"):
                 return False
-            if not _tokens_are_safe(getattr(token, "arguments", ())):
-                return False
-        elif t_type in ("() block", "[] block", "{} block"):
-            if not _tokens_are_safe(getattr(token, "content", ())):
-                return False
-        elif t_type in ("number", "dimension", "percentage"):
-            val = getattr(token, "value", 0)
-            if isinstance(val, (int, float)) and val < 0:
-                return False
+            if t_type == "function":
+                fn_name = getattr(token, "lower_name", "")
+                if fn_name not in ALLOWED_CSS_FUNCTIONS:
+                    return False
+                stack.append((getattr(token, "arguments", ()), depth + 1))
+            elif t_type in ("() block", "[] block", "{} block"):
+                stack.append((getattr(token, "content", ()), depth + 1))
+            elif t_type in ("number", "dimension", "percentage"):
+                val = getattr(token, "value", 0)
+                if isinstance(val, (int, float)) and val < 0:
+                    return False
     return True
 
 
@@ -382,7 +402,7 @@ def _index_attachable_parts(message: EmailMessage) -> dict[str, InlinePart]:
         if not raw_cid:
             continue
         cid = str(raw_cid).strip().strip("<>").strip()
-        if not cid:
+        if not cid or _has_control_char(cid):
             continue
         maintype = part.get_content_maintype().lower()
         subtype = part.get_content_subtype().lower()
@@ -392,12 +412,15 @@ def _index_attachable_parts(message: EmailMessage) -> dict[str, InlinePart]:
         if not isinstance(payload, bytes):
             continue
         key = cid.casefold()
+        filename = part.get_filename()
+        if filename is not None and _has_control_char(filename):
+            filename = None
         candidate = InlinePart(
             content_id=cid,
             maintype=maintype,
             subtype=subtype,
             payload=payload,
-            filename=part.get_filename(),
+            filename=filename,
         )
         earlier = found.setdefault(key, candidate)
         if (earlier.maintype, earlier.subtype, earlier.payload) != (
@@ -462,13 +485,24 @@ def _run_nh3_clean(
     text starts with a blank line loses one newline per pass. Doubling it here
     restores the round trip, which keeps the gate's idempotence check honest
     (#136 real-mail sample) and the original's blank line visible.
+
+    nh3 keeps the raw attribute when the filter raises (it only prints
+    "Exception ignored"), so the filter is wrapped to drop the attribute
+    instead: an attribute we failed to check is never passed through.
     """
+
+    def _fail_closed(tag: str, attr: str, value: str) -> str | None:
+        try:
+            return attribute_filter(tag, attr, value)
+        except Exception:  # noqa: BLE001 -- any check failure drops the attribute
+            return None
+
     cleaned = nh3.clean(
         html_text,
         tags=set(ALLOWED_TAGS),
         clean_content_tags=set(CLEAN_CONTENT_TAGS),
         attributes=_nh3_attributes(),
-        attribute_filter=attribute_filter,
+        attribute_filter=_fail_closed,
         strip_comments=STRIP_COMMENTS,
         link_rel=LINK_REL,
         url_schemes=set(ALLOWED_URL_SCHEMES),
@@ -560,6 +594,10 @@ def verify_quoted_html(
                 f"inline part {part.content_id!r} has disallowed type "
                 f"{maintype}/{subtype}"
             )
+        if _has_control_char(part.content_id) or (
+            part.filename is not None and _has_control_char(part.filename)
+        ):
+            return f"inline part {part.content_id!r} carries a control character"
         attached_keys.add(part.content_id.casefold())
 
     tree = html5lib.parseFragment(html_text, treebuilder="etree")

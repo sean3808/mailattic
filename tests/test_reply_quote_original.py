@@ -1378,3 +1378,93 @@ def test_cid_lookup_ignores_images_inside_an_attached_message() -> None:
         ("shared@x", LOGO_PNG)
     ]
     assert 'src="cid:inner@x"' not in quotable.html_fragment
+
+
+# --- hostile MIME headers and pathological CSS (closeout red team) ----------
+
+
+def _related_eml(image_headers: str, src: str) -> bytes:
+    return (
+        "From: c@e.test\r\nTo: sean3808@mailattic.test\r\nSubject: T\r\n"
+        f"Message-ID: {SEEDED_MESSAGE_ID}\r\nMIME-Version: 1.0\r\n"
+        "Content-Type: multipart/related; boundary=b1\r\n\r\n--b1\r\n"
+        "Content-Type: text/html; charset=utf-8\r\n\r\n"
+        f"<p>Hello<img src={src}></p>\r\n--b1\r\nContent-Type: image/png\r\n"
+        + image_headers
+        + "Content-Transfer-Encoding: base64\r\n\r\niVBORw0KGgo=\r\n--b1--\r\n"
+    ).encode()
+
+
+def test_newline_in_inline_image_filename_still_drafts_with_the_image(
+    tmp_path: Path,
+) -> None:
+    eml = _related_eml(
+        "Content-Disposition: inline; filename*=utf-8''a%0Ab.png\r\n"
+        "Content-ID: <img1@x>\r\n",
+        "cid:img1@x",
+    )
+
+    result = _reply(tmp_path, _fetch_returning(eml))
+
+    assert result.quote_source == "original"
+    images = [p for p in _draft(result).walk() if p.get("Content-ID")]
+    assert [str(p["Content-ID"]) for p in images] == ["<img1@x>"]
+    assert images[0].get_filename() is None
+
+
+def test_newline_in_content_id_is_not_attached_and_still_drafts(
+    tmp_path: Path,
+) -> None:
+    eml = _related_eml(
+        "Content-Disposition: inline\r\nContent-ID: =?utf-8?q?<img1=0A2@x>?=\r\n",
+        "cid:img1%0A2@x",
+    )
+
+    result = _reply(tmp_path, _fetch_returning(eml))
+
+    assert result.quote_source == "original"
+    assert not any(p.get("Content-ID") for p in _draft(result).walk())
+
+
+@pytest.mark.parametrize(
+    "part",
+    [
+        InlinePart("a\nb@x", "image", "png", LOGO_PNG, None),
+        InlinePart("a@x", "image", "png", LOGO_PNG, "a\r\nb.png"),
+    ],
+)
+def test_gate_refuses_inline_parts_carrying_line_breaks(part: InlinePart) -> None:
+    from mailattic.reply_quote import _canonical_cid_url
+
+    fragment = f'<p><img src="{_canonical_cid_url(part.content_id)}"></p>'
+
+    assert verify_quoted_html(fragment, inline_parts=(part,)) is not None
+
+
+def test_deeply_nested_css_drops_the_style_and_still_quotes() -> None:
+    message = EmailMessage()
+    message.set_content("plain")
+    nested = "(" * 1200 + "red" + ")" * 1200
+    message.add_alternative(f"<p style='color: {nested}'>x</p>", subtype="html")
+
+    quotable = quotable_original_from_rfc822(message.as_bytes())
+
+    assert quotable is not None and quotable.rejection_reason is None
+    assert "style=" not in quotable.html_fragment
+    assert ">x</p>" in quotable.html_fragment
+
+
+def test_attribute_check_that_raises_drops_the_attribute(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import mailattic.reply_quote as rq
+
+    def _boom(tag: str, attr: str, value: str, attachable: object) -> str | None:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(rq, "_filter_attribute_with_index", _boom)
+
+    cleaned = rq._clean_fragment('<p style="color:red" title="t">x</p>', {})
+
+    assert "style" not in cleaned and "title" not in cleaned
+    assert ">x</p>" in cleaned
