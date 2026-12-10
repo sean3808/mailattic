@@ -627,8 +627,6 @@ and the reports are still produced; the failed tests are listed in
 analysis step, because the coverage map would be too incomplete to guide test
 selection. Any other non-zero launcher exit fails the job.
 
-When `workflow_dispatch` on a branch is used only to collect measurements, `hosted-full` also runs on that unmerged branch tree; its failure in that measurement dispatch is not merge evidence. Inspect `measure-test-metrics` for the measurement. A `hosted-full` failure on a draft-check dispatch remains relevant evidence for that draft.
-
 It invokes `scripts\invoke-pytest.ps1 -Route FullCoverage -CoverageRunId <id>`
 (which records `--cov-context=test` in `.coverage` alongside `junit.xml`) and
 then runs `scripts/analyze_test_metrics.py` to produce the artifact
@@ -696,3 +694,7 @@ gh run download <run-id> -n test-measurement-reports -D .project-runtime/ci-metr
 
 Run this measurement locally only when CI is unavailable, to avoid loading the
 development workstation with a full instrumented suite run.
+
+In a manual dispatch used only to collect measurements, `hosted-full` also runs
+on that branch tree; a red there is not merge evidence (read
+`measure-test-metrics`). On a draft-check dispatch it still counts.

@@ -15,7 +15,7 @@ Issues and specs for this repo live as GitHub issues in `sean3808/mailattic`. Us
 - **Count open blockers**: `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by` counts open blockers only. Alternatively, `gh issue view <n> --json blockedBy --jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'` filters out closed blockers to give the same count.
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, including the role marker below, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` can drop the comment while exiting successfully.
 
-Infer the repo from `git remote -v` — `gh` does this automatically when run inside a clone. Before the first `gh issue create` of a session, check `gh repo view --json nameWithOwner`; file issues only in `sean3808/mailattic`, using `--repo sean3808/mailattic` if the inferred target differs. Never file in the upstream skills repo.
+Infer the repo from `git remote -v` — `gh` does this automatically when run inside a clone. Always create issues with `--repo sean3808/mailattic`; never file in the upstream skills repo.
 
 ## What an issue is in this repo
 
