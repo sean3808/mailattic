@@ -60,13 +60,29 @@ def run_cli(database: Path, *flags: str) -> int:
     )
 
 
-def test_date_aliases_include_both_taipei_day_boundaries(database, capsys):
-    assert run_cli(database, "--from-date", "2026-1-1", "--to-date", "2026-1-2") == 0
+@pytest.mark.parametrize(
+    ("start", "end"), [("2026-01-01", "2026-01-02"), ("2026-1-1", "2026-1-2")]
+)
+@pytest.mark.parametrize(
+    ("bounds", "expected_count"), [("from", 3), ("to", 3), ("both", 2)]
+)
+def test_date_aliases_include_taipei_day_boundaries(
+    database, capsys, start, end, bounds, expected_count
+):
+    shared_flags = []
+    old_flags = []
+    if bounds in ("from", "both"):
+        shared_flags.extend(("--from-date", start))
+        old_flags.extend(("--date-from", start))
+    if bounds in ("to", "both"):
+        shared_flags.extend(("--to-date", end))
+        old_flags.extend(("--date-to", end))
+    assert run_cli(database, *shared_flags) == 0
     shared = json.loads(capsys.readouterr().out)
-    assert run_cli(database, "--date-from", "2026-1-1", "--date-to", "2026-1-2") == 0
+    assert run_cli(database, *old_flags) == 0
     old = json.loads(capsys.readouterr().out)
     assert shared == old
-    assert shared["total_messages"] == 2
+    assert shared["total_messages"] == expected_count
 
 
 @pytest.mark.parametrize(

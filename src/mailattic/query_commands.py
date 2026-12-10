@@ -83,6 +83,12 @@ def add_date_range_arguments(
             "whole Asia/Taipei calendar day; a timestamp with a UTC "
             "offset selects that instant; a timestamp without one is "
             "read as Asia/Taipei."
+            + (
+                " --date-from is an alias; supplying both spellings with "
+                "different text exits 2."
+                if contact_history
+                else ""
+            )
         ),
     )
     parser.add_argument(
@@ -98,6 +104,12 @@ def add_date_range_arguments(
             "whole Asia/Taipei calendar day; a timestamp with a UTC "
             "offset selects that instant; a timestamp without one is "
             "read as Asia/Taipei."
+            + (
+                " --date-to is an alias; supplying both spellings with "
+                "different text exits 2."
+                if contact_history
+                else ""
+            )
         ),
     )
 
@@ -858,7 +870,7 @@ def _handle_export_original(args: argparse.Namespace) -> int:
 def _handle_contact_history(args: argparse.Namespace) -> int:
     try:
         # Pre-validate before aggregate_contact_history opens the multi-GB
-        # database: the CLI is the layer that knows its own flag spelling
+        # database: the CLI is the layer that knows its own flag spelling;
         # aggregate_contact_history's own re-parse names its keyword arguments.
         parse_date_bound(
             args.sent_from,
