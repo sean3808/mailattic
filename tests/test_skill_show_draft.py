@@ -127,6 +127,22 @@ def test_control_characters_from_the_mail_are_escaped(tmp_path: Path) -> None:
     assert "line one\\x1b[8m\nline two" in out
 
 
+def test_header_line_break_cannot_fake_a_recipient_line(tmp_path: Path) -> None:
+    # An encoded-word subject decodes to "Quote\nTo: fake@x.test"; printed
+    # raw, the review would show an extra To: line that is not a recipient.
+    eml = tmp_path / "forged.eml"
+    eml.write_bytes(
+        b"From: me@own.test\r\nTo: buyer@client.example\r\n"
+        b"Subject: =?utf-8?b?UXVvdGUKVG86IGZha2VAeC50ZXN0?=\r\n"
+        b"Content-Type: text/plain; charset=utf-8\r\n\r\nbody\r\n"
+    )
+    out = _run("--eml", str(eml)).stdout
+    assert "Subject: Quote\\x0aTo: fake@x.test" in out
+    assert [line for line in out.splitlines() if line.startswith("To:")] == [
+        "To: buyer@client.example"
+    ]
+
+
 def test_unreadable_draft_and_bad_id_exit_2(tmp_path: Path) -> None:
     eml = tmp_path / "bad.eml"
     eml.write_bytes(

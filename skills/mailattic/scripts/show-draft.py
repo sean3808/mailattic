@@ -17,7 +17,9 @@ comes from `--database`, else the MAILATTIC_DB environment variable.
 
 The HTML rendering is a review aid, simpler than bes's own: a merged cell
 appears once, not once per column. Control characters from the mail are
-replaced before printing, as bes does for its own review printout.
+shown as `\\xHH`: in header values, names and addresses every one of them
+(line breaks included, so a value cannot fake an extra header line), in the
+two body sections all but line breaks and tabs.
 
 Read-only. Exit 0 on success; exit 2 when the draft cannot be found or read.
 """
@@ -119,11 +121,12 @@ class _HtmlText(HTMLParser):
         return "\n".join(self.lines)
 
 
-def printable(text: str) -> str:
-    """Escape control characters except line breaks and tabs (as bes does)."""
+def shown(value: object, *, keep_lines: bool = False) -> str:
+    """Mail-supplied text with control characters made visible as `\\xHH`."""
+    kept = "\n\t" if keep_lines else ""
     return "".join(
-        ch if ch in "\n\t" or unicodedata.category(ch) != "Cc" else f"\\x{ord(ch):02x}"
-        for ch in text
+        ch if ch in kept or unicodedata.category(ch) != "Cc" else f"\\x{ord(ch):02x}"
+        for ch in str(value)
     )
 
 
@@ -147,7 +150,7 @@ def review(raw: bytes) -> str:
     if not isinstance(msg, EmailMessage):
         raise ValueError("the file did not parse as an email message")
     out = [
-        f"{name}: {msg.get(name, '')}"
+        f"{name}: {shown(msg.get(name, ''))}"
         for name in ("From", "To", "Cc", "Bcc", "Subject")
     ]
 
@@ -160,9 +163,9 @@ def review(raw: bytes) -> str:
         size = len(part.get_payload(decode=True) or b"")
         name = part.get_filename() or part.get("Content-ID", "") or "(no name)"
         if part.get("Content-ID") and part.get_content_disposition() != "attachment":
-            inline.append(f"  - {name} ({size} bytes)")
+            inline.append(f"  - {shown(name)} ({size} bytes)")
         else:
-            attachments.append(f"  - {name} ({size} bytes)")
+            attachments.append(f"  - {shown(name)} ({size} bytes)")
     out.append(f"Attachments: {len(attachments) or 'none'}")
     out.extend(attachments)
     out.append(f"Inline images: {len(inline) or 'none'}")
@@ -172,7 +175,11 @@ def review(raw: bytes) -> str:
     html = msg.get_body(preferencelist=("html",))
     out.append("")
     out.append("===== plain-text part =====")
-    out.append(plain.get_content().rstrip() if plain is not None else "(none)")
+    out.append(
+        shown(plain.get_content().rstrip(), keep_lines=True)
+        if plain is not None
+        else "(none)"
+    )
     out.append("")
     out.append("===== HTML part, as text (what the recipient sees) =====")
     if html is None:
@@ -180,14 +187,14 @@ def review(raw: bytes) -> str:
     else:
         parser = _HtmlText()
         parser.feed(html.get_content())
-        out.append(parser.text() or "(empty)")
+        out.append(shown(parser.text(), keep_lines=True) or "(empty)")
         remote = [
             src for src in parser.images if src.startswith(("http://", "https://"))
         ]
         if remote:
             out.append("")
             out.append("Remote images (load when the recipient opens the mail):")
-            out.extend(f"  - {src}" for src in remote)
+            out.extend(f"  - {shown(src)}" for src in remote)
     out.append("")
     out.append(f"fingerprint: {hashlib.sha256(raw).hexdigest()}")
     return "\n".join(out)
@@ -214,12 +221,12 @@ def main() -> int:
         return 2
     try:
         text = review(raw)
-    except Exception as exc:  # noqa: BLE001 -- any parse failure is "cannot read"
+    except (LookupError, ValueError, UnicodeError) as exc:
         print(f"show-draft: {path} cannot be read as a draft: {exc}", file=sys.stderr)
         return 2
     sys.stdout.reconfigure(encoding="utf-8")
     print(f"draft: {path}")
-    print(printable(text))
+    print(text)
     return 0
 
 
