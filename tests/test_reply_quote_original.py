@@ -1468,3 +1468,56 @@ def test_attribute_check_that_raises_drops_the_attribute(
 
     assert "style" not in cleaned and "title" not in cleaned
     assert ">x</p>" in cleaned
+
+
+def test_css_nesting_check_is_iterative_and_capped() -> None:
+    import tinycss2
+
+    from mailattic.reply_quote import _MAX_CSS_NESTING, _tokens_are_safe
+
+    def nested(depth: int) -> list[object]:
+        return tinycss2.parse_component_value_list("(" * depth + "red" + ")" * depth)
+
+    # Called directly (not through nh3's exception-swallowing filter): a
+    # recursive walk would raise RecursionError here instead of answering.
+    assert _tokens_are_safe(nested(1200)) is False
+    assert _tokens_are_safe(nested(_MAX_CSS_NESTING)) is True
+    assert _tokens_are_safe(nested(_MAX_CSS_NESTING + 1)) is False
+
+
+def _eml_with_generic_binary_inline(payload: bytes) -> bytes:
+    msg = EmailMessage()
+    msg["Message-ID"] = SEEDED_MESSAGE_ID
+    msg.set_content("x")
+    msg.add_alternative('<p>Hi<img src="cid:pic@x" alt="pic"></p>', subtype="html")
+    msg.get_body(preferencelist=("html",)).add_related(
+        payload, "application", "octet-stream", cid="<pic@x>", filename="pic.png"
+    )
+    return msg.as_bytes()
+
+
+def test_png_labelled_as_generic_binary_is_quoted_as_an_image(
+    tmp_path: Path,
+) -> None:
+    result = _reply(
+        tmp_path, _fetch_returning(_eml_with_generic_binary_inline(LOGO_PNG))
+    )
+
+    assert result.quote_source == "original"
+    draft = _draft(result)
+    images = [p for p in draft.walk() if p.get("Content-ID")]
+    assert [(p.get_content_type(), p.get_payload(decode=True)) for p in images] == [
+        ("image/png", LOGO_PNG)
+    ]
+    assert _quoted_soup(draft).find("img")["src"] == "cid:pic@x"
+
+
+def test_generic_binary_without_an_image_signature_is_not_attached(
+    tmp_path: Path,
+) -> None:
+    eml = _eml_with_generic_binary_inline(b"%PDF-1.7 not a picture")
+
+    result = _reply(tmp_path, _fetch_returning(eml))
+
+    assert result.quote_source == "original"
+    assert not any(p.get("Content-ID") for p in _draft(result).walk())

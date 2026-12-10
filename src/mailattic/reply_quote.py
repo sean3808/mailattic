@@ -393,8 +393,25 @@ def _own_leaf_parts(message: EmailMessage) -> Iterator[EmailMessage]:
             yield part
 
 
+def _sniff_raster_subtype(payload: bytes) -> str | None:
+    """Return the image subtype a PNG/JPEG/GIF/WebP signature names, else None."""
+    if payload.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if payload.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if payload.startswith((b"GIF87a", b"GIF89a")):
+        return "gif"
+    if payload[:4] == b"RIFF" and payload[8:12] == b"WEBP":
+        return "webp"
+    return None
+
+
 def _index_attachable_parts(message: EmailMessage) -> dict[str, InlinePart]:
-    """Index unique ``image/*`` (non-SVG) parts by casefolded Content-ID."""
+    """Index unique raster image parts by casefolded Content-ID.
+
+    ``image/*`` except SVG, plus ``application/octet-stream`` whose bytes carry
+    a PNG/JPEG/GIF/WebP signature (attached under that image type).
+    """
     found: dict[str, InlinePart] = {}
     ambiguous: set[str] = set()
     for part in _own_leaf_parts(message):
@@ -406,10 +423,20 @@ def _index_attachable_parts(message: EmailMessage) -> dict[str, InlinePart]:
             continue
         maintype = part.get_content_maintype().lower()
         subtype = part.get_content_subtype().lower()
-        if maintype != "image" or subtype == "svg+xml":
+        if maintype not in ("image", "application"):
             continue
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes):
+            continue
+        if (maintype, subtype) == ("application", "octet-stream"):
+            # Some senders label inline pictures as generic binary (#136 real
+            # mail: PNGs referenced from <img>); the client still shows them,
+            # so a recognised raster signature makes them attachable images.
+            sniffed = _sniff_raster_subtype(payload)
+            if sniffed is None:
+                continue
+            maintype, subtype = "image", sniffed
+        if maintype != "image" or subtype == "svg+xml":
             continue
         key = cid.casefold()
         filename = part.get_filename()

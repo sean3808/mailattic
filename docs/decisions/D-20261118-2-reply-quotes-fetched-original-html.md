@@ -25,7 +25,7 @@ title: 回信引用改用即時取回的原信 HTML（允許清單清洗），�
    - **行內 `style` 過濾（`tinycss2`）**：只保留安全屬性白名單（顏色、`background-color`、字型、對齊、裝飾、行高、邊框、`padding*`、`width`/`height`/`max-width`/`min-width`/`max-height`/`min-height`、`list-style-type`、`direction`、`unicode-bidi`），排除 `position`、`top`/`right`/`bottom`/`left`/`inset*`、`margin*`、`z-index`、`transform*`、`float`、`clip*`、`display`、`visibility`、`opacity`、`content`、`behavior`、`-moz-binding`、`background`/`background-image`、`mso-*` 與自訂屬性 `--*`；值 token 僅允許 `rgb`/`rgba`/`hsl`/`hsla` 函式，禁止 `url(`、`var(` 與負數，並以 `tinycss2` 重新序列化。
    - **網址過濾**：套用 WHATWG 前處理（去頭尾 C0+空白、移除 tab/LF/CR）。`a@href` 僅留 `http`/`https`/`mailto`；`img@src` 僅留 `http`/`https`、`data:image/(png|gif|jpeg|webp)` 與可解析的 `cid:`；`url_relative="deny"`。`data:` 點陣圖不在 #136 路線五留言列的 http／https／cid 之內，是實作時的技術決定：這四種格式不會執行任何東西，拿掉會讓原信的內嵌圖消失（路線四定義的缺陷「原信圖片被弄丟」）；SVG 與其他 `data:` 類型一律不放。
 3. **`cid:` 收集與附件**：
-   - 清洗前先索引原信所有非歧義的 `image/*`（非 `image/svg+xml`）part。
+   - 清洗前先索引原信所有非歧義的 `image/*`（非 `image/svg+xml`）part；`application/octet-stream` 但內容帶 PNG／JPEG／GIF／WebP 檔頭簽名的 part 也一併索引，以該圖片類型附上（真實信件有寄件端把 `<img>` 引用的 PNG 標成通用二進位，抽查 412 封中有 12 個；不認就丟掉原信顯示的插圖，違反「一般 `<img>` 插圖一律照附」）。Content-ID 或檔名含控制字元時：該 part 不建索引（Content-ID），或丟掉檔名只附圖（檔名）。
    - `cid:` 依 RFC 2392 百分號解碼後對照索引；找到則改寫為正規化的 `cid:<encoded>`；找不到則移除 `src` 保留 `alt`、不退回純文字。
    - 實際附上的 `inline_parts` **只從清洗後的輸出**（以 `html5lib` 解析 `<img src="cid:...">`）收集，絕不掃描原信原文。
 4. **獨立雙解析器後置檢查（`verify_quoted_html`）**：
