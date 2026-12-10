@@ -52,7 +52,7 @@ def add_database_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
-class _ContactDateAction(argparse.Action):
+class _AliasedDateAction(argparse.Action):
     """Retain the spelling used and reject conflicting aliases."""
 
     def __call__(self, parser, namespace, values, option_string=None):
@@ -67,51 +67,37 @@ class _ContactDateAction(argparse.Action):
 
 
 def add_date_range_arguments(
-    parser: argparse.ArgumentParser, *, contact_history: bool = False
+    parser: argparse.ArgumentParser, *, legacy_aliases: bool = False
 ) -> None:
-    """Add shared --from-date and --to-date filter options to a query parser."""
-    parser.add_argument(
-        "--from-date",
-        *(["--date-from"] if contact_history else []),
-        dest="sent_from",
-        action=_ContactDateAction if contact_history else "store",
-        default=None,
-        help=(
-            "Inclusive sent-at lower bound. A YYYY-MM-DD "
-            + ("or YYYY-M-D " if contact_history else "")
-            + "date means the "
+    """Add shared --from-date and --to-date filter options to a query parser.
+
+    *legacy_aliases* also accepts contact-history's older --date-from /
+    --date-to spellings; that command's parser takes YYYY-M-D dates too.
+    """
+    for flag, alias, dest, bound in (
+        ("--from-date", "--date-from", "sent_from", "lower"),
+        ("--to-date", "--date-to", "sent_to", "upper"),
+    ):
+        date_forms = "YYYY-MM-DD or YYYY-M-D" if legacy_aliases else "YYYY-MM-DD"
+        help_text = (
+            f"Inclusive sent-at {bound} bound. A {date_forms} date means the "
             "whole Asia/Taipei calendar day; a timestamp with a UTC "
             "offset selects that instant; a timestamp without one is "
             "read as Asia/Taipei."
-            + (
-                " --date-from is an alias; supplying both spellings with "
+        )
+        if legacy_aliases:
+            help_text += (
+                f" {alias} is an alias; supplying both spellings with "
                 "different text exits 2."
-                if contact_history
-                else ""
             )
-        ),
-    )
-    parser.add_argument(
-        "--to-date",
-        *(["--date-to"] if contact_history else []),
-        dest="sent_to",
-        action=_ContactDateAction if contact_history else "store",
-        default=None,
-        help=(
-            "Inclusive sent-at upper bound. A YYYY-MM-DD "
-            + ("or YYYY-M-D " if contact_history else "")
-            + "date means the "
-            "whole Asia/Taipei calendar day; a timestamp with a UTC "
-            "offset selects that instant; a timestamp without one is "
-            "read as Asia/Taipei."
-            + (
-                " --date-to is an alias; supplying both spellings with "
-                "different text exits 2."
-                if contact_history
-                else ""
-            )
-        ),
-    )
+        parser.add_argument(
+            flag,
+            *([alias] if legacy_aliases else []),
+            dest=dest,
+            action=_AliasedDateAction if legacy_aliases else "store",
+            default=None,
+            help=help_text,
+        )
 
 
 def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
@@ -429,7 +415,7 @@ def register_contact_history_command(
         default=None,
         help="Domain to aggregate (e.g. acme.com).",
     )
-    add_date_range_arguments(contact_history_parser, contact_history=True)
+    add_date_range_arguments(contact_history_parser, legacy_aliases=True)
     contact_history_parser.add_argument(
         "--format",
         dest="format",
@@ -501,7 +487,7 @@ def _handle_search(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
     elif not results:
-        print(archive_freshness_line(args.database), file=sys.stderr)
+        print(f"search: {archive_freshness_line(args.database)}", file=sys.stderr)
     return 0
 
 

@@ -227,14 +227,19 @@ def archive_freshness_line(database_path: str | Path) -> str:
     """Describe the last successful sync and any later uncertain state."""
     try:
         latest = read_last_sync_record(DEFAULT_LOG_DIR)
-        success = read_last_sync_record(DEFAULT_LOG_DIR, successful_only=True)
+        # A latest record that did not fail is itself the latest success.
+        success = (
+            read_last_sync_record(DEFAULT_LOG_DIR, successful_only=True)
+            if latest is not None and latest.failed
+            else latest
+        )
         failure = _sync_failure(latest, database_path)
         time = (
             success.end_at.astimezone(TAIPEI).strftime("%Y-%m-%d %H:%M:%S %Z")
             if success
             else "never recorded"
         )
-        line = f"search: last successful sync: {time}"
+        line = f"last successful sync: {time}"
         if failure is not None:
             line += f"; {sync_failure_wording(failure[0])}; archive may be incomplete"
         elif success is None:
@@ -242,7 +247,7 @@ def archive_freshness_line(database_path: str | Path) -> str:
         return line
     except OSError:
         return (
-            "search: last successful sync: unknown; "
+            "last successful sync: unknown; "
             f"{sync_failure_wording('state_unreadable')}; archive may be incomplete"
         )
 
@@ -363,9 +368,9 @@ def pre_task_sync_imap(
                 "last_sync_failure_stage": record.failure_stage,
                 "last_sync_failure_message": record.failure_message,
             }
-            if last_sync is None:
+            if last_sync is None and not record.failed:
                 failure = _sync_failure(record, database_path)
-                if failure is not None and not record.failed:
+                if failure is not None:
                     result_payload["last_sync_failed"] = True
                     result_payload["last_sync_exit_code"] = None
                     result_payload["last_sync_failure_stage"] = failure[0]

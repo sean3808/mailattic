@@ -6,43 +6,26 @@ from pathlib import Path
 import pytest
 
 from mailattic.cli import main
-from mailattic.models import PstSource, build_normalized_message
-from mailattic.storage import connect_database, initialize_database, persist_message
+from tests.test_query import _seed_messages
 
 
 @pytest.fixture
 def database(tmp_path: Path) -> Path:
-    db = initialize_database(tmp_path / "history.db")
-    source_path = Path("C:/mail/example.pst")
-    source = PstSource(path=source_path, input_mode="file", requested_from=source_path)
-    conn = connect_database(db)
-    try:
-        for index, sent_at in enumerate(
-            (
-                "2025-12-31T23:59:59+08:00",
-                "2026-01-01T00:00:00+08:00",
-                "2026-01-02T23:59:59+08:00",
-                "2026-01-03T00:00:00+08:00",
+    return _seed_messages(
+        str(tmp_path),
+        "history.db",
+        [
+            (f"Example {index}", "person@example.test", sent_at)
+            for index, sent_at in enumerate(
+                (
+                    "2025-12-31T23:59:59+08:00",
+                    "2026-01-01T00:00:00+08:00",
+                    "2026-01-02T23:59:59+08:00",
+                    "2026-01-03T00:00:00+08:00",
+                )
             )
-        ):
-            message = build_normalized_message(
-                {
-                    "subject": f"Example {index}",
-                    "sender": {"email": "person@example.test"},
-                    "to": [{"email": "reader@example.test"}],
-                    "sent_at": sent_at,
-                    "body_text": "Example",
-                    "message_id": f"<example-{index}@example.test>",
-                },
-                source=source,
-                folder_path="Inbox",
-                logical_locator=f"Inbox/{index}",
-            )
-            persist_message(conn, message)
-        conn.commit()
-    finally:
-        conn.close()
-    return db
+        ],
+    )
 
 
 def run_cli(database: Path, *flags: str) -> int:
