@@ -12,8 +12,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections.abc import Mapping
+from email import message_from_bytes, policy
+from email.message import EmailMessage
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -28,9 +32,11 @@ from .outbound import (
     DraftReplyResult,
     SendRefused,
     SmtpConfig,
+    _draft_dir,
     _sanitize_for_terminal,
     assemble_draft_new,
     assemble_draft_reply,
+    draft_fingerprint,
     list_drafts,
     load_smtp_config,
     own_address_without_smtp_settings,
@@ -196,6 +202,21 @@ def register_outbound_commands(subparsers: argparse._SubParsersAction) -> None: 
         help=_SMTP_ENV_FILE_HELP,
     )
     draft_new_parser.set_defaults(handler=_handle_draft_new)
+
+    show_draft_parser = subparsers.add_parser(
+        "show-draft", help="Show a saved draft for review without sending it."
+    )
+    show_draft_parser.add_argument("draft_id", help="Draft identifier.")
+    show_draft_parser.add_argument(
+        "--database",
+        type=Path,
+        default=None,
+        help=(
+            "Database path used to locate drafts; defaults to MAILATTIC_DB, "
+            "then the built-in path."
+        ),
+    )
+    show_draft_parser.set_defaults(handler=_handle_show_draft)
 
     send_draft_parser = subparsers.add_parser(
         "send-draft",
@@ -541,3 +562,184 @@ def _handle_send_batch(args: argparse.Namespace) -> int:
                 file=sys.stderr,
             )
     return 1 if any_failed else 0
+
+
+_BLOCK = {
+    "p",
+    "div",
+    "br",
+    "tr",
+    "li",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "blockquote",
+    "table",
+    "hr",
+}
+_SKIP = {"style", "script", "head", "title"}
+
+
+class _HtmlText(HTMLParser):
+    """Render HTML as reviewable text: blocks on lines, cells joined by `|`."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.lines: list[str] = []
+        self.current: list[str] = []
+        self.cells: list[str] | None = None
+        self.skip_depth = 0
+        self.images: list[str] = []
+
+    def _take_text(self) -> str:
+        """The buffered text with whitespace collapsed; empties the buffer."""
+        text = " ".join("".join(self.current).split())
+        self.current = []
+        return text
+
+    def _flush(self) -> None:
+        text = self._take_text()
+        if self.cells is not None:
+            if text:
+                self.cells.append(text)
+            return
+        if text:
+            self.lines.append(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _SKIP:
+            self.skip_depth += 1
+            return
+        if tag == "img":
+            src = dict(attrs).get("src") or ""
+            self.images.append(src)
+            self.current.append(f"[image {src}]")
+            return
+        if tag == "tr":
+            self._flush()
+            self.cells = []
+        elif tag in {"td", "th"} or tag in _BLOCK:
+            self._flush()
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in _SKIP:
+            self.skip_depth = max(0, self.skip_depth - 1)
+            return
+        if tag in {"td", "th"}:
+            if self.cells is not None:
+                self.cells.append(self._take_text())
+        elif tag == "tr":
+            if self.cells is not None:
+                self._flush()
+                row = self.cells
+                self.cells = None
+                if any(row):
+                    self.lines.append("| " + " | ".join(row) + " |")
+        elif tag in _BLOCK:
+            self._flush()
+
+    def handle_data(self, data: str) -> None:
+        if not self.skip_depth:
+            self.current.append(data.replace("\r\n", "\n").replace("\r", "\\x0d"))
+
+    def text(self) -> str:
+        self._flush()
+        return "\n".join(self.lines)
+
+
+def _shown(value: object, *, keep_lines: bool = False) -> str:
+    """Escape mail-supplied controls for terminal display."""
+    text = str(value)
+    if not keep_lines:
+        return _sanitize_for_terminal(text)
+    text = text.replace("\r\n", "\n")
+    return "".join(
+        part if part in ("\n", "\t") else _sanitize_for_terminal(part)
+        for part in re.split(r"([\n\t])", text)
+    )
+
+
+def _review_draft(raw: bytes) -> str:
+    """Render a saved draft for review."""
+    msg = message_from_bytes(raw, policy=policy.default)
+    if not isinstance(msg, EmailMessage):
+        raise ValueError("the file did not parse as an email message")
+    out = [
+        f"{name}: {_shown(msg.get(name, ''))}"
+        for name in ("From", "To", "Cc", "Bcc", "Subject")
+    ]
+
+    if msg.get("In-Reply-To") is not None:
+        out.append(f"In-Reply-To: {_shown(msg['In-Reply-To'])}")
+
+    attachments: list[str] = []
+    inline: list[str] = []
+    for part in msg.walk():
+        is_body_text = part.get_content_maintype() == "text" and not part.get_filename()
+        if part.is_multipart() or is_body_text:
+            continue
+        size = len(part.get_payload(decode=True) or b"")
+        name = part.get_filename() or part.get("Content-ID", "") or "(no name)"
+        if part.get("Content-ID") and part.get_content_disposition() != "attachment":
+            inline.append(f"  - {_shown(name)} ({size} bytes)")
+        else:
+            attachments.append(f"  - {_shown(name)} ({size} bytes)")
+    out.append(f"Attachments: {len(attachments) or 'none'}")
+    out.extend(attachments)
+    out.append(f"Inline images: {len(inline) or 'none'}")
+    out.extend(inline)
+
+    plain = msg.get_body(preferencelist=("plain",))
+    html = msg.get_body(preferencelist=("html",))
+    out.append("")
+    out.append("===== plain-text part =====")
+    out.append(
+        _shown(plain.get_content(), keep_lines=True).rstrip()
+        if plain is not None
+        else "(none)"
+    )
+    out.append("")
+    out.append("===== HTML part, as text (what the recipient sees) =====")
+    if html is None:
+        out.append("(none)")
+    else:
+        parser = _HtmlText()
+        parser.feed(html.get_content())
+        out.append(_shown(parser.text(), keep_lines=True) or "(empty)")
+        remote = [
+            src for src in parser.images if src.startswith(("http://", "https://"))
+        ]
+        if remote:
+            out.append("")
+            out.append("Remote images (load when the recipient opens the mail):")
+            out.extend(f"  - {_shown(src)}" for src in remote)
+    out.append("")
+    out.append(f"fingerprint: {draft_fingerprint(raw)}")
+    return "\n".join(out)
+
+
+def _handle_show_draft(args: argparse.Namespace) -> int:
+    if not re.fullmatch(r"[0-9A-Za-z-]+", args.draft_id):
+        safe_id = _sanitize_for_terminal(repr(args.draft_id))
+        print(
+            f"show-draft: not a draft id: {safe_id}",
+            file=sys.stderr,
+        )
+        return 2
+    path = _draft_dir(args.database) / f"{args.draft_id}.eml"
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        print(f"show-draft: cannot read draft in {path.parent}: {exc}", file=sys.stderr)
+        return 2
+    try:
+        text = _review_draft(raw)
+    except (LookupError, ValueError, UnicodeError) as exc:
+        print(f"show-draft: {path} cannot be read as a draft: {exc}", file=sys.stderr)
+        return 2
+    print(f"draft: {path}")
+    print(text)
+    return 0

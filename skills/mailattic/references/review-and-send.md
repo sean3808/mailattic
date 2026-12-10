@@ -7,10 +7,10 @@
 Read the draft back from its final `.eml`, not from the body file you wrote: `draft-reply` appends the quoted original, so the file is not what recipients get.
 
 ```bash
-uv run {SKILL_DIR}/scripts/show-draft.py <draft_id>
+bes show-draft <draft_id>
 ```
 
-(It finds the draft through `MAILATTIC_DB`; pass `--database <path>` or `--eml <path>` otherwise.)
+(It locates the draft using `--database <path>`, then `MAILATTIC_DB`, then the built-in default.)
 
 Show Sean, in one message, then stop and wait:
 
@@ -25,7 +25,7 @@ Show Sean, in one message, then stop and wait:
 
 **Quote source** (`Quote:` line from `draft-reply`):
 
-- `Quote: original message (cleaned)`: the HTML part quotes the customer's own HTML with scripts, forms, comments, background images and some layout styles removed, so it can look slightly different from what they sent. Review it from the HTML section of `show-draft.py`; the plain-text part carries only the stored text.
+- `Quote: original message (cleaned)`: the HTML part quotes the customer's own HTML with scripts, forms, comments, background images and some layout styles removed, so it can look slightly different from what they sent. Review it from the HTML section of `bes show-draft <draft_id>`; the plain-text part carries only the stored text.
 - `Quote: stored text (<reason>)`: both parts quote the stored text. Give the reason, and give the `Quote notice:` sentence whole on its own line: translate it if Sean reads another language, but keep all of it and add no explanation of your own. Whether to regenerate is Sean's call.
 
 **Several drafts**: one summary table (draft id, From, subject, full To/Cc/Bcc, attachments, quote source), one authorisation for the table. Under the table, give each `stored text` draft's reason and whole `Quote notice:` on their own lines. Show a shared template body once plus each mail's varying fields; show differing bodies in full.
