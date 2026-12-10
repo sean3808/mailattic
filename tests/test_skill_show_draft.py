@@ -91,6 +91,9 @@ def test_reads_back_real_draft_by_id(real_draft: tuple[Path, Path]) -> None:
     html_section = out.split("===== HTML part")[1]
     assert "| 範例料號 | 250 |" in html_section
     assert f"fingerprint: {draft_fingerprint(draft.read_bytes())}" in out
+    # bes writes CRLF; a review full of "\x0d" line ends is unreadable.
+    assert "\\x0d" not in out
+    assert "您好，報價如下：\n" in out
 
 
 def test_database_falls_back_to_mailattic_db(real_draft: tuple[Path, Path]) -> None:

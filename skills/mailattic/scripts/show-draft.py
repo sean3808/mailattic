@@ -123,10 +123,15 @@ class _HtmlText(HTMLParser):
 
 def shown(value: object, *, keep_lines: bool = False) -> str:
     """Mail-supplied text with control characters made visible as `\\xHH`."""
-    kept = "\n\t" if keep_lines else ""
+    text = str(value)
+    kept = ""
+    if keep_lines:
+        # bes writes drafts with CRLF line ends; a line end is not a control.
+        text = text.replace("\r\n", "\n")
+        kept = "\n\t"
     return "".join(
         ch if ch in kept or unicodedata.category(ch) != "Cc" else f"\\x{ord(ch):02x}"
-        for ch in str(value)
+        for ch in text
     )
 
 
