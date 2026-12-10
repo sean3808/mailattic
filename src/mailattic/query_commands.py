@@ -84,7 +84,18 @@ def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  
         help="Search imported messages.",
     )
     add_database_argument(search_parser)
-    search_parser.add_argument("--keyword", default=None, help="FTS keyword query.")
+    search_parser.add_argument(
+        "--keyword",
+        default=None,
+        help=(
+            "Full-text query. Space-separated terms must all match; combine "
+            "with uppercase AND / OR / NOT and parentheses (lowercase and / or "
+            "/ not are plain words). Quote a phrase with double quotes; quote "
+            "a code containing punctuation, e.g. '\"PEN-100\"', or its parts "
+            "match separately. No prefix (*), column or NEAR queries. With "
+            "--keyword, results are ordered by relevance, not newest first."
+        ),
+    )
     search_parser.add_argument("--sender", default=None, help="Sender filter.")
     search_parser.add_argument("--recipient", default=None, help="Recipient filter.")
     add_date_range_arguments(search_parser)
@@ -129,7 +140,11 @@ def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  
         "--limit",
         type=int,
         default=20,
-        help="Maximum number of results to return.",
+        help=(
+            "Maximum number of results to return (default 20). Extra matches "
+            "are dropped without a warning: when the count equals the limit, "
+            "rerun with a larger one."
+        ),
     )
     search_parser.add_argument(
         "--json",

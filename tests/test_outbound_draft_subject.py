@@ -158,10 +158,11 @@ def test_reply_docs_publish_subject_flag() -> None:
     # AGENTS.md: a CLI-surface change updates the skill in the same change.
     skill_root = Path(__file__).resolve().parent.parent / "skills"
     skill_root = skill_root / "mailattic"
+    # The reply route (SKILL.md -> capability-c-reply.md) carries the flag (#144).
     skill_text = (skill_root / "SKILL.md").read_text(encoding="utf-8")
     reply_text = (skill_root / "references" / "capability-c-reply.md").read_text(
         encoding="utf-8"
     )
 
-    assert "--subject" in skill_text
+    assert "references/capability-c-reply.md" in skill_text
     assert "--subject" in reply_text
