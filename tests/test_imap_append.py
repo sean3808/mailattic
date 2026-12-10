@@ -632,7 +632,10 @@ def test_finalization_failure_still_appends(tmp_path, monkeypatch, stage):
     result = send_draft(
         "finalize-fail", db_path, _smtp_config(), env=_MATCHING_IMAP_ENV
     )
-    assert f"{stage} failed" in result["record_warning"]
+    if stage == "close":
+        assert "record_warning" not in result
+    else:
+        assert f"{stage} failed" in result["record_warning"]
     assert _read_marker_status(db_path, message_id) == "sent"
     assert len(_FakeImapClient.instances) == 1
     assert len(_FakeImapClient.instances[0].append_calls) == 1
@@ -674,6 +677,10 @@ def test_cli_record_failure_reports_sent_and_list_hides_draft(
     captured = capsys.readouterr()
     assert "Sent:" in captured.out
     assert "database is locked" in captured.err
+    assert (
+        "Record warning: draft_id=cli-record message_id=<cli-record@mailattic.test>:"
+        in captured.err
+    )
     assert cli.main(["list-drafts", "--database", str(db_path), "--json"]) == 0
     assert all(
         item["draft_id"] != "cli-record" for item in json.loads(capsys.readouterr().out)
@@ -707,6 +714,10 @@ def test_cli_batch_record_failure_prints_warning(tmp_path, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "Sent:" in captured.out
     assert "database is locked" in captured.err
+    assert (
+        "Record warning: draft_id=batch-record "
+        "message_id=<batch-record@mailattic.test>:" in captured.err
+    )
 
 
 # ---------------------------------------------------------------------------

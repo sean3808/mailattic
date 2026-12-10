@@ -490,7 +490,11 @@ def _handle_send_draft(args: argparse.Namespace) -> int:
             fingerprint=args.fingerprint,
         )
         if result.get("record_warning"):
-            print(result["record_warning"], file=sys.stderr)
+            print(
+                f"Record warning: draft_id={result['draft_id']} "
+                f"message_id={result['message_id']}: {result['record_warning']}",
+                file=sys.stderr,
+            )
         if result.get("refused"):
             print(f"Partially sent: message_id={result['message_id']}")
             print(_format_partial_refusal(result), file=sys.stderr)
@@ -547,7 +551,11 @@ def _handle_send_batch(args: argparse.Namespace) -> int:
         draft_id = result["draft_id"]
         outcome = result["outcome"]
         if result.get("record_warning"):
-            print(result["record_warning"], file=sys.stderr)
+            print(
+                f"Record warning: draft_id={draft_id} "
+                f"message_id={result['message_id']}: {result['record_warning']}",
+                file=sys.stderr,
+            )
         message_id_suffix = (
             f" message_id={message_id}"
             if (message_id := result.get("message_id"))

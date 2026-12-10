@@ -111,6 +111,8 @@ __all__ = [
 # path (mirrors storage.DEFAULT_DB_NAME).
 DEFAULT_SMTP_ENV_FILE = r"C:\IT_Projects\mailattic\.env.sean3808"
 ENV_VAR_SMTP_ENV_FILE = "MAILATTIC_SMTP_ENV_FILE"
+# Match the contention allowance in db_maintenance._BUSY_TIMEOUT_MS.
+_FINALIZATION_BUSY_TIMEOUT_MS = 30_000
 
 
 def resolve_smtp_env_file(explicit_path: str | Path | None = None) -> Path:
@@ -2120,7 +2122,8 @@ def _submit_prepared_draft(
 
     Marker state on failure: unchanged for a failure at/before step 3;
     left at 'sending' for SMTP failure or a failed 'sent' marker write.
-    A DB failure is a warning and step 7 still runs.
+    A DB failure before commit is a warning and step 7 still runs; a close
+    failure after commit does not report a failed archive record.
 
     Raises:
       SendRefused: invariant violation, or SMTP failure (marker stays 'sending')
@@ -2209,10 +2212,13 @@ def _submit_prepared_draft(
         ) from exc
 
     record_warning = None
+    committed = False
     try:
         connection = connect_database(database_path)
         try:
-            connection.execute("PRAGMA busy_timeout = 30000;")
+            connection.execute(
+                f"PRAGMA busy_timeout = {_FINALIZATION_BUSY_TIMEOUT_MS};"
+            )
             normalized, attachment_failures = _normalized_from_draft(
                 msg,
                 draft_id,
@@ -2226,15 +2232,17 @@ def _submit_prepared_draft(
                 for failure in attachment_failures:
                     record_ingest_failure(connection, failure)
             connection.commit()
+            committed = True
         finally:
             connection.close()
     except Exception as exc:
-        record_warning = (
-            "SMTP accepted the mail; it WAS sent. Do NOT resend the draft. "
-            "The local archive record was not written; a later sync can import "
-            "it only if the copy reached the Sent folder. "
-            f"Record error: {exc}"
-        )
+        if not committed:
+            record_warning = (
+                "SMTP accepted the mail; it WAS sent. Do NOT resend the draft. "
+                "The local archive record was not written; a later sync can import "
+                "it only if the copy reached the Sent folder. "
+                f"Record error: {exc}"
+            )
 
     _append_sent_copy(
         env=env,
@@ -2302,6 +2310,8 @@ def send_draft(
     at RCPT time (#224) it also carries ``delivery="partial"``, ``accepted``,
     ``refused`` (``[{address, code, reason}]``) and ``warning`` -- the message
     was sent, so the marker is ``sent`` and the draft must not be resent whole.
+    If the local archive record fails, ``record_warning`` explains that the
+    message was sent and must not be resent.
     If SMTP refused every recipient, ``SMTPRecipientsRefused`` becomes a
     ``SendRefused`` (marker stays 'sending').
 
@@ -2380,6 +2390,7 @@ def send_batch(
     `outcome` ("sent"|"partial"|"skipped"|"failed"), and `message_id`/`reason`.
     "partial" (#224) = sent, but SMTP refused some recipients: the row also
     carries `accepted`, `refused` and `warning`; never resend the whole draft.
+    A sent or partial row carries `record_warning` if its archive record failed.
     """
     _require_env(env)
     if len(set(draft_ids)) != len(draft_ids):

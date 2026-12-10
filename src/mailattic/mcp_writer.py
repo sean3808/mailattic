@@ -7,8 +7,9 @@ which tools can write is enumerable from where this accessor is used, not
 from a flag on the reader. Attachment export never opens the database:
 callers read the rows they need through the reader and hand them over.
 Drafting reads its anchor message read-only; sending goes through the
-CLI's shared submit path (#189), whose post-submit finalization records the
-sent message in the database exactly as ``bes send-draft`` does.
+CLI's shared submit path (#189), whose post-submit finalization attempts to
+record the sent message in the database as ``bes send-draft`` does; a failure
+to record it is a warning, not a send error.
 
 It writes host files in three controlled ways:
 1. Attachment copies from the content-addressed store into a host directory

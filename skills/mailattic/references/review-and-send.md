@@ -52,7 +52,7 @@ Always pass the fingerprint. Your shell tools, background tasks and Claude Code'
 |---|---|---|
 | `Partially sent` (exit 3), batch outcome `partial` | Sent; SMTP refused the listed recipients | New draft to the `refused` addresses only |
 | `SMTP close failed after accept`, `close_warning` | Sent; only closing the connection failed | Nothing more to send |
-| `record_warning` | Sent; the local archive record failed | Do not resend; later sync can import it only if the Sent copy arrived |
+| `Record warning:` on stderr, `record_warning` field | Sent; the local archive record failed | Do not resend; later sync can import it only if the Sent copy arrived |
 | Append warning on stderr | Sent; Outlook's sent folder may not show it | Confirm through the archive (`pst_source` `outbound-bes`) or the Bcc-to-self copy |
 | `status: sending` in `list-drafts`; `send-draft` refuses it, `send-batch` skips it | An earlier send did not finish and may have gone out | The procedure below |
 

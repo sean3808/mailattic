@@ -93,6 +93,9 @@ def test_worst_case_receipt_with_long_close_warning_fits(ctx: Ctx) -> None:
     sc = res.structured_content
     assert sc is not None
     assert sc["status"] == "partial"
+    assert sc["response_truncated"] is True
+    assert "[truncated]" in sc["close_warning"]
+    assert "[truncated]" in sc["record_warning"]
     assert "Do NOT resend" in sc["close_warning"]
     assert "Do NOT resend" in sc["record_warning"]
 
