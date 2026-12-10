@@ -33,6 +33,7 @@ from .imap_sync import (
     estimate_sync_run,
     pre_task_sync_imap,
     run_sync_imap,
+    sync_failure_wording,
 )
 from .ingest import (
     import_maildir_sources,
@@ -1142,10 +1143,9 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
             if outcome.get("last_sync_failed"):
                 # unfinished: a later run never recorded completion (failed
                 # before logging, or still running) -- "failed" would be false.
-                marker = {
-                    "unfinished": "last sync did not complete",
-                    "state_unreadable": "last sync status unknown",
-                }.get(str(outcome.get("last_sync_failure_stage")), "last sync failed")
+                marker = sync_failure_wording(
+                    str(outcome.get("last_sync_failure_stage"))
+                )
                 print(
                     f"sync-imap: skipped (last sync: {outcome['last_sync_at']}; "
                     f"elapsed: {outcome['elapsed_seconds']:.0f}s < 900s interval; "

@@ -26,7 +26,7 @@ Show Sean each stage's result before the next; he will point at the mail ("that 
 
 These are the places where a result looks complete and is not:
 
-- **Truncation.** `bes search` returns 20 rows unless told otherwise, with no warning. When the number of results equals `--limit`, assume more exist and rerun with a larger limit. For "list everything since X", set the limit well above the expected count and report the time window and the total.
+- **Truncation.** `bes search` returns at most 20 rows by default. Read stderr for the truncation line; if present, narrow by date or sender domain, or raise `--limit` and search again. For "list everything since X", raise `--limit` until the truncation line disappears, then report the time window and the total.
 - **Keyword syntax.** Read `bes search --help` before writing a `--keyword` with operators, phrases, or a code containing punctuation: a lowercase operator or an unquoted `PEN-100` silently searches for something else.
 - **Order.** With `--keyword`, rows come by relevance, which lifts the short original above the long reply chain quoting it. For the newest mail, search without a keyword or sort by `sent_at`.
 - **Where the hit is.** `match_in: new` means the shown snippet's hit is in this mail's own text, `quoted` means quoted history: to find the original source of a quote, keep the `new` ones. `match_field: null` means the terms matched recipients or attachment names, not text you can read. The snippet is centred on the hit and is usable as evidence.
@@ -116,7 +116,7 @@ Hand-extracted values (currency-less wording is easy to miss); single-dot correc
 
 ## Zero hits
 
-First widen the time range and check the keyword syntax. Still zero, on a five-stage search or a strong-anchor search: apply rule 1 in `SKILL.md` (`zero-hit-verdict.py`). Listing and contact-history results are answers as they stand.
+Apply rule 1 in `SKILL.md`. When `find-cross-filter.py` returns zero, the search once more step is `bes search --keyword <MUST>` with widened dates: if that also returns zero, read its stderr line; if it returns rows, treat them as candidates and continue as usual. A zero-row listing is not re-queried; report it with the time from its stderr line, applying rule 1's uncertainty caveats. Contact-history results are answers as they stand.
 
 More than 200 hits usually means the MUST term is too generic: ask Sean for a customer or code.
 

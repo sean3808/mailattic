@@ -25,7 +25,7 @@ Two identifiers: the integer `id` (db_id) addresses a mail in `bes show` / `bes 
 
 ## Rules for every capability
 
-1. **Zero hits is unverified.** Before saying a mail does not exist, run `uv run {SKILL_DIR}/scripts/zero-hit-verdict.py` and follow its first line: `[search-again]` → search once more, and a second zero is a verified "no matching mail in the archive"; `[true-negative]` → report "no matching mail in the archive"; `[cannot-confirm]` → report that the archive may be incomplete.
+1. **Zero hits:** Change the query (widen dates, check keyword syntax, or try synonyms) and search once more without syncing. If still empty, report "no matching mail in the archive (synced through <time>)" using the search stderr line. If it says the last sync failed, did not complete, or its status is unknown, or no successful sync is recorded, say it cannot be confirmed because the archive may be incomplete. If a zero-hit `bes search` has no such stderr line, say the archive's freshness cannot be confirmed. Sync again only when Sean asks.
 2. **Sean approves every send.** Present the draft as `references/review-and-send.md` describes, wait until Sean says to send, then send with `--fingerprint`.
 3. **A mail that went out stays sent.** After a partial send, an SMTP close warning, an append warning, or a draft stuck in `sending`, follow `references/review-and-send.md`; the mail is never resent whole.
 4. **Sean decides irreversible maintenance.** `bes sync-imap --full-resync` and `bes db abandon-attachment-failure` run only after Sean says so; leave `--yes` to him.

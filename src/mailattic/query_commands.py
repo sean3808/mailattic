@@ -28,6 +28,7 @@ from .contact_history import (
     parse_date_bound,
     serialise_summary,
 )
+from .imap_sync import archive_freshness_line
 from .original_export import export_original_message
 from .query import (
     SearchFilters,
@@ -51,30 +52,52 @@ def add_database_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def add_date_range_arguments(parser: argparse.ArgumentParser) -> None:
-    """Add shared --from-date and --to-date filter options to a query parser."""
-    parser.add_argument(
-        "--from-date",
-        dest="sent_from",
-        default=None,
-        help=(
-            "Inclusive sent-at lower bound. A YYYY-MM-DD date means the "
+class _AliasedDateAction(argparse.Action):
+    """Retain the spelling used and reject conflicting aliases."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, f"_{self.dest}_options", None) or {}
+        for flag, value in seen.items():
+            if flag != option_string and value != values:
+                parser.error(f"{flag} and {option_string} have conflicting values")
+        seen[option_string] = values
+        setattr(namespace, f"_{self.dest}_options", seen)
+        setattr(namespace, self.dest, values)
+        setattr(namespace, f"_{self.dest}_flag", option_string)
+
+
+def add_date_range_arguments(
+    parser: argparse.ArgumentParser, *, legacy_aliases: bool = False
+) -> None:
+    """Add shared --from-date and --to-date filter options to a query parser.
+
+    *legacy_aliases* also accepts contact-history's older --date-from /
+    --date-to spellings; that command's parser takes YYYY-M-D dates too.
+    """
+    for flag, alias, dest, bound in (
+        ("--from-date", "--date-from", "sent_from", "lower"),
+        ("--to-date", "--date-to", "sent_to", "upper"),
+    ):
+        date_forms = "YYYY-MM-DD or YYYY-M-D" if legacy_aliases else "YYYY-MM-DD"
+        help_text = (
+            f"Inclusive sent-at {bound} bound. A {date_forms} date means the "
             "whole Asia/Taipei calendar day; a timestamp with a UTC "
             "offset selects that instant; a timestamp without one is "
             "read as Asia/Taipei."
-        ),
-    )
-    parser.add_argument(
-        "--to-date",
-        dest="sent_to",
-        default=None,
-        help=(
-            "Inclusive sent-at upper bound. A YYYY-MM-DD date means the "
-            "whole Asia/Taipei calendar day; a timestamp with a UTC "
-            "offset selects that instant; a timestamp without one is "
-            "read as Asia/Taipei."
-        ),
-    )
+        )
+        if legacy_aliases:
+            help_text += (
+                f" {alias} is an alias; supplying both spellings with "
+                "different text exits 2."
+            )
+        parser.add_argument(
+            flag,
+            *([alias] if legacy_aliases else []),
+            dest=dest,
+            action=_AliasedDateAction if legacy_aliases else "store",
+            default=None,
+            help=help_text,
+        )
 
 
 def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
@@ -82,6 +105,10 @@ def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  
     search_parser = subparsers.add_parser(
         "search",
         help="Search imported messages.",
+        description=(
+            "Search imported messages. Zero hits report the last successful sync "
+            "and any uncertain sync status on stderr."
+        ),
     )
     add_database_argument(search_parser)
     search_parser.add_argument(
@@ -141,9 +168,8 @@ def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  
         type=int,
         default=20,
         help=(
-            "Maximum number of results to return (default 20). Extra matches "
-            "are dropped without a warning: when the count equals the limit, "
-            "rerun with a larger one."
+            "Maximum number of results to return (default 20). A stderr line "
+            "reports when extra matches are cut."
         ),
     )
     search_parser.add_argument(
@@ -389,28 +415,7 @@ def register_contact_history_command(
         default=None,
         help="Domain to aggregate (e.g. acme.com).",
     )
-    contact_history_parser.add_argument(
-        "--date-from",
-        dest="date_from",
-        default=None,
-        help=(
-            "Inclusive sent-at lower bound (note: --date-from, not search's "
-            "--from-date). A YYYY-MM-DD or YYYY-M-D date means the whole "
-            "Asia/Taipei calendar day; a timestamp with a UTC offset selects "
-            "that instant; a timestamp without one is read as Asia/Taipei."
-        ),
-    )
-    contact_history_parser.add_argument(
-        "--date-to",
-        dest="date_to",
-        default=None,
-        help=(
-            "Inclusive sent-at upper bound (note: --date-to, not search's "
-            "--to-date). A YYYY-MM-DD or YYYY-M-D date means the whole "
-            "Asia/Taipei calendar day; a timestamp with a UTC offset selects "
-            "that instant; a timestamp without one is read as Asia/Taipei."
-        ),
-    )
+    add_date_range_arguments(contact_history_parser, legacy_aliases=True)
     contact_history_parser.add_argument(
         "--format",
         dest="format",
@@ -454,12 +459,14 @@ def _handle_search(args: argparse.Namespace) -> int:
         results = search_messages(
             database_path=args.database,
             filters=filters,
-            limit=args.limit,
+            limit=args.limit + 1 if 0 <= args.limit < sys.maxsize else args.limit,
             full_body=args.full_body,
         )
     except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
         print(_format_exception_message(exc))
         return 2
+    truncated = len(results) > args.limit
+    results = results[: args.limit]
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
     else:
@@ -473,6 +480,14 @@ def _handle_search(args: argparse.Namespace) -> int:
             )
             if result["snippet"]:
                 print(f"  {result['snippet']}")
+    if truncated:
+        print(
+            f"search: results cut at --limit {args.limit}; narrow with dates or "
+            "sender domain, or raise --limit.",
+            file=sys.stderr,
+        )
+    elif not results:
+        print(f"search: {archive_freshness_line(args.database)}", file=sys.stderr)
     return 0
 
 
@@ -841,17 +856,24 @@ def _handle_export_original(args: argparse.Namespace) -> int:
 def _handle_contact_history(args: argparse.Namespace) -> int:
     try:
         # Pre-validate before aggregate_contact_history opens the multi-GB
-        # database: the CLI is the layer that knows its own flag spelling
-        # (--date-from / --date-to); aggregate_contact_history's own
-        # internal re-parse names its own keyword arguments instead.
-        parse_date_bound(args.date_from, parameter_name="--date-from", end_of_day=False)
-        parse_date_bound(args.date_to, parameter_name="--date-to", end_of_day=True)
+        # database: the CLI is the layer that knows its own flag spelling;
+        # aggregate_contact_history's own re-parse names its keyword arguments.
+        parse_date_bound(
+            args.sent_from,
+            parameter_name=getattr(args, "_sent_from_flag", "--from-date"),
+            end_of_day=False,
+        )
+        parse_date_bound(
+            args.sent_to,
+            parameter_name=getattr(args, "_sent_to_flag", "--to-date"),
+            end_of_day=True,
+        )
         summary = aggregate_contact_history(
             database_path=args.database,
             contact=args.contact,
             domain=args.domain,
-            date_from=args.date_from,
-            date_to=args.date_to,
+            date_from=args.sent_from,
+            date_to=args.sent_to,
             attachments_limit=args.attachments_limit,
         )
     except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
