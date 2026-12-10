@@ -243,7 +243,6 @@ def test_headers_escape_controls_and_cannot_forge_recipient(
     assert "Cc: Cc\\x1bname" in out
     assert "Bcc: Bcc\\x1bname" in out
     assert "In-Reply-To: <a\\x09b@x.test>" in out
-    assert "In-Reply-To:" in out
     assert "\x1b" not in out
 
 
