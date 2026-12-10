@@ -116,7 +116,7 @@ Hand-extracted values (currency-less wording is easy to miss); single-dot correc
 
 ## Zero hits
 
-Change the query (widen dates, check keyword syntax, or try synonyms) and search once more without syncing. If still zero, report "no matching mail in the archive (synced through <time>)" using the search stderr line. If the line says the last sync failed, did not complete, or its status is unknown, or no successful sync is recorded, say it cannot be confirmed because the archive may be incomplete. Sync again only when Sean asks. Listing and contact-history results are answers as they stand.
+Apply rule 1 in `SKILL.md`. When `find-cross-filter.py` returns zero, the search once more step is `bes search --keyword <MUST>` with widened dates: if that also returns zero, read its stderr line; if it returns rows, treat them as candidates and continue as usual. A zero-row listing is not re-queried; report it with the time from its stderr line, applying rule 1's uncertainty caveats. Contact-history results are answers as they stand.
 
 More than 200 hits usually means the MUST term is too generic: ask Sean for a customer or code.
 

@@ -94,3 +94,28 @@ def test_search_error_has_no_freshness_line(archive, capsys) -> None:
     database, _ = archive
     assert main(["search", "--database", str(database), "--full-body"]) == 2
     assert "last successful sync" not in capsys.readouterr().err
+
+
+def test_failed_record_takes_precedence_over_later_unfinished_run(
+    archive, capsys
+) -> None:
+    database, logs = archive
+    write_log(logs, SUCCESS, FAILURE)
+    with sqlite3.connect(database) as connection:
+        record_sync_run_start(
+            connection, started_at=datetime(2026, 10, 14, 16, tzinfo=UTC)
+        )
+    assert main(["search", "--database", str(database)]) == 0
+    stderr = capsys.readouterr().err
+    assert "last sync failed" in stderr
+    assert "last sync did not complete" not in stderr
+    assert "archive may be incomplete" in stderr
+
+
+def test_log_without_exit_is_a_success(archive, capsys) -> None:
+    database, logs = archive
+    write_log(logs, "start=2026-10-14T14:00:00+00:00 end=2026-10-14T15:00:00+00:00")
+    assert main(["search", "--database", str(database)]) == 0
+    stderr = capsys.readouterr().err
+    assert "2026-10-14 23:00:00" in stderr
+    assert "archive may be incomplete" not in stderr

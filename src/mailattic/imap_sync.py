@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .datetime_bounds import TAIPEI
 from .imap_native import (
     BULK_FETCH_THRESHOLD,
     NativeImapClient,
@@ -198,7 +199,7 @@ def read_last_sync_record(
                 ts = ts.replace(tzinfo=UTC)
             exit_match = _LOG_EXIT_RE.search(line)
             exit_code = int(exit_match.group(1)) if exit_match else 0
-            if successful_only and (exit_match is None or exit_code != 0):
+            if successful_only and exit_code != 0:
                 continue
             if latest_record is None or ts >= latest_record.end_at:
                 stage_match = _LOG_STAGE_RE.search(line)
@@ -224,31 +225,22 @@ def sync_failure_wording(stage: str | None) -> str:
 
 def archive_freshness_line(database_path: str | Path) -> str:
     """Describe the last successful sync and any later uncertain state."""
-    from .datetime_bounds import TAIPEI
-
     try:
         latest = read_last_sync_record(DEFAULT_LOG_DIR)
         success = read_last_sync_record(DEFAULT_LOG_DIR, successful_only=True)
-        after = latest.end_at if latest else datetime.min.replace(tzinfo=UTC)
-        later = _unfinished_run_after(database_path, after)
-        stage = (
-            later[0]
-            if later
-            else (latest.failure_stage if latest and latest.failed else None)
-        )
-        failed = later is not None or (latest is not None and latest.failed)
+        failure = _sync_failure(latest, database_path)
         time = (
             success.end_at.astimezone(TAIPEI).strftime("%Y-%m-%d %H:%M:%S %Z")
             if success
             else "never recorded"
         )
         line = f"search: last successful sync: {time}"
-        if failed:
-            line += f"; {sync_failure_wording(stage)}; archive may be incomplete"
+        if failure is not None:
+            line += f"; {sync_failure_wording(failure[0])}; archive may be incomplete"
         elif success is None:
             line += "; no successful sync recorded; archive may be incomplete"
         return line
-    except Exception:
+    except OSError:
         return (
             "search: last successful sync: unknown; "
             f"{sync_failure_wording('state_unreadable')}; archive may be incomplete"
@@ -292,6 +284,16 @@ def _unfinished_run_after(
         f"sync started at {started} has no recorded completion "
         f"(status: {status['last_sync_status']})",
     )
+
+
+def _sync_failure(
+    record: LastSyncRecord | None, database_path: str | Path
+) -> tuple[str | None, str | None] | None:
+    """Use the recorded failure first, then check for a later unfinished run."""
+    if record is not None and record.failed:
+        return record.failure_stage, record.failure_message
+    logged_end = record.end_at if record else datetime.min.replace(tzinfo=UTC)
+    return _unfinished_run_after(database_path, logged_end)
 
 
 def pre_task_sync_imap(
@@ -361,13 +363,13 @@ def pre_task_sync_imap(
                 "last_sync_failure_stage": record.failure_stage,
                 "last_sync_failure_message": record.failure_message,
             }
-            if not record.failed and last_sync is None:
-                later = _unfinished_run_after(database_path, effective_last_sync)
-                if later is not None:
+            if last_sync is None:
+                failure = _sync_failure(record, database_path)
+                if failure is not None and not record.failed:
                     result_payload["last_sync_failed"] = True
                     result_payload["last_sync_exit_code"] = None
-                    result_payload["last_sync_failure_stage"] = later[0]
-                    result_payload["last_sync_failure_message"] = later[1]
+                    result_payload["last_sync_failure_stage"] = failure[0]
+                    result_payload["last_sync_failure_message"] = failure[1]
             return result_payload
 
     result = run_sync_imap(
