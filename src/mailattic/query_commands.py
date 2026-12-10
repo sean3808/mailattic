@@ -146,9 +146,8 @@ def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  
         type=int,
         default=20,
         help=(
-            "Maximum number of results to return (default 20). Extra matches "
-            "are dropped without a warning: when the count equals the limit, "
-            "rerun with a larger one."
+            "Maximum number of results to return (default 20). A stderr line "
+            "reports when extra matches are cut."
         ),
     )
     search_parser.add_argument(
@@ -459,12 +458,14 @@ def _handle_search(args: argparse.Namespace) -> int:
         results = search_messages(
             database_path=args.database,
             filters=filters,
-            limit=args.limit,
+            limit=args.limit + 1 if args.limit >= 0 else args.limit,
             full_body=args.full_body,
         )
     except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
         print(_format_exception_message(exc))
         return 2
+    truncated = len(results) > args.limit
+    results = results[: args.limit]
     if args.json:
         print(json.dumps(results, ensure_ascii=False, indent=2))
     else:
@@ -478,7 +479,13 @@ def _handle_search(args: argparse.Namespace) -> int:
             )
             if result["snippet"]:
                 print(f"  {result['snippet']}")
-    if not results and args.limit != 0:
+    if truncated:
+        print(
+            f"Results cut at --limit {args.limit}; narrow with dates or sender domain, "
+            "or raise --limit.",
+            file=sys.stderr,
+        )
+    elif not results:
         print(archive_freshness_line(args.database), file=sys.stderr)
     return 0
 

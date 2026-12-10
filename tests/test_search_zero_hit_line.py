@@ -57,7 +57,7 @@ def test_results_and_limit_zero_have_no_line(archive, capsys) -> None:
     assert main(["search", "--database", str(database)]) == 0
     assert capsys.readouterr().err == ""
     assert main(["search", "--database", str(database), "--limit", "0"]) == 0
-    assert capsys.readouterr().err == ""
+    assert "cut at --limit 0" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,7 @@ Show Sean each stage's result before the next; he will point at the mail ("that 
 
 These are the places where a result looks complete and is not:
 
-- **Truncation.** `bes search` returns 20 rows unless told otherwise, with no warning. When the number of results equals `--limit`, assume more exist and rerun with a larger limit. For "list everything since X", set the limit well above the expected count and report the time window and the total.
+- **Truncation.** `bes search` returns at most 20 rows by default. Read stderr for the truncation line; if present, narrow by date or sender domain, or raise `--limit` and search again. For "list everything since X", report the time window and the total.
 - **Keyword syntax.** Read `bes search --help` before writing a `--keyword` with operators, phrases, or a code containing punctuation: a lowercase operator or an unquoted `PEN-100` silently searches for something else.
 - **Order.** With `--keyword`, rows come by relevance, which lifts the short original above the long reply chain quoting it. For the newest mail, search without a keyword or sort by `sent_at`.
 - **Where the hit is.** `match_in: new` means the shown snippet's hit is in this mail's own text, `quoted` means quoted history: to find the original source of a quote, keep the `new` ones. `match_field: null` means the terms matched recipients or attachment names, not text you can read. The snippet is centred on the hit and is usable as evidence.
