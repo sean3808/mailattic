@@ -278,27 +278,37 @@ def test_skill_doc_bes_flags_match_cli() -> None:
     )
 
 
-def test_reply_docs_publish_safe_anchor_and_paced_restart_contract() -> None:
-    """跨專案 reply 指引必須保留兩個 production safety contract。"""
+def _reply_path_text() -> str:
+    """Everything a reply task reads: SKILL.md must route it to both files.
+
+    The reply guidance lives in the files the reply route loads (#144), not in
+    SKILL.md, so the guard is "routed there and present there".
+    """
     skill_text = (_SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
-    reply_text = (_SKILL_ROOT / "references" / "capability-c-reply.md").read_text(
-        encoding="utf-8"
+    reply_route = next(
+        line for line in skill_text.splitlines() if line.startswith("| Reply")
+    )
+    assert "references/capability-c-reply.md" in reply_route
+    assert "references/review-and-send.md" in reply_route
+    refs = _SKILL_ROOT / "references"
+    return "\n".join(
+        (refs / name).read_text(encoding="utf-8")
+        for name in ("capability-c-reply.md", "review-and-send.md")
     )
 
-    assert "archive-scrape" in skill_text
+
+def test_reply_docs_publish_safe_anchor_and_paced_restart_contract() -> None:
+    """跨專案 reply 指引必須保留兩個 production safety contract。"""
+    reply_text = _reply_path_text()
+
     anchor_rule = next(
         line
-        for line in skill_text.splitlines()
+        for line in reply_text.splitlines()
         if "archive-scrape" in line and "--allow-archive-anchor" in line
     )
     assert "inbound" in anchor_rule
-    assert "To/Cc" in skill_text or "To / Cc" in skill_text
-    assert "--allow-archive-anchor" in skill_text
-
-    assert "archive-scrape" in reply_text
-    assert "same thread" in reply_text
-    assert "To/Cc" in reply_text or "To / Cc" in reply_text
-    assert "--allow-archive-anchor" in reply_text
+    assert "same thread" in anchor_rule
+    assert "To/Cc" in anchor_rule or "To / Cc" in anchor_rule
     assert "--replace-recipients" in reply_text
     assert "90 seconds" in reply_text
     assert "list-drafts" in reply_text
@@ -308,10 +318,7 @@ def test_reply_docs_publish_safe_anchor_and_paced_restart_contract() -> None:
 
 def test_reply_docs_require_rfc822_anchor_and_publish_parser_boundary() -> None:
     """Reply recipes must use the RFC822 Message-ID and state parser limits."""
-    skill_text = (_SKILL_ROOT / "SKILL.md").read_text(encoding="utf-8")
-    reply_text = (_SKILL_ROOT / "references" / "capability-c-reply.md").read_text(
-        encoding="utf-8"
-    )
+    reply_text = _reply_path_text()
 
     draft_recipe_lines = [
         line.strip()
@@ -323,13 +330,12 @@ def test_reply_docs_require_rfc822_anchor_and_publish_parser_boundary() -> None:
     assert "<archive_rfc822_message_id>" in draft_recipe_lines[-1]
     assert all("db_id" not in line for line in draft_recipe_lines)
 
-    for text in (skill_text, reply_text):
-        assert "--full-body --json" in text
-        assert "message_id" in text
-        assert "malformed raw syntax" in text
-        assert "ASCII addr-spec" in text
-        assert "Unicode display name" in text
-        assert "exit 2 before env / DB I/O" in text
+    assert "--full-body --json" in reply_text
+    assert "message_id" in reply_text
+    assert "malformed raw syntax" in reply_text
+    assert "ASCII addr-spec" in reply_text
+    assert "Unicode display name" in reply_text
+    assert "exit 2 before env / DB I/O" in reply_text
 
 
 # ── 5. Self-check（red case）：確認 detector 能抓到已知壞範例 ─────────────────
