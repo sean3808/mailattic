@@ -110,6 +110,23 @@ def test_eml_path_and_missing_draft(
     assert missing.stdout == ""
 
 
+def test_control_characters_from_the_mail_are_escaped(tmp_path: Path) -> None:
+    # A subject or body carrying ESC sequences must not repaint the review
+    # Sean reads before a send (same rule as bes's own review printout).
+    msg = EmailMessage()
+    msg["From"] = "me@own.test"
+    msg["To"] = "buyer@client.example"
+    msg["Subject"] = "Quote\x1b[2Jhidden"
+    msg.set_content("line one\x1b[8m\nline two\n")
+    eml = tmp_path / "ctl.eml"
+    eml.write_bytes(bytes(msg))
+
+    out = _run("--eml", str(eml)).stdout
+    assert "\x1b" not in out
+    assert "Subject: Quote\\x1b[2Jhidden" in out
+    assert "line one\\x1b[8m\nline two" in out
+
+
 def test_unreadable_draft_and_bad_id_exit_2(tmp_path: Path) -> None:
     eml = tmp_path / "bad.eml"
     eml.write_bytes(

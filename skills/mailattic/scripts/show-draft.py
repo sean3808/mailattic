@@ -15,6 +15,10 @@ Give the draft as a path (`--eml`) or as a draft id plus the database; the
 draft lives in `<database dir>/outbound/drafts/<draft_id>.eml`. The database
 comes from `--database`, else the MAILATTIC_DB environment variable.
 
+The HTML rendering is a review aid, simpler than bes's own: a merged cell
+appears once, not once per column. Control characters from the mail are
+replaced before printing, as bes does for its own review printout.
+
 Read-only. Exit 0 on success; exit 2 when the draft cannot be found or read.
 """
 
@@ -23,6 +27,7 @@ import hashlib
 import os
 import re
 import sys
+import unicodedata
 from email import message_from_bytes, policy
 from email.message import EmailMessage
 from html.parser import HTMLParser
@@ -58,9 +63,14 @@ class _HtmlText(HTMLParser):
         self.skip_depth = 0
         self.images: list[str] = []
 
-    def _flush(self) -> None:
+    def _take_text(self) -> str:
+        """The buffered text with whitespace collapsed; empties the buffer."""
         text = " ".join("".join(self.current).split())
         self.current = []
+        return text
+
+    def _flush(self) -> None:
+        text = self._take_text()
         if self.cells is not None:
             if text:
                 self.cells.append(text)
@@ -89,8 +99,7 @@ class _HtmlText(HTMLParser):
             return
         if tag in {"td", "th"}:
             if self.cells is not None:
-                self.cells.append(" ".join("".join(self.current).split()))
-                self.current = []
+                self.cells.append(self._take_text())
         elif tag == "tr":
             if self.cells is not None:
                 self._flush()
@@ -110,14 +119,22 @@ class _HtmlText(HTMLParser):
         return "\n".join(self.lines)
 
 
+def printable(text: str) -> str:
+    """Escape control characters except line breaks and tabs (as bes does)."""
+    return "".join(
+        ch if ch in "\n\t" or unicodedata.category(ch) != "Cc" else f"\\x{ord(ch):02x}"
+        for ch in text
+    )
+
+
 def resolve_eml(args: argparse.Namespace) -> Path:
     if args.eml:
         return Path(args.eml)
     if not re.fullmatch(r"[0-9A-Za-z-]+", args.draft_id):
-        raise FileNotFoundError(f"not a draft id: {args.draft_id!r}")
+        raise ValueError(f"not a draft id: {args.draft_id!r}")
     database = args.database or os.environ.get("MAILATTIC_DB", "").strip()
     if not database:
-        raise FileNotFoundError(
+        raise ValueError(
             "give --eml <path>, or a draft id with --database / MAILATTIC_DB"
         )
     return (
@@ -192,7 +209,7 @@ def main() -> int:
     try:
         path = resolve_eml(args)
         raw = path.read_bytes()
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"show-draft: {exc}", file=sys.stderr)
         return 2
     try:
@@ -202,7 +219,7 @@ def main() -> int:
         return 2
     sys.stdout.reconfigure(encoding="utf-8")
     print(f"draft: {path}")
-    print(text)
+    print(printable(text))
     return 0
 
 

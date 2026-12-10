@@ -93,14 +93,11 @@ def main() -> int:
     try:
         outcome = json.loads(result.stdout)
     except json.JSONDecodeError:
-        print(
-            f"{CANNOT_CONFIRM} sync output was not JSON (exit code "
-            f"{result.returncode}); the mail store may be incomplete"
-        )
-        return 3
+        outcome = None
     if not isinstance(outcome, dict):
         print(
-            f"{CANNOT_CONFIRM} unexpected sync output; the mail store may be incomplete"
+            f"{CANNOT_CONFIRM} sync output was not a JSON object (exit code "
+            f"{result.returncode}); the mail store may be incomplete"
         )
         return 3
 

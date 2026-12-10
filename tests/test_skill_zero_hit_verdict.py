@@ -117,6 +117,16 @@ def _fake_release(tmp_path: Path, stdout: str, exit_code: int) -> dict[str, str]
     }
 
 
+def _run(env: dict[str, str], *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args],
+        env=env,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+
+
 @pytest.mark.parametrize(("outcome", "bes_exit", "expected", "script_exit"), CASES)
 def test_verdict_for_each_sync_outcome(
     tmp_path: Path,
@@ -125,15 +135,7 @@ def test_verdict_for_each_sync_outcome(
     expected: str,
     script_exit: int,
 ) -> None:
-    env = _fake_release(tmp_path, json.dumps(outcome), bes_exit)
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT)],
-        cwd=tmp_path,
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
+    result = _run(_fake_release(tmp_path, json.dumps(outcome), bes_exit))
     first_line = result.stdout.splitlines()[0]
     assert first_line.startswith(expected), result.stdout + result.stderr
     assert result.returncode == script_exit
@@ -147,26 +149,19 @@ def test_verdict_for_each_sync_outcome(
 
 
 def test_database_override_is_forwarded(tmp_path: Path) -> None:
-    env = _fake_release(tmp_path, json.dumps(_SKIPPED_OK), 0)
     db = tmp_path / "scratch.db"
-    subprocess.run(
-        [sys.executable, str(SCRIPT), "--database", str(db)],
-        env=env,
-        capture_output=True,
-        check=True,
+    result = _run(
+        _fake_release(tmp_path, json.dumps(_SKIPPED_OK), 0), "--database", str(db)
     )
+    assert result.returncode == 0, result.stderr
     assert (tmp_path / "args.txt").read_text().split()[-2:] == ["--database", str(db)]
 
 
-def test_non_json_output_cannot_confirm(tmp_path: Path) -> None:
-    env = _fake_release(tmp_path, "Traceback: boom", 1)
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT)],
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
+@pytest.mark.parametrize("stdout", ["Traceback: boom", "[1, 2]"])
+def test_output_that_is_not_a_json_object_cannot_confirm(
+    tmp_path: Path, stdout: str
+) -> None:
+    result = _run(_fake_release(tmp_path, stdout, 1))
     assert result.stdout.startswith("[cannot-confirm]")
     assert result.returncode == 3
 
@@ -175,9 +170,6 @@ def test_missing_release_exits_2(tmp_path: Path) -> None:
     empty = tmp_path / "empty bin"
     empty.mkdir()
     (tmp_path / "uv.cmd").write_text(f"@echo off\necho {empty}\n")
-    env = {**os.environ, "PATH": f"{tmp_path};{os.environ['PATH']}"}
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT)], env=env, capture_output=True, text=True
-    )
+    result = _run({**os.environ, "PATH": f"{tmp_path};{os.environ['PATH']}"})
     assert result.returncode == 2
     assert result.stdout == ""
