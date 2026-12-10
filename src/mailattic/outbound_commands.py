@@ -289,7 +289,7 @@ def _print_draft_summary(result: DraftReplyResult | DraftNewResult) -> int:
         print("Attachments: none")
     print(f"fingerprint: {result.fingerprint}")
     if result.quote_source == "original":
-        print("Quote: original message as sent")
+        print("Quote: original message (cleaned)")
     elif result.quote_source is not None:
         print(f"Quote: stored text ({safe(result.quote_note or '')})")
         if result.quote_notice:

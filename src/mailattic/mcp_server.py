@@ -2612,7 +2612,7 @@ def create_server(
                 "bcc": result.bcc,
                 "body_text": body,
                 "attachments": attachments_payload,
-                # #136: whether the HTML quotes the original as sent, and if
+                # #136: whether the HTML quotes the cleaned original, and if
                 # not, why and what it means for the customer; body_text is
                 # always the plain-text alternative.
                 "quote_source": result.quote_source,

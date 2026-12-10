@@ -726,7 +726,7 @@ def build_quoted_reply_bodies(
         + "<br>\n"
     )
     if quotable is not None:
-        # #136: the original's own HTML, as the customer sent it. The font
+        # #136: the original's own HTML after allowlist cleaning. The font
         # applies to the reply and header only: restyling the quote would make
         # the customer's message look unlike what they wrote.
         reply_and_header = header_html + "</div>"
@@ -1252,7 +1252,7 @@ def assemble_draft_reply(
     ``subject`` replaces the default "Re: <original subject>" verbatim (no
     prefix added); threading headers still come from the anchor.
     ``font_style`` styles the HTML body (see :func:`build_quoted_reply_bodies`).
-    ``fetch_original`` retrieves the original so the HTML quotes it as sent
+    ``fetch_original`` retrieves the original so the HTML quotes its cleaned HTML
     (#136); without it, or when it is unavailable, the quote is the stored text
     and ``quote_note`` on the result says why.
     Expected refusals (bad recipients, unknown or archive-scraped anchor,
