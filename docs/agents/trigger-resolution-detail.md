@@ -1,3 +1,4 @@
+<!-- mattpocock-skills template: v1.3.2 -->
 # Trigger→Resolution 完整紀錄
 
 > `trigger-resolution.md`（每個 session 載入的精簡版）各列的完整經過：成因、補救步驟、實測細節。以 `PC-NNN` 對應。遇到精簡版某列的症狀、而一句話的做法不夠用時讀這裡。

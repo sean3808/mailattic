@@ -1,3 +1,4 @@
+<!-- mattpocock-skills template: v1.3.2 -->
 # Triage Labels
 
 The label set below is the live, decided one — it is what `gh label list` actually returns for this repo. Use these strings verbatim; do not invent roles the tracker doesn't have.

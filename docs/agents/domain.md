@@ -1,3 +1,4 @@
+<!-- mattpocock-skills template: v1.3.2 -->
 # Domain Docs
 
 How the engineering skills should consume this repo's domain documentation when exploring the codebase.

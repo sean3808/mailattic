@@ -1,3 +1,4 @@
+<!-- mattpocock-skills template: v1.3.2 -->
 # Agent quality gates
 
 The mechanical checks an agent runs to substantiate a completion claim. Each

@@ -1,3 +1,4 @@
+<!-- mattpocock-skills template: v1.3.2 -->
 # Trigger→Resolution hot
 
 > **本檔每個 session 都會載入**（`CLAUDE.md` → `AGENTS.md` → 本檔的 `@import`；Codex 不處理 `@` import，靠 AGENTS.md 那段的觸發條件來讀）。每格一句。完整經過（成因、補救步驟、實測細節）住 [`trigger-resolution-detail.md`](trigger-resolution-detail.md) 同一個 `PC-NNN`，一句話不夠用時才讀。
