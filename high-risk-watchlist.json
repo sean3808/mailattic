@@ -1,0 +1,11 @@
+{
+  "gate_scripts": [
+    "scripts/check_commit_blocklist.py",
+    "scripts/check_pr_contract.py",
+    "scripts/guard-release-tag.py",
+    "scripts/invoke-pytest.ps1",
+    "scripts/record_ci_green_tree.py",
+    ".claude/hooks/contract_gate_reminder.py"
+  ],
+  "watchlist": []
+}

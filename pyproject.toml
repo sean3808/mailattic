@@ -30,6 +30,9 @@ dependencies = [
     "mcp>=2.2,<3",
     "pydantic>=2.11",
     "pywin32>=312 ; sys_platform == 'win32'",
+    "nh3==0.3.7",
+    "tinycss2==1.4.0",
+    "html5lib==1.1",
 ]
 
 [project.scripts]
@@ -78,6 +81,8 @@ accept_green_lanes = ["gha-windows"]
 smoke = ["pwsh", "-NoProfile", "-File", "scripts/invoke-pytest.ps1", "-Route", "Quick"]
 full = ["pwsh", "-NoProfile", "-File", "scripts/invoke-pytest.ps1", "-Route", "Full"]
 undetermined_exit_codes = [17, 18]
+typecheck = ["uv", "run", "--locked", "--exact", "pyright"]
+smoke_subsumed_by_full = true
 
 [tool.pyright]
 include = [
