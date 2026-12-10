@@ -225,9 +225,12 @@ def test_workflow_rechecks_body_edits() -> None:
 def test_workflow_runs_parser_through_uv_on_python_313() -> None:
     workflow = WORKFLOW.read_text(encoding="utf-8")
 
-    # Pinned to an exact release, not a moving major tag; which release is
-    # Dependabot's to bump (#110), so the version itself is not asserted.
-    assert re.search(r"astral-sh/setup-uv@v\d+\.\d+\.\d+\s", workflow)
+    # Pinned to a full-length commit SHA with a trailing version comment (#151);
+    # which release is Dependabot's to bump (#110), so the version itself is not
+    # asserted.
+    assert re.search(
+        r"astral-sh/setup-uv@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+\b", workflow
+    )
     assert (
         "uv run --python 3.13 --no-project python scripts/check_pr_contract.py"
         in workflow
