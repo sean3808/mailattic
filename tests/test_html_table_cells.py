@@ -442,7 +442,11 @@ def test_rowspan_carry_over_beyond_slot_limit_warns_and_stays_fast(
     assert " | " not in "\n".join(lines)  # plain fallback, no grid
     # Control: same cell count and markup size, no carry-over (a linear grid).
     # Without the guard the carried slots dwarf it.
-    ratio = time_ratio(lambda: _html_to_text(html), lambda: _html_to_text(control_html))
+    ratio = time_ratio(
+        lambda: _html_to_text(html),
+        lambda: _html_to_text(control_html),
+        max_ratio=_GUARD_VS_CONTROL_MAX_RATIO,
+    )
     report(
         request,
         f"rowspan carry-over guard: guarded / linear control time ratio = {ratio:.2f}",

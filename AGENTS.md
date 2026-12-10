@@ -96,15 +96,15 @@ Two semantics fail silently when misused, returning a plausible-looking wrong an
 
 **This is the project's current behavioural canon** (replacing the retired Spectra capability specs). Each entry = one business-semantics sentence + one anchor test as a mechanical tripwire: breaking it turns something red instead of relying on someone's memory. Background and this repo's ruling: [D-20260820-3](docs/decisions/D-20260820-3-migrate-to-contract-anchored-flowback.md) / issue `#165`.
 
-**Gate**: a change that touches a contract entry or its anchor test **must go through a PR + `/spec-reconcile`** (other changes follow the size rule of [D-20260820-1](docs/decisions/D-20260820-1-review-trigger-is-change-size-not-pr.md); direct commits are fine). Three hard constraints:
+**Gate**: a change that touches a contract entry or its anchor test node is gated by **`/closeout`'s contract gate** (lists every touch and its authorizing ticket sentence; unauthorized touches wait for Sean's ruling; other changes follow the size rule of [D-20260820-1](docs/decisions/D-20260820-1-review-trigger-is-change-size-not-pr.md)). Constraints:
 
-- Reconcile reports **NOT INTENDED + IMPLEMENTED** or **CONTRACT VIOLATED** → stop and wait for Sean's ruling; the agent does not decide whether it may pass.
-- Reconcile is bound to **that run's final diff**: a commit landing after the report voids that reconcile, and it is rerun.
-- A change to an anchor test file itself requires a cross-model semantic review: whoever loosens a tripwire cannot review their own loosening. `/closeout`'s `semantic-review` cell (`/codex-review`) carries it out, so the closeout level is Medium or higher.
+- When `/closeout` blocks with `contract-unruled`, quote the authorizing ticket line (`--contract-authorize`) or wait for Sean's ruling (`--contract-decision`).
+- Review binds to the final tree: if content changes during closeout, commit and re-run both axes of `/code-review`.
+- A change to an anchor test node is listed by `/closeout`'s contract gate for Sean's ruling; cross-model review (`destructive-test` cell) runs only at High risk (ADR 0008: Medium has none).
 
 **Protocol delivery (the orientation point)**: this section is the single canon for the gate. When a dispatch may touch a contract entry or anchor test and the executor does not load this file (built-in Explore / Plan, external models that do not read `AGENTS.md`), the dispatch carries this section's gate clauses and the iron rule below.
 
-**Review dispatch iron rule (PC-043)**: the dispatch for `/spec-reconcile` and for the Spec axis of code review **must include the intent-precedence clause**: the full issue (comments included) is the intent baseline; documents shipped with the work under review, and comments written on the spot by the implementing session, are **claims under review** and never the baseline. The verbatim clause lives in the "Intent 基準" section of the `spec-reconcile` SKILL.md; copy the whole section into the dispatch rather than rewriting it.
+**Review dispatch iron rule (PC-043)**: the dispatch for the Spec axis of `/code-review` must include the intent-precedence clause verbatim from `~/.claude/skills/lesson-lookup/references/ai-collab.md` (PC-043).
 
 | # | Contract | Anchor test |
 |---|---|---|
@@ -118,14 +118,14 @@ Two semantics fail silently when misused, returning a plausible-looking wrong an
 
 ## Delivery flow
 
-**Contract-Anchored Flow-Back** ([D-20260820-3](docs/decisions/D-20260820-3-migrate-to-contract-anchored-flowback.md)): intent lives in the issue, the behavioural canon lives in `## Behaviour contracts` above, and reconciliation happens before merge. One round looks like this:
+**Contract-Anchored Flow-Back** ([D-20260820-3](docs/decisions/D-20260820-3-migrate-to-contract-anchored-flowback.md)): intent lives in the issue, the behavioural canon lives in `## Behaviour contracts` above, and the `/closeout` contract gate runs before merge. One round looks like this:
 
 1. **Issue brief**: what, why, and what counts as done; clear is enough, with no spec document. The full issue (comments included) is the intent baseline for every later review.
 2. **`/implement`**: built-in TDD and code review; implementation converges here.
-3. **Touches a contract entry or anchor test → PR + `/spec-reconcile`**; everything else follows the size rule in Hard rules.
+3. **Touches a contract entry or anchor test → run `/closeout` (contract gate)**; whether a PR is needed follows this repo's rules.
 4. **Squash merge**.
 
-The Spectra-era capability specs and change archive predate 2026-08-20 and were not carried into this repo ([D-20261010-1](docs/decisions/D-20261010-1-showcase-ships-ahead-of-remoteization-in-a-fresh-repo.md) point 5); Spectra commands have nothing to act on here. When a per-round reconcile is too heavy, the step down is to reconcile several rounds together; reconciliation itself stays.
+The Spectra-era capability specs and change archive predate 2026-08-20 and were not carried into this repo ([D-20261010-1](docs/decisions/D-20261010-1-showcase-ships-ahead-of-remoteization-in-a-fresh-repo.md) point 5); Spectra commands have nothing to act on here.
 
 ## Pull request delivery contract
 
