@@ -164,6 +164,8 @@ def run_sync_imap(
 
 def read_last_sync_record(
     log_dir: str | Path = DEFAULT_LOG_DIR,
+    *,
+    successful_only: bool = False,
 ) -> LastSyncRecord | None:
     """Return the record of the most recently completed sync run.
 
@@ -194,9 +196,11 @@ def read_last_sync_record(
             # Ensure the datetime is timezone-aware (UTC)
             if ts.tzinfo is None:
                 ts = ts.replace(tzinfo=UTC)
+            exit_match = _LOG_EXIT_RE.search(line)
+            exit_code = int(exit_match.group(1)) if exit_match else 0
+            if successful_only and (exit_match is None or exit_code != 0):
+                continue
             if latest_record is None or ts >= latest_record.end_at:
-                exit_match = _LOG_EXIT_RE.search(line)
-                exit_code = int(exit_match.group(1)) if exit_match else 0
                 stage_match = _LOG_STAGE_RE.search(line)
                 stage = stage_match.group(1) if stage_match else None
                 msg_match = _LOG_MESSAGE_RE.search(line)
@@ -209,6 +213,46 @@ def read_last_sync_record(
                 )
 
     return latest_record
+
+
+def sync_failure_wording(stage: str | None) -> str:
+    return {
+        "unfinished": "last sync did not complete",
+        "state_unreadable": "last sync status unknown",
+    }.get(stage, "last sync failed")
+
+
+def archive_freshness_line(database_path: str | Path) -> str:
+    """Describe the last successful sync and any later uncertain state."""
+    from .datetime_bounds import TAIPEI
+
+    try:
+        latest = read_last_sync_record(DEFAULT_LOG_DIR)
+        success = read_last_sync_record(DEFAULT_LOG_DIR, successful_only=True)
+        after = latest.end_at if latest else datetime.min.replace(tzinfo=UTC)
+        later = _unfinished_run_after(database_path, after)
+        stage = (
+            later[0]
+            if later
+            else (latest.failure_stage if latest and latest.failed else None)
+        )
+        failed = later is not None or (latest is not None and latest.failed)
+        time = (
+            success.end_at.astimezone(TAIPEI).strftime("%Y-%m-%d %H:%M:%S %Z")
+            if success
+            else "never recorded"
+        )
+        line = f"search: last successful sync: {time}"
+        if failed:
+            line += f"; {sync_failure_wording(stage)}; archive may be incomplete"
+        elif success is None:
+            line += "; no successful sync recorded; archive may be incomplete"
+        return line
+    except Exception:
+        return (
+            "search: last successful sync: unknown; "
+            f"{sync_failure_wording('state_unreadable')}; archive may be incomplete"
+        )
 
 
 def _unfinished_run_after(

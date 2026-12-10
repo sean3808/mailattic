@@ -28,6 +28,7 @@ from .contact_history import (
     parse_date_bound,
     serialise_summary,
 )
+from .imap_sync import archive_freshness_line
 from .original_export import export_original_message
 from .query import (
     SearchFilters,
@@ -82,6 +83,10 @@ def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  
     search_parser = subparsers.add_parser(
         "search",
         help="Search imported messages.",
+        description=(
+            "Search imported messages. Zero hits report the last successful sync "
+            "and any uncertain sync status on stderr."
+        ),
     )
     add_database_argument(search_parser)
     search_parser.add_argument(
@@ -473,6 +478,8 @@ def _handle_search(args: argparse.Namespace) -> int:
             )
             if result["snippet"]:
                 print(f"  {result['snippet']}")
+    if not results and args.limit != 0:
+        print(archive_freshness_line(args.database), file=sys.stderr)
     return 0
 
 
