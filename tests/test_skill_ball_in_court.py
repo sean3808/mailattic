@@ -43,9 +43,7 @@ def test_skill_uses_global_release_from_other_cwd(
     payload = tmp_path / "payload.json"
     payload.write_text(json.dumps(message if single else [message]), encoding="utf-8")
     log = tmp_path / "args.txt"
-    make_fake_release(
-        tmp_path, f'echo %* > "{log}"\ntype "{payload}"\n', with_worktree_decoys=True
-    )
+    make_fake_release(tmp_path, f'echo %* > "{log}"\ntype "{payload}"\n')
     env = {
         **os.environ,
         "PATH": f"{tmp_path};{os.environ['PATH']}",
