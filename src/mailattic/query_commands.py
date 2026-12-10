@@ -52,14 +52,34 @@ def add_database_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
-def add_date_range_arguments(parser: argparse.ArgumentParser) -> None:
+class _ContactDateAction(argparse.Action):
+    """Retain the spelling used and reject conflicting aliases."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        seen = getattr(namespace, f"_{self.dest}_options", None) or {}
+        for flag, value in seen.items():
+            if flag != option_string and value != values:
+                parser.error(f"{flag} and {option_string} have conflicting values")
+        seen[option_string] = values
+        setattr(namespace, f"_{self.dest}_options", seen)
+        setattr(namespace, self.dest, values)
+        setattr(namespace, f"_{self.dest}_flag", option_string)
+
+
+def add_date_range_arguments(
+    parser: argparse.ArgumentParser, *, contact_history: bool = False
+) -> None:
     """Add shared --from-date and --to-date filter options to a query parser."""
     parser.add_argument(
         "--from-date",
+        *(["--date-from"] if contact_history else []),
         dest="sent_from",
+        action=_ContactDateAction if contact_history else "store",
         default=None,
         help=(
-            "Inclusive sent-at lower bound. A YYYY-MM-DD date means the "
+            "Inclusive sent-at lower bound. A YYYY-MM-DD "
+            + ("or YYYY-M-D " if contact_history else "")
+            + "date means the "
             "whole Asia/Taipei calendar day; a timestamp with a UTC "
             "offset selects that instant; a timestamp without one is "
             "read as Asia/Taipei."
@@ -67,10 +87,14 @@ def add_date_range_arguments(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--to-date",
+        *(["--date-to"] if contact_history else []),
         dest="sent_to",
+        action=_ContactDateAction if contact_history else "store",
         default=None,
         help=(
-            "Inclusive sent-at upper bound. A YYYY-MM-DD date means the "
+            "Inclusive sent-at upper bound. A YYYY-MM-DD "
+            + ("or YYYY-M-D " if contact_history else "")
+            + "date means the "
             "whole Asia/Taipei calendar day; a timestamp with a UTC "
             "offset selects that instant; a timestamp without one is "
             "read as Asia/Taipei."
@@ -393,28 +417,7 @@ def register_contact_history_command(
         default=None,
         help="Domain to aggregate (e.g. acme.com).",
     )
-    contact_history_parser.add_argument(
-        "--date-from",
-        dest="date_from",
-        default=None,
-        help=(
-            "Inclusive sent-at lower bound (note: --date-from, not search's "
-            "--from-date). A YYYY-MM-DD or YYYY-M-D date means the whole "
-            "Asia/Taipei calendar day; a timestamp with a UTC offset selects "
-            "that instant; a timestamp without one is read as Asia/Taipei."
-        ),
-    )
-    contact_history_parser.add_argument(
-        "--date-to",
-        dest="date_to",
-        default=None,
-        help=(
-            "Inclusive sent-at upper bound (note: --date-to, not search's "
-            "--to-date). A YYYY-MM-DD or YYYY-M-D date means the whole "
-            "Asia/Taipei calendar day; a timestamp with a UTC offset selects "
-            "that instant; a timestamp without one is read as Asia/Taipei."
-        ),
-    )
+    add_date_range_arguments(contact_history_parser, contact_history=True)
     contact_history_parser.add_argument(
         "--format",
         dest="format",
@@ -856,16 +859,23 @@ def _handle_contact_history(args: argparse.Namespace) -> int:
     try:
         # Pre-validate before aggregate_contact_history opens the multi-GB
         # database: the CLI is the layer that knows its own flag spelling
-        # (--date-from / --date-to); aggregate_contact_history's own
-        # internal re-parse names its own keyword arguments instead.
-        parse_date_bound(args.date_from, parameter_name="--date-from", end_of_day=False)
-        parse_date_bound(args.date_to, parameter_name="--date-to", end_of_day=True)
+        # aggregate_contact_history's own re-parse names its keyword arguments.
+        parse_date_bound(
+            args.sent_from,
+            parameter_name=getattr(args, "_sent_from_flag", "--from-date"),
+            end_of_day=False,
+        )
+        parse_date_bound(
+            args.sent_to,
+            parameter_name=getattr(args, "_sent_to_flag", "--to-date"),
+            end_of_day=True,
+        )
         summary = aggregate_contact_history(
             database_path=args.database,
             contact=args.contact,
             domain=args.domain,
-            date_from=args.date_from,
-            date_to=args.date_to,
+            date_from=args.sent_from,
+            date_to=args.sent_to,
             attachments_limit=args.attachments_limit,
         )
     except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
