@@ -134,6 +134,10 @@ WSL `.venv` 是 May 25 設的；之後 `pyproject.toml` 加新 dependency（例�
 
 ## 已知陷阱（2026-10-23 自 lesson-lookup 搬入）
 
+- **`wsl -- bash -c '... pkill -f <pattern> ...'` 可能殺掉自己**：呼叫端的命令列本身含有 pattern，`pkill -f` 會命中它，exit 15 後的清理與複製都不會執行；若命令列其他地方仍含原字串，`[x]xx` 寫法也無效。把殺行程步驟寫進獨立 `.sh`，用 `wsl -- bash /path/script.sh` 執行；或用 `pgrep -f` 列 PID、排除 `$$` 後再 kill，並以 `pgrep -fc` 驗證剩餘數。若 pattern 不出現在呼叫端命令列（例如以 PID 殺），不適用。 `[mailattic PC-266]`
+
+- **Git Bash 的監看腳本可能因路徑轉換而漏報完成**：把 Linux 絕對路徑當參數傳給 `wsl.exe` 時，MSYS 可能把 `/root/projects/...` 改成 Windows 路徑，讓 `test -f` 持續失敗直到逾時。Bash tool／Monitor 腳本先 `export MSYS_NO_PATHCONV=1`，或改用 PowerShell 呼叫 WSL；寫好監看後先用必定存在的檔案驗證能觸發。WSL 內執行的 bash 字串內路徑及 PowerShell 呼叫不受此轉換影響。 `[mailattic PC-268]`
+
 <!-- from lesson-lookup/wsl -->
 - **WSL `rsync` / 大量小檔寫入 `/mnt/<drive>` 會把 Windows 儲存控制器壓出 timeout/reset，整顆硬碟短暫消失**：I/O path（Linux → drvfs → NTFS → Intel RST/VMD → SATA）對 metadata-heavy 寫入開銷大，觸發 `iaStorVD` Event 129 reset + `disk` 51 + `Ntfs` 50/141（delayed write failure）；BIOS 一度看不到 SSD（需完整斷電恢復），chkdsk 卻顯示 NTFS 正常 = 控制器層 timeout 非 FS 損毀。修法：(1) WSL→Windows 大量搬遷一律 Windows-native `robocopy SRC DST /E /Z /R:2 /W:2 /MT:8`（不要激進值）；(2) WSL 來源先 `tar -czf` 打包成單一檔；(3) 開發目錄要嘛全 WSL ext4 要嘛全 Windows，不混合 heavy-write 跨邊界。判準：寫入端在 WSL + 目的地 `/mnt/<drive>` + >1 萬檔或 metadata-heavy → 禁 rsync。退場：同碟再現三組 Event signature → SSD 直接退場。 `[host-maintenance 2026-05; jean-wan-mail-platform 2026-05]`
 

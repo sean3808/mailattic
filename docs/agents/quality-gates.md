@@ -615,6 +615,8 @@ The `hosted-full` status check is required on main for merge (#70).
 
 ## Test duration and coverage measurement
 
+When `workflow_dispatch` runs measurement on a branch, `hosted-full` also runs on that unmerged branch tree. A failure there is not merge evidence; for the measurement itself, inspect `measure-test-metrics`.
+
 The `measure-test-metrics` job in `.github/workflows/ci.yml` runs only on the
 weekly schedule (`schedule`) and manual dispatch (`workflow_dispatch`). It is
 measurement-only and never acts as a PR merge gate. Per-test coverage tracing
