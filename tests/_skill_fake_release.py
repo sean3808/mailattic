@@ -4,10 +4,10 @@ from pathlib import Path
 
 
 def make_fake_release(
-    path_dir: Path, bes_commands: str, *, guarded: bool = False
+    path_dir: Path, bes_commands: str, *, with_worktree_decoys: bool = False
 ) -> None:
-    released = path_dir / "released bin" if guarded else path_dir
-    if guarded:
+    released = path_dir / "released bin" if with_worktree_decoys else path_dir
+    if with_worktree_decoys:
         released.mkdir()
         # uv run can prepend a working-tree virtualenv. It must not supply BES.
         (path_dir / "bes.cmd").write_text("@echo off\necho UNRELEASED\nexit /b 9\n")

@@ -43,7 +43,9 @@ def test_skill_uses_global_release_from_other_cwd(
     payload = tmp_path / "payload.json"
     payload.write_text(json.dumps(message if single else [message]), encoding="utf-8")
     log = tmp_path / "args.txt"
-    make_fake_release(tmp_path, f'echo %* > "{log}"\ntype "{payload}"\n', guarded=True)
+    make_fake_release(
+        tmp_path, f'echo %* > "{log}"\ntype "{payload}"\n', with_worktree_decoys=True
+    )
     env = {
         **os.environ,
         "PATH": f"{tmp_path};{os.environ['PATH']}",
@@ -111,7 +113,12 @@ def test_skill_reports_cli_failures(
 def test_released_bes_does_not_inherit_virtual_env(tmp_path: Path):
     record = tmp_path / "virtual-env.txt"
     sentinel = str(tmp_path / "unique-virtual-env-sentinel")
-    make_fake_release(tmp_path, f'echo %VIRTUAL_ENV% > "{record}"\necho []\n')
+    make_fake_release(
+        tmp_path,
+        f'if defined VIRTUAL_ENV echo PRESENT %VIRTUAL_ENV%> "{record}"\n'
+        f'if not defined VIRTUAL_ENV echo ABSENT> "{record}"\n'
+        "echo []\n",
+    )
     result = subprocess.run(
         [sys.executable, str(SCRIPT), "--seed-db-id", "42"],
         cwd=tmp_path,
@@ -128,4 +135,4 @@ def test_released_bes_does_not_inherit_virtual_env(tmp_path: Path):
     assert result.returncode != 0
     assert "thread empty" in result.stderr
     assert record.is_file()
-    assert sentinel not in record.read_text(encoding="utf-8")
+    assert record.read_text(encoding="utf-8").strip() == "ABSENT"
