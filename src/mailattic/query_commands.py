@@ -458,7 +458,7 @@ def _handle_search(args: argparse.Namespace) -> int:
         results = search_messages(
             database_path=args.database,
             filters=filters,
-            limit=args.limit + 1 if args.limit >= 0 else args.limit,
+            limit=args.limit + 1 if 0 <= args.limit < sys.maxsize else args.limit,
             full_body=args.full_body,
         )
     except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
@@ -481,8 +481,8 @@ def _handle_search(args: argparse.Namespace) -> int:
                 print(f"  {result['snippet']}")
     if truncated:
         print(
-            f"Results cut at --limit {args.limit}; narrow with dates or sender domain, "
-            "or raise --limit.",
+            f"search: results cut at --limit {args.limit}; narrow with dates or "
+            "sender domain, or raise --limit.",
             file=sys.stderr,
         )
     elif not results:

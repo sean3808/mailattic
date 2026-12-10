@@ -27,6 +27,6 @@ result = subprocess.run(
 )
 ```
 
-Search writes the sync line for zero hits and a truncation line when results are cut to stderr; read `result.stderr`.
+Search writes to stderr: a sync line on zero hits, a truncation line when results are cut; read `result.stderr`.
 
 Build paths with `Path` and expand the home directory in code; `subprocess.run` does not expand `~`. Running the bundled helper scripts with `uv run python ...` is fine: the rule is about the `bes` CLI.

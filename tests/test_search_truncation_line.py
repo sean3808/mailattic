@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -32,7 +33,7 @@ def test_cut_results_report_limit(archive, capsys, flags) -> None:
     assert main(["search", "--database", str(archive), "--limit", "2", *flags]) == 0
     captured = capsys.readouterr()
     assert len(captured.err.splitlines()) == 1
-    assert "cut at --limit 2" in captured.err
+    assert "search: results cut at --limit 2" in captured.err
     assert "dates" in captured.err and "sender domain" in captured.err
     assert "raise --limit" in captured.err
     if "--json" in flags:
@@ -48,6 +49,25 @@ def test_uncut_results_have_no_line(archive, capsys, limit) -> None:
 def test_negative_limit_is_rejected(archive, capsys) -> None:
     assert main(["search", "--database", str(archive), "--limit", "-1"]) == 2
     assert "Search limit must be zero or greater." in capsys.readouterr().out
+
+
+def test_maximum_limit_does_not_overflow(archive, capsys) -> None:
+    assert (
+        main(
+            [
+                "search",
+                "--database",
+                str(archive),
+                "--limit",
+                str(sys.maxsize),
+                "--json",
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert len(json.loads(captured.out)) == 3
+    assert captured.err == ""
 
 
 def test_zero_limit_without_matches_reports_freshness(archive, capsys) -> None:

@@ -44,7 +44,7 @@ def test_zero_hits_reports_success_time(archive, capsys, flags) -> None:
         assert captured.out == ""
 
 
-def test_results_and_limit_zero_have_no_line(archive, capsys) -> None:
+def test_results_at_limit_zero_report_cut(archive, capsys) -> None:
     database, logs = archive
     write_log(logs, SUCCESS)
     _seed_single_message(
@@ -57,7 +57,7 @@ def test_results_and_limit_zero_have_no_line(archive, capsys) -> None:
     assert main(["search", "--database", str(database)]) == 0
     assert capsys.readouterr().err == ""
     assert main(["search", "--database", str(database), "--limit", "0"]) == 0
-    assert "cut at --limit 0" in capsys.readouterr().err
+    assert "search: results cut at --limit 0" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
