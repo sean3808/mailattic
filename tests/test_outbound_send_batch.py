@@ -353,11 +353,11 @@ def test_keyboard_interrupt_during_pacing_wait_leaves_later_markers_untouched(
 
 
 # ---------------------------------------------------------------------------
-# Scenario 3: SMTP succeeds but DB persistence fails leaves marker "sending"
+# Scenario 3: SMTP succeeds but DB persistence fails
 # ---------------------------------------------------------------------------
 
 
-def test_persist_failure_after_smtp_success_leaves_marker_sending(
+def test_persist_failure_after_smtp_success_returns_sent_warning(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -386,16 +386,10 @@ def test_persist_failure_after_smtp_success_leaves_marker_sending(
     )
 
     by_id = {r["draft_id"]: r for r in results}
-    assert by_id["draft-persist-fail"]["outcome"] == "failed"
+    assert by_id["draft-persist-fail"]["outcome"] == "sent"
     assert by_id["draft-persist-fail"]["message_id"] == fail_mid
-    assert "accepted by SMTP" in by_id["draft-persist-fail"]["reason"]
-    assert "may already be delivered" in by_id["draft-persist-fail"]["reason"]
-    assert "left at 'sending'" in by_id["draft-persist-fail"]["reason"]
-    assert (
-        "verify delivery status before considering any resend"
-        in by_id["draft-persist-fail"]["reason"]
-    )
-    assert _read_marker_status(db_path, fail_mid) == "sending"
+    assert "db boom" in by_id["draft-persist-fail"]["record_warning"]
+    assert _read_marker_status(db_path, fail_mid) == "sent"
 
     assert by_id["draft-persist-ok"]["outcome"] == "sent"
     assert _read_marker_status(db_path, ok_mid) == "sent"

@@ -1801,12 +1801,11 @@ def _append_sent_copy(
     This function never raises. Serialization happens here, inside the
     best-effort boundary, rather than by the caller passing pre-serialized
     bytes -- a serialization failure must degrade exactly like any other
-    append failure, not propagate after SMTP submission, the DB persist, and
-    the marker write have already completed.
+    append failure, not propagate after SMTP submission and the marker write.
 
-    Must be called only AFTER SMTP submission and after the DB persist step
-    and the send marker have been finalized to ``sent`` -- never as a
-    preflight, and never for a draft whose SMTP submission did not succeed.
+    Must be called only AFTER SMTP submission and the send marker has been
+    finalized to ``sent`` -- never as a preflight, and never for a draft whose
+    SMTP submission did not succeed.
     """
     try:
         rfc822 = msg.as_bytes()
@@ -1871,7 +1870,7 @@ class _SubmitTimeSkip(Exception):
 
 
 class _PostSubmitError(Exception):
-    """Raised when SMTP already accepted a message but finalization failed."""
+    """Raised when SMTP accepted a message but its sent marker could not be written."""
 
     def __init__(self, message_id: str, reason: str) -> None:
         super().__init__(reason)
@@ -2105,7 +2104,7 @@ def _submit_prepared_draft(
     smtp_config: SmtpConfig,
     env: Mapping[str, str],
 ) -> dict[str, Any]:
-    """TTY-free: invariant -> marker re-check -> 'sending' -> SMTP -> persist -> 'sent'.
+    """TTY-free: invariant -> marker re-check -> 'sending' -> SMTP -> 'sent' -> persist.
 
     Ordering (must match today's single-send contract exactly):
     1. From anti-spoofing invariant check
@@ -2113,22 +2112,21 @@ def _submit_prepared_draft(
        has become sending/sent since preparation
     3. Write 'sending' marker
     4. SMTP submission (private `_smtp_submit`)
-    5. persist_message to DB with pst_source='outbound-bes'
-    6. Update marker to 'sent'
+    5. Update marker to 'sent'
+    6. Best-effort persist_message to DB with pst_source='outbound-bes'
     7. Best-effort APPEND of the submitted message into the IMAP Sent folder
        (design Decision 3, add-mutf7-folder-codec) -- never raises, and any
        failure is reported only as a stderr warning naming the draft.
 
     Marker state on failure: unchanged for a failure at/before step 3;
-    left at 'sending' for a failure after step 3 (SMTP, DB persist/commit,
-    or the final 'sent' marker write). Step 7 runs only once the marker has
-    reached 'sent', so a step-3-6 failure never reaches the append.
+    left at 'sending' for SMTP failure or a failed 'sent' marker write.
+    A DB failure is a warning and step 7 still runs.
 
     Raises:
       SendRefused: invariant violation, or SMTP failure (marker stays 'sending')
       _SubmitTimeSkip: marker flipped to sending/sent since preparation
-      _PostSubmitError: SMTP accepted the message, but DB/marker finalization
-        failed and the marker intentionally stays 'sending'
+      _PostSubmitError: SMTP accepted the message, but writing the 'sent'
+        marker failed and the marker stays 'sending'
     """
     _require_env(env)
     msg = prepared.msg
@@ -2195,8 +2193,26 @@ def _submit_prepared_draft(
         raise _connection_lost(exc) from exc
 
     try:
+        _write_marker(database_path, message_id, draft_id, "sent", refused)
+    except Exception as exc:
+        raise _PostSubmitError(
+            message_id,
+            "mail was accepted by SMTP and may already be delivered; "
+            "verify delivery status before considering any resend. "
+            "Writing the sent marker failed and the marker was left at 'sending'. "
+            f"{steps} Marker error: {exc}"
+            + (
+                f". SMTP refused these recipients at RCPT time: {refused}"
+                if refused
+                else ""
+            ),
+        ) from exc
+
+    record_warning = None
+    try:
         connection = connect_database(database_path)
         try:
+            connection.execute("PRAGMA busy_timeout = 30000;")
             normalized, attachment_failures = _normalized_from_draft(
                 msg,
                 draft_id,
@@ -2212,22 +2228,13 @@ def _submit_prepared_draft(
             connection.commit()
         finally:
             connection.close()
-
-        _write_marker(database_path, message_id, draft_id, "sent", refused)
     except Exception as exc:
-        raise _PostSubmitError(
-            message_id,
-            "mail was accepted by SMTP and may already be delivered; "
-            "verify delivery status before considering any resend. "
-            "Post-submit finalization failed and the marker was intentionally "
-            f"left at 'sending'. {steps} Finalization error: {exc}"
-            + (
-                # Don't lose the partial-refusal evidence with the marker (#224).
-                f". SMTP refused these recipients at RCPT time: {refused}"
-                if refused
-                else ""
-            ),
-        ) from exc
+        record_warning = (
+            "SMTP accepted the mail; it WAS sent. Do NOT resend the draft. "
+            "The local archive record was not written; a later sync can import "
+            "it only if the copy reached the Sent folder. "
+            f"Record error: {exc}"
+        )
 
     _append_sent_copy(
         env=env,
@@ -2237,6 +2244,8 @@ def _submit_prepared_draft(
         msg=msg,
     )
     result: dict[str, Any] = {"message_id": message_id, "draft_id": draft_id}
+    if record_warning is not None:
+        result["record_warning"] = record_warning
     if close_error is not None:
         # #230: DATA was accepted; only the closing QUIT/close failed.
         print(f"SMTP close failed after accept: {close_error}", file=sys.stderr)
@@ -2280,8 +2289,8 @@ def send_draft(
     5. From anti-spoofing invariant check
     6. Write 'sending' marker
     7. SMTP submission (private _smtp_submit)
-    8. persist_message to DB with pst_source='outbound-bes'
-    9. Update marker to 'sent'
+    8. Update marker to 'sent'
+    9. Best-effort persist_message to DB with pst_source='outbound-bes'
     10. Best-effort APPEND into the IMAP Sent folder (never fails the send)
 
     ``env`` is the parsed env mapping the caller already read for SMTP
@@ -2511,8 +2520,9 @@ def send_batch(
                 "outcome": "sent",
                 "message_id": submit_result["message_id"],
             }
-            if "close_warning" in submit_result:
-                sent_row["close_warning"] = submit_result["close_warning"]
+            for key in ("close_warning", "record_warning"):
+                if key in submit_result:
+                    sent_row[key] = submit_result[key]
             if "refused" in submit_result:
                 sent_row["outcome"] = "partial"
                 for key in ("accepted", "refused", "warning"):

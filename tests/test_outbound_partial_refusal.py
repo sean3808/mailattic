@@ -113,8 +113,7 @@ def test_partial_to_refusal_is_reported_and_stays_resend_guarded(tmp_path):
 
 
 def test_partial_refusal_survives_post_submit_failure(tmp_path, monkeypatch):
-    # SMTP partially accepted, then DB persist blew up: the marker stays
-    # 'sending', so the error itself must carry who was refused.
+    # SMTP partially accepted and DB persistence failed; refusal evidence stays.
     REFUSE.add("refused@example.com")
     db, raw, mid = _draft(tmp_path)
 
@@ -122,10 +121,29 @@ def test_partial_refusal_survives_post_submit_failure(tmp_path, monkeypatch):
         raise RuntimeError("disk full")
 
     monkeypatch.setattr(o, "persist_message", _boom)
-    with pytest.raises(Exception, match="refused@example.com") as excinfo:
-        _send(db, raw)
-    assert "may already be delivered" in str(excinfo.value)
-    assert o._read_marker(db, mid)["status"] == "sending"
+    result = _send(db, raw)
+    assert result["delivery"] == "partial"
+    assert result["refused"][0]["address"] == "refused@example.com"
+    assert "disk full" in result["record_warning"]
+    marker = o._read_marker(db, mid)
+    assert marker["status"] == "sent"
+    assert marker["refused"] == result["refused"]
+
+
+def test_batch_partial_record_failure_keeps_warning_and_refusals(tmp_path, monkeypatch):
+    REFUSE.add("refused@example.com")
+    db, raw, mid = _draft(tmp_path)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(o, "persist_message", fail)
+    [row] = o.send_batch(
+        ["d1"], db, CONFIG, {}, fingerprints={"d1": o.draft_fingerprint(raw)}
+    )
+    assert row["outcome"] == "partial"
+    assert "disk full" in row["record_warning"]
+    assert o._read_marker(db, mid)["refused"] == row["refused"]
 
 
 def test_bcc_self_only_refusal_is_reported(tmp_path):
