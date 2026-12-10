@@ -19,6 +19,7 @@ import pytest
 # linear work at the larger size.
 DOUBLING_MAX_RATIO = 3.0
 _REPEATS = 5
+_ROUNDS = 3
 
 
 def report(request: pytest.FixtureRequest, message: str) -> None:
@@ -42,14 +43,15 @@ def time_ratio(
     *,
     max_ratio: float = DOUBLING_MAX_RATIO,
 ) -> float:
-    """Return the lowest ratio from up to three independent rounds.
+    """Return the lowest ratio from up to ``_ROUNDS`` independent rounds.
 
     The two sides are timed alternately, so a slow stretch on a shared runner
     hits both; each side's minimum filters the remaining scheduler noise.
-    Retry only when a round exceeds the limit. Quadratic growth is structural:
-    doubling the input costs about 4x in every round, while runner noise only
-    occasionally pushes a round over the limit. A ratio marginally above the
-    limit does have more chances to pass. Collecting once up front and pausing
+    Retry only when a round exceeds the limit. A quadratic term is structural
+    and present in every round, so re-measuring cannot remove it; runner noise
+    only occasionally pushes a single round over the limit. The same applies
+    to guard-versus-control comparisons. A ratio marginally above the limit
+    does have more chances to pass. Collecting once up front and pausing
     the collector for the whole loop (as ``timeit`` does) keeps a full
     collection from landing inside one side of the ratio.
     """
@@ -58,7 +60,7 @@ def time_ratio(
     gc.disable()
     try:
         best_ratio = float("inf")
-        for _ in range(3):
+        for _ in range(_ROUNDS):
             best_subject = best_baseline = float("inf")
             for _ in range(_REPEATS):
                 best_subject = min(best_subject, _seconds(subject))
