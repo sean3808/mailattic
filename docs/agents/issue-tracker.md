@@ -33,7 +33,7 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## Squash-merging a PR
 
-After Sean authorizes the merge and the required checks pass, supply the intended squash message explicitly: use `gh pr merge --squash --subject <subject> --body-file <file>`, with the file containing only the body of the `## Squash message` section. Without `--body`, GitHub uses the PR title and entire PR body for the squash commit, including sections outside that message.
+After Sean authorizes the merge and the required checks pass, supply the intended squash message explicitly: use `gh pr merge --squash --subject <subject> --body-file <file>`, with the file containing only the body of the `## Squash message` section (per `AGENTS.md > Pull request delivery contract`). Without `--body`, GitHub uses the PR title and entire PR body for the squash commit, including sections outside that message.
 
 ## Merging Dependabot PRs
 

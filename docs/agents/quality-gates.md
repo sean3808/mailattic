@@ -615,8 +615,6 @@ The `hosted-full` status check is required on main for merge (#70).
 
 ## Test duration and coverage measurement
 
-When `workflow_dispatch` runs measurement on a branch, `hosted-full` also runs on that unmerged branch tree. A failure there is not merge evidence; for the measurement itself, inspect `measure-test-metrics`.
-
 The `measure-test-metrics` job in `.github/workflows/ci.yml` runs only on the
 weekly schedule (`schedule`) and manual dispatch (`workflow_dispatch`). It is
 measurement-only and never acts as a PR merge gate. Per-test coverage tracing
@@ -627,6 +625,8 @@ and the reports are still produced; the failed tests are listed in
 `durations.json` `failed_tests`. More than 1% failed or errored tests fails the
 analysis step, because the coverage map would be too incomplete to guide test
 selection. Any other non-zero launcher exit fails the job.
+
+When `workflow_dispatch` on a branch is used only to collect measurements, `hosted-full` also runs on that unmerged branch tree; its failure in that measurement dispatch is not merge evidence. Inspect `measure-test-metrics` for the measurement. A `hosted-full` failure on a draft-check dispatch remains relevant evidence for that draft.
 
 It invokes `scripts\invoke-pytest.ps1 -Route FullCoverage -CoverageRunId <id>`
 (which records `--cov-context=test` in `.coverage` alongside `junit.xml`) and

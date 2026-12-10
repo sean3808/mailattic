@@ -57,7 +57,7 @@ A false positive costs a whole session: the agent works until it hits a decision
 
 The same comment that applies the label carries the dispatch brief — objective and scope, an explicit **不做** list, the acceptance check, and one line naming any part of the body that no longer holds. `#27` and `#58` are worked examples. This is a comment, not a template: what matters is that those four things are present, not that they sit under fixed headings. An issue filed already labelled has no such comment, and needs none — its body **is** the brief and answers to the same four gates (`#60` / `#61`).
 
-When writing a brief, check every acceptance criterion against its behavior rules for contradictions. If a contradiction is found at dispatch, follow the behavior section and record the conflict in an issue comment (`#67`).
+When writing a brief, check every acceptance criterion against the brief's **Desired behavior** rules for contradictions. If a contradiction is found at dispatch, follow the brief's **Desired behavior** rules and record the conflict in an issue comment (`#67`).
 
 Three things the brief is repeatedly better for having:
 
