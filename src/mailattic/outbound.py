@@ -2240,7 +2240,7 @@ def _submit_prepared_draft(
             record_warning = (
                 "SMTP accepted the mail; it WAS sent. Do NOT resend the draft. "
                 "The local archive record was not written; a later sync can import "
-                "it only if the copy reached the Sent folder. "
+                "it if either the Sent-folder copy or the Bcc-to-self copy arrived. "
                 f"Record error: {exc}"
             )
 
