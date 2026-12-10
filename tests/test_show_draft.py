@@ -75,7 +75,7 @@ def test_real_new_draft(
     assert "Cc: sales@client.test" in out
     assert "Subject: Quote" in out
     assert "quote.pdf (8 bytes)" in out
-    assert "| example | 250 |" in out
+    assert "| example | 250 |" in out.split("===== HTML part")[1]
     assert f"fingerprint: {draft_fingerprint(draft.read_bytes())}" in out
     assert "In-Reply-To:" not in out
     assert "\\x0d" not in out
@@ -114,7 +114,7 @@ def test_real_reply_draft(
     assert not (tmp_path / "outbound/markers").exists()
 
 
-def test_body_lone_cr_survives_mime_and_is_escaped(
+def test_body_lone_cr_is_escaped_in_plain_and_folded_in_html(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     raw = (
@@ -132,7 +132,77 @@ def test_body_lone_cr_survives_mime_and_is_escaped(
     assert _show(tmp_path) == 0
     out = capsys.readouterr().out
     assert "plain\\x0dinside" in out
-    assert "html\\x0dinside" in out
+    assert "html inside" in out
+    assert "\r" not in out
+
+
+def test_plain_body_escapes_controls_and_preserves_lines(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _save(
+        tmp_path,
+        b"Content-Type: text/plain; charset=utf-8\r\n"
+        b"Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+        b"line one=1B[8m\r\nline two=0C",
+    )
+    assert _show(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "line one\\x1b[8m\nline two" in out
+    assert "\\x0c" not in out
+
+
+def test_malformed_address_header_shows_escaped_raw_value(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _save(
+        tmp_path,
+        b"From: me@own.test\r\nTo: a@x.test; b@y.test\r\n"
+        b"Cc: cc@x.test\r\nBcc: bcc@x.test\r\n\r\nbody",
+    )
+    assert _show(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "To: a@x.test, <>\nTo raw: a@x.test; b@y.test\nCc:" in out
+    assert "From raw:" not in out
+    assert "Cc raw:" not in out
+    assert "Bcc raw:" not in out
+
+
+def test_malformed_raw_header_escapes_control_characters(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _save(tmp_path, b"To: a@x.test; b@y.test\x1b\r\n\tcontinued\r\n\r\nbody")
+    assert _show(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "To raw: a@x.test; b@y.test\\x1b\\x0d\\x0a\\x09continued" in out
+    assert "\x1b" not in out
+
+
+def test_inter_tag_lone_cr_does_not_become_table_content(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _save(
+        tmp_path,
+        b"Content-Type: text/html; charset=utf-8\r\n"
+        b"Content-Transfer-Encoding: quoted-printable\r\n\r\n"
+        b"<table><tr>=0D<td>a</td>=0D<td>b</td>=0D</tr></table>",
+    )
+    assert _show(tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "| a | b |" in out
+    assert "\\x0d" not in out
+
+
+def test_renderer_errors_are_not_reported_as_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _save(tmp_path, b"Content-Type: text/html\r\n\r\n<p>body</p>")
+
+    def fail_render(*args: object) -> None:
+        raise ValueError("renderer bug")
+
+    monkeypatch.setattr("mailattic.outbound_commands._HtmlText.feed", fail_render)
+    with pytest.raises(ValueError, match="renderer bug"):
+        _show(tmp_path)
 
 
 @pytest.mark.parametrize("tag_whitespace", [b"=0D", b"=0D=0A"])

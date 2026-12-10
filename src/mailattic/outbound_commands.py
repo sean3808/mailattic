@@ -1,5 +1,5 @@
-"""The ``bes`` outbound command family: draft-reply / send-draft / send-batch /
-list-drafts.
+"""The ``bes`` outbound command family: draft-reply / draft-new / show-draft /
+send-draft / send-batch / list-drafts.
 
 Owns the argparse declaration, the SMTP settings-file handling and its
 missing-file diagnostic (D-20260915-1), the review printing of a draft, the
@@ -67,7 +67,7 @@ def _missing_smtp_env_file_error(resolved_path: Path) -> str:
 
 
 def register_outbound_commands(subparsers: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
-    """Register draft-reply, draft-new, send-draft, send-batch and list-drafts."""
+    """Register draft-reply, draft-new, show-draft, list and send commands."""
     draft_reply_parser = subparsers.add_parser(
         "draft-reply",
         help="Generate an RFC5322 reply-all draft for a stored message.",
@@ -204,7 +204,16 @@ def register_outbound_commands(subparsers: argparse._SubParsersAction) -> None: 
     draft_new_parser.set_defaults(handler=_handle_draft_new)
 
     show_draft_parser = subparsers.add_parser(
-        "show-draft", help="Show a saved draft for review without sending it."
+        "show-draft",
+        help="Show a saved draft for review without sending it.",
+        description=(
+            "Show a saved draft's headers, attachments, inline images, plain "
+            "body, rendered HTML, remote images and fingerprint. A reply's "
+            "In-Reply-To appears after Subject. Header controls are escaped; "
+            "the plain body preserves line breaks and tabs and escapes other "
+            "controls. Read-only: does not send or open the database. "
+            "Exits 2 if the draft id is invalid or the draft cannot be read."
+        ),
     )
     show_draft_parser.add_argument("draft_id", help="Draft identifier.")
     show_draft_parser.add_argument(
@@ -564,7 +573,7 @@ def _handle_send_batch(args: argparse.Namespace) -> int:
     return 1 if any_failed else 0
 
 
-_BLOCK = {
+_HTML_BLOCK_TAGS = {
     "p",
     "div",
     "br",
@@ -580,11 +589,11 @@ _BLOCK = {
     "table",
     "hr",
 }
-_SKIP = {"style", "script", "head", "title"}
+_HTML_SKIPPED_TAGS = {"style", "script", "head", "title"}
 
 
 class _HtmlText(HTMLParser):
-    """Render HTML as reviewable text: blocks on lines, cells joined by `|`."""
+    """Render HTML as text; merged cells appear once, unlike bes's renderer."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -610,7 +619,7 @@ class _HtmlText(HTMLParser):
             self.lines.append(text)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in _SKIP:
+        if tag in _HTML_SKIPPED_TAGS:
             self.skip_depth += 1
             return
         if tag == "img":
@@ -621,11 +630,11 @@ class _HtmlText(HTMLParser):
         if tag == "tr":
             self._flush()
             self.cells = []
-        elif tag in {"td", "th"} or tag in _BLOCK:
+        elif tag in {"td", "th"} or tag in _HTML_BLOCK_TAGS:
             self._flush()
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in _SKIP:
+        if tag in _HTML_SKIPPED_TAGS:
             self.skip_depth = max(0, self.skip_depth - 1)
             return
         if tag in {"td", "th"}:
@@ -638,19 +647,19 @@ class _HtmlText(HTMLParser):
                 self.cells = None
                 if any(row):
                     self.lines.append("| " + " | ".join(row) + " |")
-        elif tag in _BLOCK:
+        elif tag in _HTML_BLOCK_TAGS:
             self._flush()
 
     def handle_data(self, data: str) -> None:
         if not self.skip_depth:
-            self.current.append(data.replace("\r\n", "\n").replace("\r", "\\x0d"))
+            self.current.append(data)
 
     def text(self) -> str:
         self._flush()
         return "\n".join(self.lines)
 
 
-def _shown(value: object, *, keep_lines: bool = False) -> str:
+def _escape_review_text(value: object, *, keep_lines: bool = False) -> str:
     """Escape mail-supplied controls for terminal display."""
     text = str(value)
     if not keep_lines:
@@ -662,18 +671,36 @@ def _shown(value: object, *, keep_lines: bool = False) -> str:
     )
 
 
+class _UnreadableDraft(ValueError):
+    """A draft cannot be parsed or its body cannot be decoded."""
+
+
+def _decode_draft_body(part: EmailMessage) -> str:
+    try:
+        return part.get_content()
+    except (LookupError, UnicodeError) as exc:
+        raise _UnreadableDraft(str(exc)) from exc
+
+
 def _review_draft(raw: bytes) -> str:
     """Render a saved draft for review."""
     msg = message_from_bytes(raw, policy=policy.default)
     if not isinstance(msg, EmailMessage):
-        raise ValueError("the file did not parse as an email message")
-    out = [
-        f"{name}: {_shown(msg.get(name, ''))}"
-        for name in ("From", "To", "Cc", "Bcc", "Subject")
-    ]
+        raise _UnreadableDraft("the file did not parse as an email message")
+    out = []
+    for name in ("From", "To", "Cc", "Bcc", "Subject"):
+        header = msg.get(name, "")
+        out.append(f"{name}: {_escape_review_text(header)}")
+        if name != "Subject" and getattr(header, "defects", ()):
+            raw_value = next(
+                value
+                for key, value in msg.raw_items()
+                if key.casefold() == name.lower()
+            )
+            out.append(f"{name} raw: {_escape_review_text(raw_value)}")
 
     if msg.get("In-Reply-To") is not None:
-        out.append(f"In-Reply-To: {_shown(msg['In-Reply-To'])}")
+        out.append(f"In-Reply-To: {_escape_review_text(msg['In-Reply-To'])}")
 
     attachments: list[str] = []
     inline: list[str] = []
@@ -684,9 +711,9 @@ def _review_draft(raw: bytes) -> str:
         size = len(part.get_payload(decode=True) or b"")
         name = part.get_filename() or part.get("Content-ID", "") or "(no name)"
         if part.get("Content-ID") and part.get_content_disposition() != "attachment":
-            inline.append(f"  - {_shown(name)} ({size} bytes)")
+            inline.append(f"  - {_escape_review_text(name)} ({size} bytes)")
         else:
-            attachments.append(f"  - {_shown(name)} ({size} bytes)")
+            attachments.append(f"  - {_escape_review_text(name)} ({size} bytes)")
     out.append(f"Attachments: {len(attachments) or 'none'}")
     out.extend(attachments)
     out.append(f"Inline images: {len(inline) or 'none'}")
@@ -697,7 +724,7 @@ def _review_draft(raw: bytes) -> str:
     out.append("")
     out.append("===== plain-text part =====")
     out.append(
-        _shown(plain.get_content(), keep_lines=True).rstrip()
+        _escape_review_text(_decode_draft_body(plain).rstrip(), keep_lines=True)
         if plain is not None
         else "(none)"
     )
@@ -707,15 +734,15 @@ def _review_draft(raw: bytes) -> str:
         out.append("(none)")
     else:
         parser = _HtmlText()
-        parser.feed(html.get_content())
-        out.append(_shown(parser.text(), keep_lines=True) or "(empty)")
+        parser.feed(_decode_draft_body(html))
+        out.append(_escape_review_text(parser.text(), keep_lines=True) or "(empty)")
         remote = [
             src for src in parser.images if src.startswith(("http://", "https://"))
         ]
         if remote:
             out.append("")
             out.append("Remote images (load when the recipient opens the mail):")
-            out.extend(f"  - {_shown(src)}" for src in remote)
+            out.extend(f"  - {_escape_review_text(src)}" for src in remote)
     out.append("")
     out.append(f"fingerprint: {draft_fingerprint(raw)}")
     return "\n".join(out)
@@ -737,7 +764,7 @@ def _handle_show_draft(args: argparse.Namespace) -> int:
         return 2
     try:
         text = _review_draft(raw)
-    except (LookupError, ValueError, UnicodeError) as exc:
+    except _UnreadableDraft as exc:
         print(f"show-draft: {path} cannot be read as a draft: {exc}", file=sys.stderr)
         return 2
     print(f"draft: {path}")
