@@ -1,3 +1,4 @@
+<!-- mattpocock-skills template: v1.3.2 -->
 # Triage Labels
 
 The label set below is the live, decided one — it is what `gh label list` actually returns for this repo. Use these strings verbatim; do not invent roles the tracker doesn't have.
@@ -56,6 +57,8 @@ A false positive costs a whole session: the agent works until it hits a decision
 **Gate 4 is checked when the label goes on, and nothing keeps checking it afterwards.** A readiness label is an assertion made at one moment; `blocked_by` keeps moving after that moment. Add a dependency to an issue that already carries `ready-for-agent` and the label goes on claiming the issue is dispatchable — nothing errors, nothing sweeps it. **So re-read `blocked_by` at dispatch time, not just at labelling time.** This is the same failure that retired `blocked`: a label asserting a mechanical state that no check maintains. Removing `blocked` removed one instance of it, not the shape — `ready-for-agent` carries the identical risk and is the one that actually costs a session when it is wrong.
 
 The same comment that applies the label carries the dispatch brief — objective and scope, an explicit **不做** list, the acceptance check, and one line naming any part of the body that no longer holds. `#27` and `#58` are worked examples. This is a comment, not a template: what matters is that those four things are present, not that they sit under fixed headings. An issue filed already labelled has no such comment, and needs none — its body **is** the brief and answers to the same four gates (`#60` / `#61`).
+
+When writing a brief, check every acceptance criterion against the brief's **Desired behavior** rules for contradictions. If a contradiction is found at dispatch, follow the brief's **Desired behavior** rules and record the conflict in an issue comment (`#67`).
 
 Three things the brief is repeatedly better for having:
 

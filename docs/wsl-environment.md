@@ -134,6 +134,8 @@ WSL `.venv` 是 May 25 設的；之後 `pyproject.toml` 加新 dependency（例�
 
 ## 已知陷阱（2026-10-23 自 lesson-lookup 搬入）
 
+- **`wsl -- bash -c '... pkill -f <pattern> ...'` 可能殺掉自己**：呼叫端的命令列本身含有 pattern，`pkill -f` 會命中它，exit 15 後的清理與複製都不會執行；若命令列其他地方仍含原字串，`[x]xx` 寫法也無效。把殺行程步驟寫進獨立 `.sh`，用 `wsl -- bash /path/script.sh` 執行；或用 `pgrep -f` 列 PID、排除 `$$` 後再 kill，並以 `pgrep -fc` 驗證剩餘數。若 pattern 不出現在呼叫端命令列（例如以 PID 殺），不適用。 `[mailattic 2026-11]`
+
 <!-- from lesson-lookup/wsl -->
 - **WSL `rsync` / 大量小檔寫入 `/mnt/<drive>` 會把 Windows 儲存控制器壓出 timeout/reset，整顆硬碟短暫消失**：I/O path（Linux → drvfs → NTFS → Intel RST/VMD → SATA）對 metadata-heavy 寫入開銷大，觸發 `iaStorVD` Event 129 reset + `disk` 51 + `Ntfs` 50/141（delayed write failure）；BIOS 一度看不到 SSD（需完整斷電恢復），chkdsk 卻顯示 NTFS 正常 = 控制器層 timeout 非 FS 損毀。修法：(1) WSL→Windows 大量搬遷一律 Windows-native `robocopy SRC DST /E /Z /R:2 /W:2 /MT:8`（不要激進值）；(2) WSL 來源先 `tar -czf` 打包成單一檔；(3) 開發目錄要嘛全 WSL ext4 要嘛全 Windows，不混合 heavy-write 跨邊界。判準：寫入端在 WSL + 目的地 `/mnt/<drive>` + >1 萬檔或 metadata-heavy → 禁 rsync。退場：同碟再現三組 Event signature → SSD 直接退場。 `[host-maintenance 2026-05; jean-wan-mail-platform 2026-05]`
 
@@ -141,7 +143,7 @@ WSL `.venv` 是 May 25 設的；之後 `pyproject.toml` 加新 dependency（例�
 - **production 跑 Docker container 用的 binary ≠ native WSL 也有**：container image 內 `apt-get install` 的工具（mbsync/isync 等）native distro 預設沒裝，直接跑報 exit 127。native 直跑的 script 要 pre-flight `command -v <bin>`；新 distro bootstrap doc 列清單。 `[jean-wan-mail-platform 2026-05]`
 
 <!-- from lesson-lookup/wsl -->
-- **Git Bash 呼叫 wsl.exe 傳 Linux 路徑要 `MSYS_NO_PATHCONV=1`**：MSYS 把 `/mnt/d/...` 自動轉成 Windows 路徑（前綴 Git 安裝目錄）→ wsl 內 bash 報 No such file。`MSYS_NO_PATHCONV=1 wsl -d <distro> -- bash /mnt/d/.../script.sh`。 `[jean-wan-mail-platform 2026-05]`
+- **Git Bash 呼叫 wsl.exe 傳 Linux 路徑要 `MSYS_NO_PATHCONV=1`**：MSYS 把 `/mnt/d/...` 自動轉成 Windows 路徑（前綴 Git 安裝目錄）→ wsl 內 bash 報 No such file。`MSYS_NO_PATHCONV=1 wsl -d <distro> -- bash /mnt/d/.../script.sh`。監看迴圈可能因此沉默到逾時，漏報已完成的工作。寫好監看後先用必定存在的檔案測一次能否觸發。 `[jean-wan-mail-platform 2026-05; mailattic 2026-11]`
 
 <!-- from lesson-lookup/wsl -->
 - **`.venv/lib64` 是 wsl 建的 NTFS reparse point，會被 Windows file lock 卡住刪不掉**：症狀：venv 半毀（剩 lib64 + pyvenv.cfg）、`uv sync` 噴 `存取被拒 (os error 5)`。修法：用 .NET API 拆 reparse point（`[System.IO.Directory]::Delete($path, $false)`，**不可** `Remove-Item -Recurse`——會嘗試遞迴進 target）再刪 .venv 重建（jean-wan 有現成 `scripts/rebuild-venv.ps1`，Claude Code Bash 可直接跑）。預防：同一 venv 別混用 wsl uv 與 Windows uv。 `[jean-wan-mail-platform 2026-05]`

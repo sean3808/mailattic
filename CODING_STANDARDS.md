@@ -142,6 +142,12 @@ Renamed test data still carried the product type, document kind, shipping lane, 
 
 _Source: `[mailattic-dev 2026-10]`._
 
+### E6 — Keep an existing assertion while moving its trigger off the bug being fixed
+
+An existing test may use the bug under repair as its trigger and go red when the bug is fixed; a comment such as "probed against the current decoder" is a clue. Move the trigger outside the fix's scope without changing the assertion, and add a separate test for the new behaviour. Before a dispatch requires existing assertions to remain unchanged, search test comments for such dependencies and flag the exception.
+
+_Source: `[mailattic-dev 2026-11]`._
+
 ---
 
 ## Maintenance

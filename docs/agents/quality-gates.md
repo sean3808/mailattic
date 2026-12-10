@@ -1,3 +1,4 @@
+<!-- mattpocock-skills template: v1.3.2 -->
 # Agent quality gates
 
 The mechanical checks an agent runs to substantiate a completion claim. Each
@@ -693,3 +694,7 @@ gh run download <run-id> -n test-measurement-reports -D .project-runtime/ci-metr
 
 Run this measurement locally only when CI is unavailable, to avoid loading the
 development workstation with a full instrumented suite run.
+
+In a manual dispatch used only to collect measurements, `hosted-full` also runs
+on that branch tree; a red there is not merge evidence (read
+`measure-test-metrics`). On a draft-check dispatch it still counts.
