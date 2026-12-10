@@ -12,12 +12,10 @@ Issues and specs for this repo live as GitHub issues in `sean3808/mailattic`. Us
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Make a sub-issue**: `gh issue create --parent <parent> ...` or `gh issue edit <parent> --add-sub-issue <child>` (gh 2.94+). On older versions, use `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` with the child's numeric database ID. If unavailable, put `Part of #<parent>` at the top of the child body.
 - **Blocking**: use native issue dependencies: `gh issue create --blocked-by <n>,<n> ...` or `gh issue edit <child> --add-blocked-by <blocker>` (gh 2.94+). On older versions, use `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`; get the numeric database ID with `gh api repos/<owner>/<repo>/issues/<n> --jq .id`, not the issue number or node ID. If unavailable, put `Blocked by: #<n>, #<n>` at the top of the child body. All blockers must be closed before starting.
-- **Count open blockers**: `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by`. Alternatively, `gh issue view <n> --json blockedBy --jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'` filters out closed blockers.
+- **Count open blockers**: `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by` counts open blockers only. Alternatively, `gh issue view <n> --json blockedBy --jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'` filters out closed blockers to give the same count.
 - **Close**: post the explanation with `gh issue comment <number> --body "..."`, including the role marker below, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` can drop the comment while exiting successfully.
 
-Infer the repo from `git remote -v` — `gh` does this automatically when run inside a clone.
-
-File issues only in `sean3808/mailattic`. Before the first `gh issue create` of a session, check `gh repo view --json nameWithOwner`; if the target differs, use `--repo sean3808/mailattic`. Never file in the upstream skills repo unless explicitly authorized by its owner.
+Infer the repo from `git remote -v` — `gh` does this automatically when run inside a clone. Before the first `gh issue create` of a session, check `gh repo view --json nameWithOwner`; file issues only in `sean3808/mailattic`, using `--repo sean3808/mailattic` if the inferred target differs. Never file in the upstream skills repo.
 
 ## What an issue is in this repo
 
@@ -66,7 +64,7 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Map**: a single issue labelled `wayfinder:map`, holding the Notes / Decisions-so-far / Fog body. `gh issue create --label wayfinder:map`.
 - **Child ticket**: link the issue to the map as a GitHub sub-issue using **Make a sub-issue** above. Where sub-issues aren't enabled, add the child to a task list in the map body and put `Part of #<map>` at the top of the child body. Labels: `wayfinder:<type>` (`research`/`prototype`/`grilling`/`task`). Once claimed, the ticket is assigned to the driving dev.
 - **Blocking**: use **Blocking** and **Count open blockers** above.
-- **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (`issue_dependencies_summary.blocked_by > 0`, or an open issue in the `Blocked by` line) or an assignee; first in map order wins.
+- **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (see **Count open blockers** above, or check for an open issue in the `Blocked by` line) or an assignee; first in map order wins.
 - **Claim**: `gh issue edit <n> --add-assignee @me` — the session's first write.
 - **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
 
