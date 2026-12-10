@@ -18,6 +18,7 @@ Uses the released global BES. Database defaults are resolved by BES.
 
 import argparse
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -72,8 +73,14 @@ def main() -> int:
         ]
         if args.database is not None:
             command.extend(["--database", args.database])
+        env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
         result = subprocess.run(
-            command, check=True, capture_output=True, text=True, encoding="utf-8"
+            command,
+            check=True,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
         )
         messages = json.loads(result.stdout)
         msgs = [messages] if args.no_thread else messages
