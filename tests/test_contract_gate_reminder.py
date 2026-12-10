@@ -20,6 +20,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 _HOOK = _REPO_ROOT / ".claude" / "hooks" / "contract_gate_reminder.py"
 
@@ -97,6 +99,16 @@ def test_agents_md_english_contract_heading_reminds(tmp_path):
     payload = _post_edit(
         str(tmp_path / "AGENTS.md"), new_string="edited Behaviour contracts"
     )
+    _assert_reminder(_run(payload, tmp_path))
+
+
+@pytest.mark.parametrize(
+    "term",
+    ["contract gate", "contract-unruled", "--contract-authorize", "contract-decision"],
+)
+def test_agents_md_closeout_gate_terms_remind(tmp_path, term):
+    """Gate 條文只寫 /closeout 的用詞、不含「契約」時，編輯也要響。"""
+    payload = _post_edit(str(tmp_path / "AGENTS.md"), new_string=f"edited {term}")
     _assert_reminder(_run(payload, tmp_path))
 
 

@@ -63,7 +63,7 @@ Three things the brief is repeatedly better for having:
 - **Name what will stop the agent, before it gets there.** `#62` names the exact test that rejects a hand-rolled `uv run pytest` inside a workflow. Cheaper than letting it be discovered.
 - **Name the output path.** "Write it up in `docs/`" makes the agent invent a filename nobody will find again.
 
-**The brief has a second reader.** The issue's body and every comment are the intent baseline for the semantic review that follows implementation (`/code-review`'s Spec axis, `/closeout`'s semantic-review cell, `/spec-reconcile`). The brief is therefore not only instructions to the implementer — it is also the standard the diff gets judged against.
+**The brief has a second reader.** The issue's body and every comment are the intent baseline for the review that follows implementation (`/code-review`'s Spec axis and `/closeout`'s contract gate). The brief is therefore not only instructions to the implementer — it is also the standard the diff gets judged against.
 
 That makes one test worth applying to **every 不做 entry**: could a third party settle this by reading only the diff? Gate 3 above already demands that of acceptance, but the 不做 list is where the two kinds of sentence actually mix, and nothing was holding it to the same bar. "Do not add a coverage flag" passes. "Wait until `#104` lands" and "do what Sean decided in the thread" do not — those govern the implementer's sequencing, and a reviewer handed them files findings against work no diff can contain.
 

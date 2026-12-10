@@ -2,7 +2,7 @@
 
 Checklist for the **Standards axis of code review** (`/mattpocock-skills:code-review` reads this file). Every rule comes from a defect that actually happened in this repo, with its source cited.
 
-**Mechanical rules live in `ruff.toml` and `.pre-commit-config.yaml` (plus `pyright` per `pyproject.toml`) and are not repeated here.** Behaviour contracts #1–#7 in `AGENTS.md` `## Behaviour contracts` are guarded by their anchor tests and the PR + `/spec-reconcile` gate; this file does not supersede that gate.
+**Mechanical rules live in `ruff.toml` and `.pre-commit-config.yaml` (plus `pyright` per `pyproject.toml`) and are not repeated here.** Behaviour contracts #1–#7 in `AGENTS.md` `## Behaviour contracts` are guarded by their anchor tests and `/closeout`'s contract gate; `/code-review`'s Spec axis checks intent. This file does not supersede that gate.
 
 **How to apply**: walk all sections, not only the rules that jump out. On a hit, cite the rule ID and the offending line.
 
