@@ -37,6 +37,16 @@ def _seconds(fn: Callable[[], object]) -> float:
     return time.perf_counter() - start
 
 
+def _round_ratio(
+    subject: Callable[[], object], baseline: Callable[[], object]
+) -> float:
+    best_subject = best_baseline = float("inf")
+    for _ in range(_REPEATS):
+        best_subject = min(best_subject, _seconds(subject))
+        best_baseline = min(best_baseline, _seconds(baseline))
+    return best_subject / max(best_baseline, 1e-9)
+
+
 def time_ratio(
     subject: Callable[[], object],
     baseline: Callable[[], object],
@@ -61,13 +71,8 @@ def time_ratio(
     try:
         best_ratio = float("inf")
         for _ in range(_ROUNDS):
-            best_subject = best_baseline = float("inf")
-            for _ in range(_REPEATS):
-                best_subject = min(best_subject, _seconds(subject))
-                best_baseline = min(best_baseline, _seconds(baseline))
-            ratio = best_subject / max(best_baseline, 1e-9)
-            best_ratio = min(best_ratio, ratio)
-            if ratio <= max_ratio:
+            best_ratio = min(best_ratio, _round_ratio(subject, baseline))
+            if best_ratio <= max_ratio:
                 break
     finally:
         if was_enabled:
