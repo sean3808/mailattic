@@ -14,7 +14,9 @@ import sys
 from pathlib import Path
 
 KEYWORDS = re.compile(
-    r"契約|anchor\s*test|reconcile|behaviou?r\s+contract", re.IGNORECASE
+    r"契約|anchor\s*test|reconcile|behaviou?r\s+contract"
+    r"|contract[\s-](?:gate|unruled|authorize|decision)",
+    re.IGNORECASE,
 )
 ANCHOR_TESTS = {
     "test_mcp_server.py",
