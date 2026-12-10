@@ -81,6 +81,8 @@ accept_green_lanes = ["gha-windows"]
 smoke = ["pwsh", "-NoProfile", "-File", "scripts/invoke-pytest.ps1", "-Route", "Quick"]
 full = ["pwsh", "-NoProfile", "-File", "scripts/invoke-pytest.ps1", "-Route", "Full"]
 undetermined_exit_codes = [17, 18]
+typecheck = ["uv", "run", "--locked", "--exact", "pyright"]
+smoke_subsumed_by_full = true
 
 [tool.pyright]
 include = [
