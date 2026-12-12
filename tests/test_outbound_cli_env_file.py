@@ -55,43 +55,55 @@ def test_env_var_wins_over_default_when_no_flag(tmp_path: Path) -> None:
 
 def test_empty_env_var_falls_to_default(tmp_path: Path, monkeypatch) -> None:
     config = tmp_path / "config.toml"
-    config.write_text('smtp_env_file = "configured.env"\n', encoding="utf-8")
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(tmp_path / 'configured.env'))}\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     with patch.dict(os.environ, {ENV_VAR_SMTP_ENV_FILE: ""}):
         resolved = resolve_smtp_env_file(None)
-    assert resolved == Path("configured.env")
+    assert resolved == tmp_path / "configured.env"
 
 
 def test_whitespace_only_env_var_falls_to_default(tmp_path: Path, monkeypatch) -> None:
     config = tmp_path / "config.toml"
-    config.write_text('smtp_env_file = "configured.env"\n', encoding="utf-8")
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(tmp_path / 'configured.env'))}\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     with patch.dict(os.environ, {ENV_VAR_SMTP_ENV_FILE: "   "}):
         resolved = resolve_smtp_env_file(None)
-    assert resolved == Path("configured.env")
+    assert resolved == tmp_path / "configured.env"
 
 
 def test_unset_env_var_falls_to_default(tmp_path: Path, monkeypatch) -> None:
     config = tmp_path / "config.toml"
-    config.write_text('smtp_env_file = "configured.env"\n', encoding="utf-8")
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(tmp_path / 'configured.env'))}\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     env = {k: v for k, v in os.environ.items() if k != ENV_VAR_SMTP_ENV_FILE}
     with patch.dict(os.environ, env, clear=True):
         resolved = resolve_smtp_env_file(None)
-    assert resolved == Path("configured.env")
+    assert resolved == tmp_path / "configured.env"
 
 
 def test_mail_server_env_path_is_never_read_for_smtp(
     tmp_path: Path, monkeypatch
 ) -> None:
     config = tmp_path / "config.toml"
-    config.write_text('smtp_env_file = "configured.env"\n', encoding="utf-8")
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(tmp_path / 'configured.env'))}\n",
+        encoding="utf-8",
+    )
     monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     env = {k: v for k, v in os.environ.items() if k != ENV_VAR_SMTP_ENV_FILE}
     env["MAIL_SERVER_ENV_PATH"] = str(tmp_path / "archive.env")
     with patch.dict(os.environ, env, clear=True):
         resolved = resolve_smtp_env_file(None)
-    assert resolved == Path("configured.env")
+    assert resolved == tmp_path / "configured.env"
 
 
 # PC-096 paired check (manually verified during implementation by reverting

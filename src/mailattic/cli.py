@@ -83,7 +83,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--database",
         type=Path,
         default=None,
-        help="SQLite database path to create or upgrade.",
+        help=(
+            "SQLite database path to create or upgrade "
+            "(default: MAILATTIC_DB, then config key database)."
+        ),
     )
     init_parser.set_defaults(handler=_handle_init_db)
 
@@ -414,7 +417,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--database",
         type=Path,
         default=None,
-        help="SQLite database path (used to resolve default attachment root).",
+        help=(
+            "SQLite database path (used to resolve default attachment root; "
+            "default: MAILATTIC_DB, then config key database)."
+        ),
     )
     db_verify_cas_parser.set_defaults(handler=_handle_db_verify_cas)
 
@@ -439,7 +445,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--database",
         type=Path,
         default=None,
-        help="SQLite database path (used to resolve default attachment root).",
+        help=(
+            "SQLite database path (used to resolve default attachment root; "
+            "default: MAILATTIC_DB, then config key database)."
+        ),
     )
     db_prune_cas_parser.add_argument(
         "--yes",

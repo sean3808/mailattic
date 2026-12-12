@@ -5,6 +5,7 @@ Priority: --database flag > MAILATTIC_DB env var > config key.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -38,29 +39,35 @@ def test_env_var_wins_over_absolute_default(tmp_path: Path) -> None:
 
 def test_empty_env_var_falls_to_absolute_default(tmp_path: Path, monkeypatch) -> None:
     config = tmp_path / "config.toml"
-    config.write_text('database = "configured.db"\n', encoding="utf-8")
+    config.write_text(
+        f"database = {json.dumps(str(tmp_path / 'configured.db'))}\n", encoding="utf-8"
+    )
     monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     with patch.dict(os.environ, {ENV_VAR_DB: ""}, clear=False):
         resolved = resolve_database_default()
-    assert resolved == Path("configured.db")
+    assert resolved == tmp_path / "configured.db"
 
 
 def test_whitespace_only_env_var_falls_to_absolute_default(
     tmp_path: Path, monkeypatch
 ) -> None:
     config = tmp_path / "config.toml"
-    config.write_text('database = "configured.db"\n', encoding="utf-8")
+    config.write_text(
+        f"database = {json.dumps(str(tmp_path / 'configured.db'))}\n", encoding="utf-8"
+    )
     monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     with patch.dict(os.environ, {ENV_VAR_DB: "   "}, clear=False):
         resolved = resolve_database_default()
-    assert resolved == Path("configured.db")
+    assert resolved == tmp_path / "configured.db"
 
 
 def test_unset_env_var_falls_to_absolute_default(tmp_path: Path, monkeypatch) -> None:
     config = tmp_path / "config.toml"
-    config.write_text('database = "configured.db"\n', encoding="utf-8")
+    config.write_text(
+        f"database = {json.dumps(str(tmp_path / 'configured.db'))}\n", encoding="utf-8"
+    )
     monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     env = {k: v for k, v in os.environ.items() if k != ENV_VAR_DB}
     with patch.dict(os.environ, env, clear=True):
         resolved = resolve_database_default()
-    assert resolved == Path("configured.db")
+    assert resolved == tmp_path / "configured.db"

@@ -220,7 +220,7 @@ def register_outbound_commands(subparsers: argparse._SubParsersAction) -> None: 
         default=None,
         help=(
             "Database path used to locate drafts; defaults to MAILATTIC_DB, "
-            "then the built-in path."
+            "then config key database."
         ),
     )
     show_draft_parser.set_defaults(handler=_handle_show_draft)
@@ -287,7 +287,10 @@ def register_outbound_commands(subparsers: argparse._SubParsersAction) -> None: 
         "--database",
         type=Path,
         default=None,
-        help="SQLite database path (used to locate the outbound/drafts/ directory).",
+        help=(
+            "SQLite database path (used to locate the outbound/drafts/ directory; "
+            "default: MAILATTIC_DB, then config key database)."
+        ),
     )
     list_drafts_parser.add_argument(
         "--json",

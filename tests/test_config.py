@@ -8,7 +8,8 @@ import re
 import pytest
 
 from mailattic.cli import build_parser, main
-from mailattic.config import ConfigError, path_for
+from mailattic.config import ConfigError, config_path, path_for
+from mailattic.mcp_server import build_parser as build_mcp_parser
 from mailattic.outbound import resolve_smtp_env_file
 from mailattic.storage import initialize_database, resolve_database_default
 
@@ -58,6 +59,53 @@ def test_invalid_config_reports_key_and_path(content, tmp_path, monkeypatch):
     assert "database" in str(exc.value)
 
 
+@pytest.mark.parametrize(
+    "key",
+    [
+        "database",
+        "imap_env_file",
+        "smtp_env_file",
+        "maildir_root",
+        "log_dir",
+        "mail_server_env_file",
+    ],
+)
+def test_relative_config_value_rejected_in_any_cwd(key, tmp_path, monkeypatch):
+    config = tmp_path / "config.toml"
+    config.write_text(f"{key} = 'relative/path'\n", encoding="utf-8")
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
+    for dirname in ("first", "second"):
+        cwd = tmp_path / dirname
+        cwd.mkdir()
+        monkeypatch.chdir(cwd)
+        with pytest.raises(ConfigError) as exc:
+            path_for(key)
+        assert str(config) in str(exc.value)
+        assert key in str(exc.value)
+        assert "absolute" in str(exc.value)
+
+
+@pytest.mark.parametrize("appdata", [None, "", "   "])
+@pytest.mark.parametrize("override", [None, "", "   "])
+def test_missing_appdata_and_override_raise_config_error(
+    appdata, override, monkeypatch
+):
+    if override is None:
+        monkeypatch.delenv("MAILATTIC_CONFIG", raising=False)
+    else:
+        monkeypatch.setenv("MAILATTIC_CONFIG", override)
+    if appdata is None:
+        monkeypatch.delenv("APPDATA", raising=False)
+    else:
+        monkeypatch.setenv("APPDATA", appdata)
+    with pytest.raises(ConfigError, match="APPDATA"):
+        config_path()
+    with pytest.raises(ConfigError) as exc:
+        path_for("database")
+    assert "APPDATA" in str(exc.value)
+    assert "database" in str(exc.value)
+
+
 @pytest.mark.parametrize("present", [False, True])
 def test_cli_missing_config_or_key_reports_path_and_key(
     present, tmp_path, monkeypatch, capsys
@@ -101,6 +149,27 @@ def test_all_help_has_no_machine_paths():
         help_text = parser.format_help()
         assert not re.search(r"[A-Za-z]:\\", help_text)
         assert "IT_Projects" not in help_text
+
+
+def test_all_database_help_describes_config_without_paths():
+    def visit(parser):
+        yield parser
+        for action in parser._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                for child in action.choices.values():
+                    yield from visit(child)
+
+    checked = 0
+    for parser in (*visit(build_parser()), build_mcp_parser()):
+        if not any("--database" in action.option_strings for action in parser._actions):
+            continue
+        help_text = " ".join(parser.format_help().split())
+        assert "MAILATTIC_DB" in help_text
+        assert "config key database" in help_text
+        assert not re.search(r"[A-Za-z]:\\", help_text)
+        assert "IT_Projects" not in help_text
+        checked += 1
+    assert checked > 0
 
 
 def test_imports_need_no_config(monkeypatch, tmp_path):

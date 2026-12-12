@@ -15,11 +15,20 @@ def config_path() -> Path:
     override = os.environ.get("MAILATTIC_CONFIG", "")
     if override.strip():
         return Path(override).expanduser()
-    return Path(os.environ.get("APPDATA", "")) / "mailattic" / "config.toml"
+    appdata = os.environ.get("APPDATA", "")
+    if not appdata.strip():
+        raise ConfigError(
+            "Cannot locate %APPDATA%\\mailattic\\config.toml: "
+            "APPDATA is unset or blank and MAILATTIC_CONFIG is unset"
+        )
+    return Path(appdata) / "mailattic" / "config.toml"
 
 
 def path_for(key: str) -> Path:
-    path = config_path()
+    try:
+        path = config_path()
+    except ConfigError as exc:
+        raise ConfigError(f"{exc}; required key {key}") from exc
     try:
         with path.open("rb") as stream:
             config = tomllib.load(stream)
@@ -32,4 +41,7 @@ def path_for(key: str) -> Path:
         raise ConfigError(
             f"Config {path}: required key {key} must be a non-empty string"
         )
-    return Path(value).expanduser()
+    resolved = Path(value).expanduser()
+    if not resolved.is_absolute():
+        raise ConfigError(f"Config {path}: key {key} must be an absolute path")
+    return resolved
