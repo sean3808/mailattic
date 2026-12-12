@@ -71,14 +71,19 @@ def test_many_refusals_stay_within_budget_as_a_partial_success(
 
 
 def test_worst_case_receipt_with_long_close_warning_fits(ctx: Ctx) -> None:
-    with patch(
-        "mailattic.outbound._smtp_submit",
-        return_value=(
-            [
-                {"address": a, "code": c, "reason": r.decode()}
-                for a, (c, r) in _refusals(5000).items()
-            ],
-            "q" * 3_000,
+    with (
+        patch(
+            "mailattic.outbound._smtp_submit",
+            return_value=(
+                [
+                    {"address": a, "code": c, "reason": r.decode()}
+                    for a, (c, r) in _refusals(5000).items()
+                ],
+                "q" * 3_000,
+            ),
+        ),
+        patch(
+            "mailattic.outbound.persist_message", side_effect=RuntimeError("x" * 3000)
         ),
     ):
         res = _send(ctx)
@@ -88,7 +93,23 @@ def test_worst_case_receipt_with_long_close_warning_fits(ctx: Ctx) -> None:
     sc = res.structured_content
     assert sc is not None
     assert sc["status"] == "partial"
+    assert sc["response_truncated"] is True
+    assert "[truncated]" in sc["close_warning"]
+    assert "[truncated]" in sc["record_warning"]
     assert "Do NOT resend" in sc["close_warning"]
+    assert "Do NOT resend" in sc["record_warning"]
+
+
+def test_record_failure_returns_success_warning(ctx: Ctx) -> None:
+    ctx.smtp.sendmail.return_value = {}
+    with patch(
+        "mailattic.outbound.persist_message",
+        side_effect=RuntimeError("database is locked"),
+    ):
+        res = _send(ctx)
+    assert not res.is_error
+    assert res.structured_content["status"] == "sent"
+    assert "database is locked" in res.structured_content["record_warning"]
 
 
 def _expected(payload: dict[str, object], ctx: Ctx) -> tuple[str, object]:

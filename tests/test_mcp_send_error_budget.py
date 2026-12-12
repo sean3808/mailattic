@@ -196,20 +196,23 @@ def post_submit_failure(c: Ctx):
     _long_ids(c)
     c.smtp.sendmail.return_value = {}
 
-    def boom(*_a, **_k):
-        raise RuntimeError(LONG)
-
-    c.monkeypatch.setattr("mailattic.outbound.persist_message", boom)
+    _fail_sent_marker(c)
 
 
 def post_submit_failure_with_refusals(c: Ctx):
     _long_ids(c)
     c.smtp.sendmail.return_value = {LONG_ADDR: (550, LONG.encode())}
 
-    def boom(*_a, **_k):
-        raise RuntimeError(LONG)
+    _fail_sent_marker(c)
 
-    c.monkeypatch.setattr("mailattic.outbound.persist_message", boom)
+
+def _fail_sent_marker(c: Ctx):
+    def write_marker(database_path, message_id, draft_id, status, *args):
+        if status == "sent":
+            raise RuntimeError(LONG)
+        return _write_marker(database_path, message_id, draft_id, status, *args)
+
+    c.monkeypatch.setattr("mailattic.outbound._write_marker", write_marker)
 
 
 def already_sent_marker(c: Ctx):

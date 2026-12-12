@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import smtplib
+import sqlite3
 from email.message import EmailMessage
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -495,37 +496,263 @@ def test_send_batch_appends_each_draft_independently(
 
 
 # ---------------------------------------------------------------------------
-# The send marker / _PostSubmitError contract is unchanged: append only
-# happens after finalization, so a persist/marker finalization failure must
-# never reach the append step.
+# Marker failure stops finalization; archive failure still allows APPEND.
 # ---------------------------------------------------------------------------
 
 
-def test_persist_failure_never_reaches_append(
+def test_post_submit_db_failure_records_sent_and_still_appends(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db_path = initialize_database(tmp_path / "test.db")
-    message_id = "<persist-fail-no-append@mailattic.test>"
+    message_id = "<persist-fail@mailattic.test>"
     _write_draft(tmp_path, "draft-persist-fail", message_id)
     _patch_smtp(monkeypatch)
     _auto_authorize(monkeypatch)
     _patch_imap_client(monkeypatch)
 
-    monkeypatch.setattr(
-        "mailattic.outbound.persist_message",
-        MagicMock(side_effect=RuntimeError("db boom")),
+    def fail_persist(*args, **kwargs):
+        assert _read_marker_status(db_path, message_id) == "sent"
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(outbound_module, "persist_message", fail_persist)
+
+    result = send_draft(
+        "draft-persist-fail", db_path, _smtp_config(), env=_MATCHING_IMAP_ENV
     )
+    assert "database is locked" in result["record_warning"]
+    assert "Do NOT resend" in result["record_warning"]
+    assert len(_FakeImapClient.instances) == 1
+    assert len(_FakeImapClient.instances[0].append_calls) == 1
+    assert _read_marker_status(db_path, message_id) == "sent"
 
-    from mailattic.outbound import _PostSubmitError
 
-    with pytest.raises(_PostSubmitError):
-        send_draft(
-            "draft-persist-fail", db_path, _smtp_config(), env=_MATCHING_IMAP_ENV
+def test_interrupt_during_finalization_still_appends_and_reraises(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    db_path = initialize_database(tmp_path / "test.db")
+    message_id = "<interrupt@mailattic.test>"
+    draft_id = "draft-interrupt"
+    _write_draft(tmp_path, draft_id, message_id)
+    _patch_smtp(monkeypatch)
+    _auto_authorize(monkeypatch)
+    _patch_imap_client(monkeypatch)
+    interrupt = KeyboardInterrupt()
+    original_connect = outbound_module.connect_database
+
+    def interrupt_finalization(*args, **kwargs):
+        if kwargs:
+            return original_connect(*args, **kwargs)
+        raise interrupt
+
+    monkeypatch.setattr(outbound_module, "connect_database", interrupt_finalization)
+
+    with pytest.raises(KeyboardInterrupt) as raised:
+        send_draft(draft_id, db_path, _smtp_config(), env=_MATCHING_IMAP_ENV)
+
+    assert raised.value is interrupt
+    assert _read_marker_status(db_path, message_id) == "sent"
+    assert len(_FakeImapClient.instances) == 1
+    assert len(_FakeImapClient.instances[0].append_calls) == 1
+    warning = capsys.readouterr().err
+    assert "Do NOT resend" in warning
+    assert draft_id in warning
+    assert message_id in warning
+
+
+def test_sent_marker_failure_keeps_sending_and_skips_append(tmp_path, monkeypatch):
+    db_path = initialize_database(tmp_path / "test.db")
+    message_id = "<marker-fail@mailattic.test>"
+    _write_draft(tmp_path, "marker-fail", message_id)
+    _patch_smtp(monkeypatch)
+    _auto_authorize(monkeypatch)
+    _patch_imap_client(monkeypatch)
+    real_write = outbound_module._write_marker
+
+    def fail_sent(database, mid, draft, status, *args):
+        if status == "sent":
+            raise OSError("marker failed")
+        return real_write(database, mid, draft, status, *args)
+
+    monkeypatch.setattr(outbound_module, "_write_marker", fail_sent)
+    persist = MagicMock()
+    monkeypatch.setattr(outbound_module, "persist_message", persist)
+    with pytest.raises(outbound_module._PostSubmitError, match="marker failed"):
+        send_draft("marker-fail", db_path, _smtp_config(), env=_MATCHING_IMAP_ENV)
+    assert _read_marker_status(db_path, message_id) == "sending"
+    persist.assert_not_called()
+    assert _FakeImapClient.instances == []
+
+
+def test_finalization_timeout_survives_persist_and_commit(tmp_path, monkeypatch):
+    db_path = initialize_database(tmp_path / "test.db")
+    _write_draft(tmp_path, "timeout", "<timeout@mailattic.test>")
+    _patch_smtp(monkeypatch)
+    _auto_authorize(monkeypatch)
+    _patch_imap_client(monkeypatch)
+    real_connect = outbound_module.connect_database
+    real_persist = outbound_module.persist_message
+    observed = []
+
+    class ConnectionProxy:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def commit(self):
+            timeout = self.connection.execute("PRAGMA busy_timeout").fetchone()[0]
+            observed.append(timeout)
+            self.connection.commit()
+
+    def connect(*args, **kwargs):
+        return ConnectionProxy(real_connect(*args, **kwargs))
+
+    def persist(connection, message):
+        observed.append(connection.execute("PRAGMA busy_timeout").fetchone()[0])
+        result = real_persist(connection, message)
+        observed.append(connection.execute("PRAGMA busy_timeout").fetchone()[0])
+        return result
+
+    monkeypatch.setattr(outbound_module, "connect_database", connect)
+    monkeypatch.setattr(outbound_module, "persist_message", persist)
+    send_draft("timeout", db_path, _smtp_config(), env=_MATCHING_IMAP_ENV)
+    assert observed == [30000, 30000, 30000]
+
+
+@pytest.mark.parametrize("stage", ["connect", "normalize", "commit", "close"])
+def test_finalization_failure_still_appends(tmp_path, monkeypatch, stage):
+    db_path = initialize_database(tmp_path / "test.db")
+    message_id = "<finalize-fail@mailattic.test>"
+    _write_draft(tmp_path, "finalize-fail", message_id)
+    _patch_smtp(monkeypatch)
+    _auto_authorize(monkeypatch)
+    _patch_imap_client(monkeypatch)
+    real_connect = outbound_module.connect_database
+
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError(f"{stage} failed")
+
+    class ConnectionProxy:
+        def __init__(self, connection):
+            self.connection = connection
+
+        def __getattr__(self, name):
+            return getattr(self.connection, name)
+
+        def commit(self):
+            if stage == "commit":
+                fail()
+            self.connection.commit()
+
+        def close(self):
+            self.connection.close()
+            if stage == "close":
+                fail()
+
+    if stage == "connect":
+        monkeypatch.setattr(outbound_module, "connect_database", fail)
+    elif stage == "normalize":
+        monkeypatch.setattr(outbound_module, "_normalized_from_draft", fail)
+    else:
+        monkeypatch.setattr(
+            outbound_module,
+            "connect_database",
+            lambda *args, **kwargs: ConnectionProxy(real_connect(*args, **kwargs)),
         )
 
-    assert _FakeImapClient.instances == []
-    assert _read_marker_status(db_path, message_id) == "sending"
+    result = send_draft(
+        "finalize-fail", db_path, _smtp_config(), env=_MATCHING_IMAP_ENV
+    )
+    if stage == "close":
+        assert "record_warning" not in result
+    else:
+        assert f"{stage} failed" in result["record_warning"]
+    assert _read_marker_status(db_path, message_id) == "sent"
+    assert len(_FakeImapClient.instances) == 1
+    assert len(_FakeImapClient.instances[0].append_calls) == 1
+
+
+def test_cli_record_failure_reports_sent_and_list_hides_draft(
+    tmp_path, monkeypatch, capsys
+):
+    from mailattic import cli, outbound_commands
+
+    db_path = initialize_database(tmp_path / "test.db")
+    draft = _write_draft(tmp_path, "cli-record", "<cli-record@mailattic.test>")
+    _patch_smtp(monkeypatch)
+    _patch_imap_client(monkeypatch)
+    monkeypatch.setattr(
+        outbound_commands,
+        "_load_smtp_env",
+        lambda _: (_smtp_config(), _MATCHING_IMAP_ENV),
+    )
+    monkeypatch.setattr(
+        outbound_module,
+        "persist_message",
+        MagicMock(side_effect=sqlite3.OperationalError("database is locked")),
+    )
+    fingerprint = outbound_module.draft_fingerprint(draft.read_bytes())
+    assert (
+        cli.main(
+            [
+                "send-draft",
+                "cli-record",
+                "--database",
+                str(db_path),
+                "--fingerprint",
+                fingerprint,
+            ]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "Sent:" in captured.out
+    assert "database is locked" in captured.err
+    assert (
+        "Record warning: draft_id=cli-record message_id=<cli-record@mailattic.test>:"
+        in captured.err
+    )
+    assert cli.main(["list-drafts", "--database", str(db_path), "--json"]) == 0
+    assert all(
+        item["draft_id"] != "cli-record" for item in json.loads(capsys.readouterr().out)
+    )
+
+
+def test_cli_batch_record_failure_prints_warning(tmp_path, monkeypatch, capsys):
+    from mailattic import cli, outbound_commands
+
+    db_path = initialize_database(tmp_path / "test.db")
+    draft = _write_draft(tmp_path, "batch-record", "<batch-record@mailattic.test>")
+    _patch_smtp(monkeypatch)
+    _patch_imap_client(monkeypatch)
+    monkeypatch.setattr(
+        outbound_commands,
+        "_load_smtp_env",
+        lambda _: (_smtp_config(), _MATCHING_IMAP_ENV),
+    )
+    monkeypatch.setattr(
+        outbound_module,
+        "persist_message",
+        MagicMock(side_effect=sqlite3.OperationalError("database is locked")),
+    )
+    fingerprint = outbound_module.draft_fingerprint(draft.read_bytes())
+    assert (
+        cli.main(
+            ["send-batch", f"batch-record={fingerprint}", "--database", str(db_path)]
+        )
+        == 0
+    )
+    captured = capsys.readouterr()
+    assert "Sent:" in captured.out
+    assert "database is locked" in captured.err
+    assert (
+        "Record warning: draft_id=batch-record "
+        "message_id=<batch-record@mailattic.test>:" in captured.err
+    )
 
 
 # ---------------------------------------------------------------------------

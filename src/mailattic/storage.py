@@ -162,9 +162,8 @@ def persist_message(
     message: NormalizedMessage,
 ) -> PersistResult:
     # Design: atomicity for the thread_key merge + insert is provided by the
-    # caller's SAVEPOINT (ingest.py._persist_extraction_results).  We only set
-    # busy_timeout here; no nested transaction management in this function.
-    connection.execute("PRAGMA busy_timeout = 5000;")
+    # caller's SAVEPOINT (ingest.py._persist_extraction_results). The caller
+    # owns the connection timeout and transaction management.
 
     stored_id = find_existing_message_id(connection, message)
     if stored_id is not None:

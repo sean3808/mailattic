@@ -475,6 +475,15 @@ def _format_partial_refusal(result: Mapping[str, Any]) -> str:
     return f"{result['warning']}\n  Refused: {refused}"
 
 
+def _print_record_warning(result: Mapping[str, Any]) -> None:
+    if result.get("record_warning"):
+        print(
+            f"Record warning: draft_id={result['draft_id']} "
+            f"message_id={result['message_id']}: {result['record_warning']}",
+            file=sys.stderr,
+        )
+
+
 def _handle_send_draft(args: argparse.Namespace) -> int:
     loaded = _load_smtp_env(args.env_file)
     if isinstance(loaded, int):
@@ -489,6 +498,7 @@ def _handle_send_draft(args: argparse.Namespace) -> int:
             env=env,
             fingerprint=args.fingerprint,
         )
+        _print_record_warning(result)
         if result.get("refused"):
             print(f"Partially sent: message_id={result['message_id']}")
             print(_format_partial_refusal(result), file=sys.stderr)
@@ -544,6 +554,7 @@ def _handle_send_batch(args: argparse.Namespace) -> int:
     for result in results:
         draft_id = result["draft_id"]
         outcome = result["outcome"]
+        _print_record_warning(result)
         message_id_suffix = (
             f" message_id={message_id}"
             if (message_id := result.get("message_id"))

@@ -258,7 +258,9 @@ _MAIL_SEND_DESCRIPTION = (
     "and explicitly confirmed to send. status='partial' means SMTP refused some "
     "recipients (see refused: address/code/reason): the message WAS sent to the "
     "accepted ones, so never call mail_send again for the same draft; create a "
-    "new draft for the refused recipients only. An error does not always mean the "
+    "new draft for the refused recipients only. record_warning means the mail was "
+    "sent but its local archive record failed; do not resend. "
+    "An error does not always mean the "
     "mail was not sent: when it says the outcome is unknown or that the mail may "
     "already be delivered, verify delivery status before sending again; never "
     "re-draft and resend on your own."
@@ -1634,12 +1636,13 @@ def _shortened_send_receipt(
     """
     out = dict(payload)
     out["response_truncated"] = True
-    close_warning = out.get("close_warning")
-    if isinstance(close_warning, str) and len(close_warning) > _SEND_RECEIPT_CLOSE_CAP:
-        out["close_warning"] = (
-            f"{close_warning[:_SEND_RECEIPT_CLOSE_CAP]}... [truncated] "
-            "The mail WAS sent. Do NOT resend the draft."
-        )
+    for key in ("close_warning", "record_warning"):
+        warning = out.get(key)
+        if isinstance(warning, str) and len(warning) > _SEND_RECEIPT_CLOSE_CAP:
+            out[key] = (
+                f"{warning[:_SEND_RECEIPT_CLOSE_CAP]}... [truncated] "
+                "The mail WAS sent. Do NOT resend the draft."
+            )
     accepted = payload.get("accepted")
     refused = payload.get("refused")
     if isinstance(accepted, list) and isinstance(refused, list):
@@ -2751,6 +2754,8 @@ def create_server(
         if result.get("close_warning"):
             # #230: DATA accepted, only the closing QUIT failed -- still sent.
             payload["close_warning"] = result["close_warning"]
+        if result.get("record_warning"):
+            payload["record_warning"] = result["record_warning"]
         if result.get("refused"):
             # #224: SMTP refused some RCPTs -- the message WAS sent to the rest.
             payload.update(
