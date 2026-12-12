@@ -2785,7 +2785,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--database",
         type=Path,
         default=None,
-        help="Optional SQLite database path override.",
+        help=(
+            "Optional SQLite database path override "
+            "(default: MAILATTIC_DB, then config key database)."
+        ),
     )
     return parser
 

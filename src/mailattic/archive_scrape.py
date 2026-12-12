@@ -26,12 +26,10 @@ from requests.adapters import HTTPAdapter
 from urllib3.exceptions import InsecureRequestWarning
 from urllib3.poolmanager import PoolManager
 
+from .config import path_for
 from .imap_sync import _build_legacy_ssl_context
 from .models import MailboxParticipant, NormalizedAttachment, NormalizedMessage
 from .storage import connect_database, initialize_database, persist_message
-
-CREDENTIALS_ENV_PATH: Path = Path(r"C:\IT_Projects\mail-server\.env")
-"""mail server 的憑證檔（見 design.md Decision 9）。"""
 
 CREDENTIALS_ENV_VAR: str = "MAIL_SERVER_ENV_PATH"
 """環境變數名：WSL 部署時注入 credentials 檔路徑。
@@ -122,12 +120,12 @@ def _default_credentials_env_path() -> Path:
     -------
     Path
         若 ``MAIL_SERVER_ENV_PATH`` 已設定且非空字串，回傳 ``Path(override)``；
-        否則（未設定或空字串）回傳 hardcoded 預設 ``CREDENTIALS_ENV_PATH``。
+        否則讀取 config 的 ``mail_server_env_file``。
     """
     override = os.environ.get(CREDENTIALS_ENV_VAR)
-    if override:
+    if override and override.strip():
         return Path(override)
-    return CREDENTIALS_ENV_PATH
+    return path_for("mail_server_env_file")
 
 
 # ---------------------------------------------------------------------------
@@ -143,7 +141,7 @@ def load_credentials(env_path: Path | None = None) -> MlsCredentials:
     env_path:
         `.env` 路徑。``None`` 時使用 :func:`_default_credentials_env_path`
         解析（優先讀 ``MAIL_SERVER_ENV_PATH`` 環境變數，fallback 到
-        hardcoded ``CREDENTIALS_ENV_PATH``）。
+        config 的 ``mail_server_env_file``）。
 
     Raises
     ------

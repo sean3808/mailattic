@@ -54,6 +54,7 @@ from pathlib import Path
 from typing import Any
 
 from .attachment_store import resolve_store_root, write_attachment
+from .config import path_for
 from .datetime_bounds import TAIPEI
 from .identity import extract_address, list_self_addresses
 from .imap_native import NativeImapClient
@@ -90,7 +91,6 @@ __all__ = [
     "reply_font_style",
     "resolve_attachment_mime_type",
     "resolve_smtp_env_file",
-    "DEFAULT_SMTP_ENV_FILE",
     "ENV_VAR_SMTP_ENV_FILE",
     "assemble_draft_reply",
     "DraftError",
@@ -104,12 +104,6 @@ __all__ = [
     "send_batch",
 ]
 
-# Default SMTP settings file (issue #199): same absolute path as
-# imap_sync.DEFAULT_ENV_FILE -- this single-mailbox account keeps IMAP and
-# SMTP credentials in one .env file at the repo root. cwd of the caller must
-# not affect resolution, so this is a fixed absolute literal, not a relative
-# path (mirrors storage.DEFAULT_DB_NAME).
-DEFAULT_SMTP_ENV_FILE = r"C:\IT_Projects\mailattic\.env.sean3808"
 ENV_VAR_SMTP_ENV_FILE = "MAILATTIC_SMTP_ENV_FILE"
 # Match the contention allowance in db_maintenance._BUSY_TIMEOUT_MS.
 _FINALIZATION_BUSY_TIMEOUT_MS = 30_000
@@ -120,14 +114,14 @@ def resolve_smtp_env_file(explicit_path: str | Path | None = None) -> Path:
 
     Mirrors :func:`storage.resolve_database_default`: an explicit path wins,
     then the ``MAILATTIC_SMTP_ENV_FILE`` environment variable (empty or
-    whitespace-only treated as unset), then the built-in absolute default.
+    whitespace-only treated as unset), then the config's ``smtp_env_file``.
     """
     if explicit_path is not None:
         return Path(explicit_path)
     env_val = os.environ.get(ENV_VAR_SMTP_ENV_FILE, "")
     if env_val.strip():
         return Path(env_val)
-    return Path(DEFAULT_SMTP_ENV_FILE)
+    return path_for("smtp_env_file")
 
 
 def draft_fingerprint(draft_bytes: bytes) -> str:

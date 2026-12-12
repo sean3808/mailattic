@@ -10,7 +10,7 @@ Read the draft back from its final `.eml`, not from the body file you wrote: `dr
 bes show-draft <draft_id>
 ```
 
-(It locates the draft using `--database <path>`, then `MAILATTIC_DB`, then the built-in default.)
+(It locates the draft using `--database <path>`, then `MAILATTIC_DB`, then `database` in `%APPDATA%\mailattic\config.toml` or `MAILATTIC_CONFIG`.)
 
 Show Sean, in one message, then stop and wait:
 

@@ -16,6 +16,7 @@ config resolution.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 from unittest.mock import patch
@@ -24,7 +25,6 @@ import pytest
 
 from mailattic.cli import build_parser, main
 from mailattic.outbound import (
-    DEFAULT_SMTP_ENV_FILE,
     ENV_VAR_SMTP_ENV_FILE,
     resolve_smtp_env_file,
 )
@@ -53,40 +53,57 @@ def test_env_var_wins_over_default_when_no_flag(tmp_path: Path) -> None:
     assert resolved == env_path
 
 
-def test_empty_env_var_falls_to_default() -> None:
+def test_empty_env_var_falls_to_default(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(tmp_path / 'configured.env'))}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     with patch.dict(os.environ, {ENV_VAR_SMTP_ENV_FILE: ""}):
         resolved = resolve_smtp_env_file(None)
-    assert resolved == Path(DEFAULT_SMTP_ENV_FILE)
+    assert resolved == tmp_path / "configured.env"
 
 
-def test_whitespace_only_env_var_falls_to_default() -> None:
+def test_whitespace_only_env_var_falls_to_default(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(tmp_path / 'configured.env'))}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     with patch.dict(os.environ, {ENV_VAR_SMTP_ENV_FILE: "   "}):
         resolved = resolve_smtp_env_file(None)
-    assert resolved == Path(DEFAULT_SMTP_ENV_FILE)
+    assert resolved == tmp_path / "configured.env"
 
 
-def test_unset_env_var_falls_to_default() -> None:
+def test_unset_env_var_falls_to_default(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(tmp_path / 'configured.env'))}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     env = {k: v for k, v in os.environ.items() if k != ENV_VAR_SMTP_ENV_FILE}
     with patch.dict(os.environ, env, clear=True):
         resolved = resolve_smtp_env_file(None)
-    assert resolved == Path(DEFAULT_SMTP_ENV_FILE)
+    assert resolved == tmp_path / "configured.env"
 
 
-def test_production_default_points_at_repo_root_env_file() -> None:
-    """String/Path comparison only -- must never read the real file's contents."""
-    assert Path(DEFAULT_SMTP_ENV_FILE) == Path(
-        r"C:\IT_Projects\mailattic\.env.sean3808"
+def test_mail_server_env_path_is_never_read_for_smtp(
+    tmp_path: Path, monkeypatch
+) -> None:
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(tmp_path / 'configured.env'))}\n",
+        encoding="utf-8",
     )
-
-
-def test_mail_server_env_path_is_never_read_for_smtp(tmp_path: Path) -> None:
-    """#113: MAIL_SERVER_ENV_PATH (archive-scrape credentials) must never
-    become the SMTP settings source."""
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     env = {k: v for k, v in os.environ.items() if k != ENV_VAR_SMTP_ENV_FILE}
     env["MAIL_SERVER_ENV_PATH"] = str(tmp_path / "archive.env")
     with patch.dict(os.environ, env, clear=True):
         resolved = resolve_smtp_env_file(None)
-    assert resolved == Path(DEFAULT_SMTP_ENV_FILE)
+    assert resolved == tmp_path / "configured.env"
 
 
 # PC-096 paired check (manually verified during implementation by reverting
@@ -149,7 +166,7 @@ def test_missing_resolved_env_file_exits_before_io(
     assert str(missing_env_file) in err
     assert "--env-file" in err
     assert ENV_VAR_SMTP_ENV_FILE in err
-    assert DEFAULT_SMTP_ENV_FILE in err
+    assert "smtp_env_file" in err
     for key in _REQUIRED_KEYS:
         assert key in err
     # Refused before any DB or draft I/O.
@@ -168,10 +185,11 @@ def test_missing_env_var_and_default_exits_before_io(
     monkeypatch.delenv(ENV_VAR_SMTP_ENV_FILE, raising=False)
     monkeypatch.delenv("MAIL_SERVER_ENV_PATH", raising=False)
     default_path = tmp_path / "default.env"
-    monkeypatch.setattr("mailattic.outbound.DEFAULT_SMTP_ENV_FILE", str(default_path))
-    monkeypatch.setattr(
-        "mailattic.outbound_commands.DEFAULT_SMTP_ENV_FILE", str(default_path)
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(default_path))}\n", encoding="utf-8"
     )
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     database_path = tmp_path / "unused.db"
 
     exit_code = main(
@@ -238,6 +256,6 @@ def test_env_file_help_names_env_var_default_and_required_keys(
     help_text = "".join(raw_help_text.split())
     assert "thereisnodefault" not in help_text
     assert ENV_VAR_SMTP_ENV_FILE in help_text
-    assert "".join(DEFAULT_SMTP_ENV_FILE.split()) in help_text
+    assert "smtp_env_file" in help_text
     for key in _REQUIRED_KEYS:
         assert key in help_text

@@ -7,6 +7,7 @@ import ipaddress
 import os
 import socket
 import sys
+import tomllib
 from collections.abc import Generator
 from datetime import timedelta
 from pathlib import Path
@@ -15,7 +16,7 @@ from typing import Any
 import pytest
 
 import mailattic.imap_runtime as imap_runtime
-from mailattic import archive_scrape, imap_sync, outbound, outlook_pst
+from mailattic import outlook_pst
 
 
 class MailboxGuardError(Exception):
@@ -37,18 +38,29 @@ class TestCredentialsGuardError(MailboxGuardError):
 
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
-# Derived from the production defaults, so the guard follows them if they move.
 _PROTECTED_CREDENTIALS_PATHS = {
-    Path(default).resolve()
-    for default in (
-        imap_sync.DEFAULT_ENV_FILE,
-        outbound.DEFAULT_SMTP_ENV_FILE,
-        archive_scrape.CREDENTIALS_ENV_PATH,
-        _REPO_ROOT / ".env.sean3808",
-        _REPO_ROOT / ".env",
-    )
+    (_REPO_ROOT / ".env.sean3808").resolve(),
+    (_REPO_ROOT / ".env").resolve(),
 }
+try:
+    _real_config_path = Path(os.environ["APPDATA"]) / "mailattic" / "config.toml"
+    with _real_config_path.open("rb") as stream:
+        _real_config = tomllib.load(stream)
+    for _key in ("imap_env_file", "smtp_env_file", "mail_server_env_file"):
+        _value = _real_config.get(_key)
+        if isinstance(_value, str) and _value.strip():
+            _PROTECTED_CREDENTIALS_PATHS.add(Path(_value).expanduser().resolve())
+except (KeyError, OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+    pass
 _PROTECTED_BASENAMES = {path.name for path in _PROTECTED_CREDENTIALS_PATHS}
+
+
+@pytest.fixture(autouse=True)
+def isolate_machine_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(tmp_path / "missing-config.toml"))
+    for name in ("MAILATTIC_DB", "MAILATTIC_SMTP_ENV_FILE", "MAIL_SERVER_ENV_PATH"):
+        monkeypatch.delenv(name, raising=False)
+
 
 _current_test_nodeid: str | None = None
 

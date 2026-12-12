@@ -14,13 +14,9 @@ from .attachment_store import (
     verify_cas,
     verify_cas_references,
 )
+from .config import ConfigError
 from .db_maintenance import check_database
-from .imap_sync import (
-    DEFAULT_ENV_FILE,
-    DEFAULT_LOG_DIR,
-    DEFAULT_MAILDIR_ROOT,
-    run_sync_imap,
-)
+from .imap_sync import run_sync_imap
 from .ingest import import_pst_sources, resolve_ingestion_sources
 from .outlook_pst import OutlookComReader
 from .parser import ReadpstParser
@@ -49,9 +45,9 @@ class RebuildContext:
     attachment_root: Path
     pst_paths: tuple[Path, ...]
     readpst_path: Path | None
-    env_file: Path
-    maildir_root: Path
-    log_dir: Path
+    env_file: Path | None
+    maildir_root: Path | None
+    log_dir: Path | None
     resume: bool = False
 
 
@@ -125,8 +121,8 @@ def run_rebuild(
     stage_db: str | Path | None = None,
     readpst_path: str | Path | None = None,
     env_file: str | Path | None = None,
-    maildir_root: str | Path = DEFAULT_MAILDIR_ROOT,
-    log_dir: str | Path = DEFAULT_LOG_DIR,
+    maildir_root: str | Path | None = None,
+    log_dir: str | Path | None = None,
 ) -> int:
     raw_work_dir_str = str(work_dir)
     if _is_forbidden_mnt_path(Path(raw_work_dir_str)):
@@ -143,9 +139,7 @@ def run_rebuild(
         else resolved_work_dir / DEFAULT_STAGE_DB_NAME
     )
     resolved_env_file = (
-        Path(env_file if env_file is not None else DEFAULT_ENV_FILE)
-        .expanduser()
-        .resolve()
+        Path(env_file).expanduser().resolve() if env_file is not None else None
     )
     context = RebuildContext(
         work_dir=resolved_work_dir,
@@ -160,8 +154,12 @@ def run_rebuild(
             else None
         ),
         env_file=resolved_env_file,
-        maildir_root=Path(maildir_root).expanduser().resolve(),
-        log_dir=Path(log_dir).expanduser().resolve(),
+        maildir_root=(
+            Path(maildir_root).expanduser().resolve()
+            if maildir_root is not None
+            else None
+        ),
+        log_dir=Path(log_dir).expanduser().resolve() if log_dir is not None else None,
         resume=resume,
     )
     checkpoint = load_checkpoint(context.work_dir)
@@ -196,6 +194,8 @@ def run_rebuild(
         handler = _get_phase_handler(phase_name)
         try:
             handler_result = handler(context, checkpoint)
+        except ConfigError:
+            raise
         except Exception as exc:
             print(f"[rebuild] {phase_name}: ERROR {exc}", file=sys.stderr)
             return 1

@@ -48,7 +48,7 @@ def add_database_argument(parser: argparse.ArgumentParser) -> None:
         "--database",
         type=Path,
         default=None,
-        help="SQLite database path.",
+        help="SQLite database path (default: MAILATTIC_DB, then config key database).",
     )
 
 

@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .config import ConfigError, path_for, path_or
 from .datetime_bounds import TAIPEI
 from .imap_native import (
     BULK_FETCH_THRESHOLD,
@@ -22,6 +23,7 @@ from .imap_runtime import (
 )
 from .imap_state import ImapSyncState
 from .query import get_sync_status
+from .storage import resolve_database_default
 
 
 def _build_legacy_ssl_context() -> ssl.SSLContext:
@@ -35,11 +37,6 @@ def _build_legacy_ssl_context() -> ssl.SSLContext:
     ctx.verify_mode = ssl.CERT_NONE
     return ctx
 
-
-DEFAULT_ENV_FILE = Path(r"C:\IT_Projects\mailattic\.env.sean3808")
-DEFAULT_MAILDIR_ROOT = Path(r"C:\IT_Projects\mailattic\.mailattic-work\maildir")
-DEFAULT_DATABASE_PATH = Path(r"C:\IT_Projects\mailattic\mailattic.db")
-DEFAULT_LOG_DIR = Path(r"C:\IT_Projects\mailattic\.mailattic-work\logs")
 
 # Minimum seconds between pre-task sync runs (15 minutes)
 PRE_TASK_MIN_INTERVAL_SECONDS = 15 * 60
@@ -76,12 +73,14 @@ class DryRunSummary:
 
 def estimate_sync_run(
     *,
-    env_file: str | Path = DEFAULT_ENV_FILE,
-    maildir_root: str | Path = DEFAULT_MAILDIR_ROOT,
+    env_file: str | Path | None = None,
+    maildir_root: str | Path | None = None,
     folder: str | None = None,
     client_factory=None,
     database_path: str | Path | None = None,
 ) -> DryRunSummary:
+    env_file = path_or(env_file, "imap_env_file")
+    maildir_root = path_or(maildir_root, "maildir_root")
     env = load_env_file(env_file)
     validate_sync_environment(env)
     account_name = env["IMAP_ACCOUNT_NAME"]
@@ -128,14 +127,18 @@ def estimate_sync_run(
 
 def run_sync_imap(
     *,
-    database_path: str | Path = DEFAULT_DATABASE_PATH,
-    env_file: str | Path = DEFAULT_ENV_FILE,
-    maildir_root: str | Path = DEFAULT_MAILDIR_ROOT,
-    log_dir: str | Path = DEFAULT_LOG_DIR,
+    database_path: str | Path | None = None,
+    env_file: str | Path | None = None,
+    maildir_root: str | Path | None = None,
+    log_dir: str | Path | None = None,
     attachment_root: Path | None = None,
     folder: str | None = None,
     full_resync: bool = False,
 ) -> SyncExecutionResult:
+    database_path = resolve_database_default(database_path)
+    env_file = path_or(env_file, "imap_env_file")
+    maildir_root = path_or(maildir_root, "maildir_root")
+    log_dir = path_or(log_dir, "log_dir")
     env = load_env_file(env_file)
     validate_sync_environment(env)
     account_name = env["IMAP_ACCOUNT_NAME"]
@@ -164,7 +167,7 @@ def run_sync_imap(
 
 
 def read_last_sync_record(
-    log_dir: str | Path = DEFAULT_LOG_DIR,
+    log_dir: str | Path | None = None,
     *,
     successful_only: bool = False,
 ) -> LastSyncRecord | None:
@@ -176,7 +179,7 @@ def read_last_sync_record(
 
     Returns ``None`` when no log files exist or no valid timestamp is found.
     """
-    log_directory = Path(log_dir).expanduser().resolve()
+    log_directory = Path(path_or(log_dir, "log_dir")).expanduser().resolve()
     if not log_directory.exists():
         return None
 
@@ -226,10 +229,11 @@ def sync_failure_wording(stage: str | None) -> str:
 def archive_freshness_line(database_path: str | Path) -> str:
     """Describe the last successful sync and any later uncertain state."""
     try:
-        latest = read_last_sync_record(DEFAULT_LOG_DIR)
+        log_dir = path_for("log_dir")
+        latest = read_last_sync_record(log_dir)
         # A latest record that did not fail is itself the latest success.
         success = (
-            read_last_sync_record(DEFAULT_LOG_DIR, successful_only=True)
+            read_last_sync_record(log_dir, successful_only=True)
             if latest is not None and latest.failed
             else latest
         )
@@ -245,7 +249,7 @@ def archive_freshness_line(database_path: str | Path) -> str:
         elif success is None:
             line += "; no successful sync recorded; archive may be incomplete"
         return line
-    except OSError:
+    except (OSError, ConfigError):
         return (
             "last successful sync: unknown; "
             f"{sync_failure_wording('state_unreadable')}; archive may be incomplete"
@@ -303,10 +307,10 @@ def _sync_failure(
 
 def pre_task_sync_imap(
     *,
-    database_path: str | Path = DEFAULT_DATABASE_PATH,
-    env_file: str | Path = DEFAULT_ENV_FILE,
-    maildir_root: str | Path = DEFAULT_MAILDIR_ROOT,
-    log_dir: str | Path = DEFAULT_LOG_DIR,
+    database_path: str | Path | None = None,
+    env_file: str | Path | None = None,
+    maildir_root: str | Path | None = None,
+    log_dir: str | Path | None = None,
     attachment_root: Path | None = None,
     folder: str | None = None,
     min_interval_seconds: int = PRE_TASK_MIN_INTERVAL_SECONDS,
@@ -369,7 +373,7 @@ def pre_task_sync_imap(
                 "last_sync_failure_message": record.failure_message,
             }
             if last_sync is None and not record.failed:
-                failure = _sync_failure(record, database_path)
+                failure = _sync_failure(record, resolve_database_default(database_path))
                 if failure is not None:
                     result_payload["last_sync_failed"] = True
                     result_payload["last_sync_exit_code"] = None

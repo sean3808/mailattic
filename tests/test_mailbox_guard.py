@@ -15,7 +15,6 @@ import pytest
 
 from mailattic import archive_scrape, rebuild, storage
 from mailattic.imap_runtime import load_env_file
-from mailattic.imap_sync import DEFAULT_ENV_FILE
 from tests import conftest as mailbox_guard
 from tests.conftest import (
     TestConnectionGuardError,
@@ -97,6 +96,12 @@ def test_rebuild_resume_without_env_file_reproduction_blocked(
 
     # Issue #245 incident condition: only preflight phase was stubbed.
     monkeypatch.setattr(rebuild, "run_preflight_phase", lambda *_a, **_k: True)
+    config = tmp_path / "config.toml"
+    protected = Path(__file__).resolve().parents[1] / ".env.sean3808"
+    config.write_text(
+        f"imap_env_file = {json.dumps(str(protected))}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
 
     exit_code = rebuild.run_rebuild(
         resume=True,
@@ -136,7 +141,7 @@ def test_connection_guard_blocks_non_loopback_socket() -> None:
 def test_credentials_guard_blocks_real_env_file() -> None:
     """Credentials guard test: only violates credentials guard."""
     with pytest.raises(TestCredentialsGuardError) as exc_info:
-        load_env_file(DEFAULT_ENV_FILE)
+        load_env_file(Path(__file__).resolve().parents[1] / ".env.sean3808")
 
     msg = str(exc_info.value)
     assert "[MailboxGuard: Credentials]" in msg
@@ -172,9 +177,11 @@ def test_credentials_guard_allows_fake_env_in_tmp_path(tmp_path: Path) -> None:
 
 
 def test_credentials_guard_blocks_direct_path_read() -> None:
-    """Direct Path.read_text on DEFAULT_ENV_FILE must be blocked."""
+    """Direct Path.read_text on a protected repo-root env file must be blocked."""
     with pytest.raises(TestCredentialsGuardError) as exc_info:
-        DEFAULT_ENV_FILE.read_text(encoding="utf-8")
+        (Path(__file__).resolve().parents[1] / ".env.sean3808").read_text(
+            encoding="utf-8"
+        )
 
     msg = str(exc_info.value)
     assert "[MailboxGuard: Credentials]" in msg
@@ -185,13 +192,15 @@ def test_credentials_guard_blocks_mail_server_env_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """archive_scrape credentials path must be blocked."""
-    monkeypatch.delenv("MAIL_SERVER_ENV_PATH", raising=False)
+    monkeypatch.setenv(
+        "MAIL_SERVER_ENV_PATH", str(Path(__file__).resolve().parents[1] / ".env")
+    )
     with pytest.raises(TestCredentialsGuardError) as exc_info:
         archive_scrape.load_credentials()
 
     msg = str(exc_info.value)
     assert "[MailboxGuard: Credentials]" in msg
-    assert "mail-server\\.env" in msg or "mail-server/.env" in msg
+    assert ".env" in msg
 
 
 def test_credentials_guard_blocks_missing_protected_mail_server_env(
@@ -200,8 +209,7 @@ def test_credentials_guard_blocks_missing_protected_mail_server_env(
     missing = (tmp_path / "mail-server" / ".env").resolve()
     assert not missing.exists()
     monkeypatch.setattr(mailbox_guard, "_PROTECTED_CREDENTIALS_PATHS", {missing})
-    monkeypatch.setattr(archive_scrape, "CREDENTIALS_ENV_PATH", missing)
-    monkeypatch.delenv("MAIL_SERVER_ENV_PATH", raising=False)
+    monkeypatch.setenv("MAIL_SERVER_ENV_PATH", str(missing))
 
     with pytest.raises(
         TestCredentialsGuardError, match=r"\[MailboxGuard: Credentials\]"

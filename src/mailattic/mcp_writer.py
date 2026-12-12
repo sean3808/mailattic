@@ -371,7 +371,7 @@ class MailWriter:
         Enforces:
         - Settings file must be specified via MAILATTIC_SMTP_ENV_FILE.
           Unset, empty, whitespace-only, or unreadable raises ValueError
-          with no fallback to DEFAULT_SMTP_ENV_FILE.
+          with no fallback to the per-machine config.
         - The draft must exist in the MCP-dedicated draft directory.
         - The fingerprint must match the draft's SHA-256 fingerprint.
         - Re-checks send-once marker and anti-spoofing from-invariant.

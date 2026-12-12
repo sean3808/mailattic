@@ -16,7 +16,9 @@ def archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     database = initialize_database(tmp_path / "mail.db")
     logs = tmp_path / "logs"
     logs.mkdir()
-    monkeypatch.setattr("mailattic.imap_sync.DEFAULT_LOG_DIR", logs)
+    config = tmp_path / "config.toml"
+    config.write_text(f"log_dir = {json.dumps(str(logs))}\n", encoding="utf-8")
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     for index in range(3):
         _seed_single_message(
             database,

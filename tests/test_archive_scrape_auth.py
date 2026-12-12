@@ -12,7 +12,6 @@ from unittest.mock import patch
 import requests
 
 from mailattic.archive_scrape import (
-    CREDENTIALS_ENV_PATH,
     CREDENTIALS_ENV_VAR,
     EnvMissingFieldError,
     EnvNotFoundError,
@@ -158,11 +157,15 @@ class TestDefaultCredentialsEnvPath(unittest.TestCase):
     """fix-credentials-path-wsl-portability — env-var override unit tests."""
 
     def test_default_path_uses_hardcoded_when_env_var_unset(self) -> None:
-        """未設 MAIL_SERVER_ENV_PATH → 回 hardcoded 預設 CREDENTIALS_ENV_PATH。"""
-        env_without = {k: v for k, v in os.environ.items() if k != CREDENTIALS_ENV_VAR}
-        with patch.dict(os.environ, env_without, clear=True):
+        """未設 MAIL_SERVER_ENV_PATH → 使用 config 路徑。"""
+        with (
+            patch.dict(os.environ, {CREDENTIALS_ENV_VAR: ""}),
+            patch(
+                "mailattic.archive_scrape.path_for", return_value=Path("configured.env")
+            ),
+        ):
             result = _default_credentials_env_path()
-        self.assertEqual(result, CREDENTIALS_ENV_PATH)
+        self.assertEqual(result, Path("configured.env"))
 
     def test_default_path_uses_env_var_when_set(self) -> None:
         """設定 MAIL_SERVER_ENV_PATH → 回 Path(override)。"""
@@ -172,10 +175,15 @@ class TestDefaultCredentialsEnvPath(unittest.TestCase):
         self.assertEqual(result, Path(override))
 
     def test_default_path_empty_env_var_falls_back(self) -> None:
-        """設定空字串 → 回 hardcoded 預設（spec: Empty treated as unset）。"""
-        with patch.dict(os.environ, {CREDENTIALS_ENV_VAR: ""}):
+        """設定空字串 → 使用 config 路徑。"""
+        with (
+            patch.dict(os.environ, {CREDENTIALS_ENV_VAR: ""}),
+            patch(
+                "mailattic.archive_scrape.path_for", return_value=Path("configured.env")
+            ),
+        ):
             result = _default_credentials_env_path()
-        self.assertEqual(result, CREDENTIALS_ENV_PATH)
+        self.assertEqual(result, Path("configured.env"))
 
     def test_load_credentials_raises_for_invalid_env_var_path(self) -> None:
         """MAIL_SERVER_ENV_PATH 指向不存在檔案 → raise EnvNotFoundError 含路徑。

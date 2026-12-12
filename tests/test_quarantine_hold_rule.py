@@ -189,11 +189,6 @@ def test_hold_rule_truth_table(
 
 def _held_with_default_root(tmp_path: Path, env: Env, monkeypatch) -> Path:
     """Prune with default arguments; return where the database-derived root puts it."""
-    # Keep the old production-default lookup (cli.DEFAULT_MAILDIR_ROOT) away from the
-    # real machine whatever the code under test does.
-    monkeypatch.setattr(
-        cli, "DEFAULT_MAILDIR_ROOT", tmp_path / "decoy" / "maildir", raising=False
-    )
     path = _build(env, "named")
     prune_ingested_maildir(
         env.root / "maildir",
