@@ -170,6 +170,8 @@ def test_folder_scope(tmp_path: Path, monkeypatch, capsys) -> None:
             str(env_file),
             "--folder",
             "Sent",
+            "--database",
+            str(tmp_path / "mailattic.db"),
             "--maildir-root",
             str(tmp_path / ".mailattic-work" / "maildir"),
             "--log-dir",

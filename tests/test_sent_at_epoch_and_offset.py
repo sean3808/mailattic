@@ -3,11 +3,13 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import patch
 
 from mailattic.cli import main
 from mailattic.mcp_server import create_server
@@ -408,21 +410,28 @@ class SentAtEpochAndOffsetMcpTests(unittest.TestCase):
             finally:
                 conn.close()
 
-            server = create_server(database_path=db_path)
-            dest_dir = str(Path(tmp_dir) / "exports")
-
-            res_naive = server._tool_manager.get_tool("mail_original_export").fn(  # type: ignore[attr-defined]
-                message_id=1, dest_dir=dest_dir
+            # No IMAP settings file exists, so the export has no IMAP client.
+            config = Path(tmp_dir) / "config.toml"
+            missing_env = Path(tmp_dir) / "missing.env"
+            config.write_text(
+                f"imap_env_file = {json.dumps(str(missing_env))}\n", encoding="utf-8"
             )
-            payload_naive = res_naive.structured_content
-            self.assertEqual(payload_naive["sent_at"], "2025-03-26T06:42:33+00:00")
-            self.assertEqual(payload_naive["sent_at_epoch"], 1742971353)
+            with patch.dict(os.environ, {"MAILATTIC_CONFIG": str(config)}):
+                server = create_server(database_path=db_path)
+                dest_dir = str(Path(tmp_dir) / "exports")
 
-            res_null = server._tool_manager.get_tool("mail_original_export").fn(  # type: ignore[attr-defined]
-                message_id=4, dest_dir=dest_dir
-            )
-            payload_null = res_null.structured_content
-            self.assertIsNone(payload_null["sent_at_epoch"])
+                res_naive = server._tool_manager.get_tool("mail_original_export").fn(  # type: ignore[attr-defined]
+                    message_id=1, dest_dir=dest_dir
+                )
+                payload_naive = res_naive.structured_content
+                self.assertEqual(payload_naive["sent_at"], "2025-03-26T06:42:33+00:00")
+                self.assertEqual(payload_naive["sent_at_epoch"], 1742971353)
+
+                res_null = server._tool_manager.get_tool("mail_original_export").fn(  # type: ignore[attr-defined]
+                    message_id=4, dest_dir=dest_dir
+                )
+                payload_null = res_null.structured_content
+                self.assertIsNone(payload_null["sent_at_epoch"])
 
 
 class OriginalExportNaiveSentAtTests(unittest.TestCase):
