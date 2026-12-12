@@ -45,3 +45,8 @@ def path_for(key: str) -> Path:
     if not resolved.is_absolute():
         raise ConfigError(f"Config {path}: key {key} must be an absolute path")
     return resolved
+
+
+def path_or(value: str | Path | None, key: str) -> Path | str:
+    """Return an explicit value unchanged, else the configured path for ``key``."""
+    return value if value is not None else path_for(key)

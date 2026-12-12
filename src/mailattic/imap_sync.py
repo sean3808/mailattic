@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .config import ConfigError, path_for
+from .config import ConfigError, path_for, path_or
 from .datetime_bounds import TAIPEI
 from .imap_native import (
     BULK_FETCH_THRESHOLD,
@@ -79,10 +79,8 @@ def estimate_sync_run(
     client_factory=None,
     database_path: str | Path | None = None,
 ) -> DryRunSummary:
-    env_file = env_file if env_file is not None else path_for("imap_env_file")
-    maildir_root = (
-        maildir_root if maildir_root is not None else path_for("maildir_root")
-    )
+    env_file = path_or(env_file, "imap_env_file")
+    maildir_root = path_or(maildir_root, "maildir_root")
     env = load_env_file(env_file)
     validate_sync_environment(env)
     account_name = env["IMAP_ACCOUNT_NAME"]
@@ -138,11 +136,9 @@ def run_sync_imap(
     full_resync: bool = False,
 ) -> SyncExecutionResult:
     database_path = resolve_database_default(database_path)
-    env_file = env_file if env_file is not None else path_for("imap_env_file")
-    maildir_root = (
-        maildir_root if maildir_root is not None else path_for("maildir_root")
-    )
-    log_dir = log_dir if log_dir is not None else path_for("log_dir")
+    env_file = path_or(env_file, "imap_env_file")
+    maildir_root = path_or(maildir_root, "maildir_root")
+    log_dir = path_or(log_dir, "log_dir")
     env = load_env_file(env_file)
     validate_sync_environment(env)
     account_name = env["IMAP_ACCOUNT_NAME"]
@@ -183,11 +179,7 @@ def read_last_sync_record(
 
     Returns ``None`` when no log files exist or no valid timestamp is found.
     """
-    log_directory = (
-        Path(log_dir if log_dir is not None else path_for("log_dir"))
-        .expanduser()
-        .resolve()
-    )
+    log_directory = Path(path_or(log_dir, "log_dir")).expanduser().resolve()
     if not log_directory.exists():
         return None
 
