@@ -20,6 +20,7 @@
 | [mcp-client-probe-loop.md](mcp-client-probe-loop.md) | MCP client probe loop |
 | [mcp-server-contract.md](mcp-server-contract.md) | MCP server 契約（CoWork bridge） |
 | [mcp-tasks-extension-spike.md](mcp-tasks-extension-spike.md) | MCP Tasks extension 探針結論（`#76`） |
+| [real-world-context.md](real-world-context.md) | 實際使用情境（mailattic） |
 | [rebuild-db-from-pst.md](rebuild-db-from-pst.md) | Disaster Recovery — 從原始 PST + IMAP 重建 mailattic.db |
 | [wsl-environment.md](wsl-environment.md) | WSL Environment — mailattic Mail Platform |
 <!-- END GENERATED DOCS-INDEX -->

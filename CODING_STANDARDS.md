@@ -1,6 +1,7 @@
 # Coding Standards — mailattic
 
 Checklist for the **Standards axis of code review** (`/mattpocock-skills:code-review` reads this file). Every rule comes from a defect that actually happened in this repo, with its source cited.
+Real-world use: `docs/real-world-context.md` (who uses this work, how much data, what is unsupported, which errors matter). Judge Speculative Generality against it: code built for a need the real use does not have is a finding.
 
 **Mechanical rules live in `ruff.toml` and `.pre-commit-config.yaml` (plus `pyright` per `pyproject.toml`) and are not repeated here.** Behaviour contracts #1–#7 in `AGENTS.md` `## Behaviour contracts` are guarded by their anchor tests and `/closeout`'s contract gate; `/code-review`'s Spec axis checks intent. This file does not supersede that gate.
 
