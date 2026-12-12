@@ -179,3 +179,38 @@ def test_imports_need_no_config(monkeypatch, tmp_path):
 
     importlib.reload(mailattic)
     importlib.reload(mailattic.cli)
+
+
+def test_relative_config_override_rejected_in_any_cwd(tmp_path, monkeypatch):
+    for directory in (tmp_path, tmp_path / "sub"):
+        directory.mkdir(exist_ok=True)
+        monkeypatch.chdir(directory)
+        monkeypatch.setenv("MAILATTIC_CONFIG", "config.toml")
+        with pytest.raises(ConfigError, match="MAILATTIC_CONFIG"):
+            config_path()
+        with pytest.raises(ConfigError, match="database"):
+            path_for("database")
+
+
+@pytest.mark.parametrize(
+    ("config_text", "flags", "key"),
+    [
+        (None, [], "database"),
+        ("database = 'unused'\n", ["--database", "x.db"], "log_dir"),
+    ],
+)
+def test_pre_task_json_config_error_keeps_json_contract(
+    config_text, flags, key, tmp_path, monkeypatch, capsys
+):
+    config = tmp_path / "config.toml"
+    if config_text is not None:
+        config.write_text(
+            f"database = {json.dumps(str(tmp_path / 'm.db'))}\n", encoding="utf-8"
+        )
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
+    monkeypatch.delenv("MAILATTIC_DB", raising=False)
+    code = main(["sync-imap", "--pre-task", "--json", *flags])
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 1
+    assert payload["status"] == "failed"
+    assert f"required key {key}" in payload["error"]

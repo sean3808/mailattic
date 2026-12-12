@@ -14,7 +14,12 @@ class ConfigError(Exception):
 def config_path() -> Path:
     override = os.environ.get("MAILATTIC_CONFIG", "")
     if override.strip():
-        return Path(override).expanduser()
+        path = Path(override).expanduser()
+        if not path.is_absolute():
+            raise ConfigError(
+                f"MAILATTIC_CONFIG must be an absolute path, got a relative one: {path}"
+            )
+        return path
     appdata = os.environ.get("APPDATA", "")
     if not appdata.strip():
         raise ConfigError(

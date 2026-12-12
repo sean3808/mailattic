@@ -1294,5 +1294,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.database = _resolve_database_default()
         return int(handler(args))
     except ConfigError as exc:
+        if getattr(args, "json", False) and getattr(args, "pre_task", False):
+            return _print_sync_config_error(exc, as_json=True)
         print(exc, file=sys.stderr)
         return 2

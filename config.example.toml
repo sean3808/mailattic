@@ -1,8 +1,11 @@
 # Copy to %APPDATA%\mailattic\config.toml; MAILATTIC_CONFIG overrides that path.
 # Paths must be absolute; credentials remain in the separate settings files.
 database = 'C:\path\to\mailattic.db'
-imap_env_file = 'C:\path\to\imap.env'
-smtp_env_file = 'C:\path\to\smtp.env'
+# One settings file usually serves both: sending reads SMTP_* from smtp_env_file
+# and appends the sent copy using IMAP_* from that same file, so if the two keys
+# name different files, smtp_env_file must also carry the IMAP_* fields.
+imap_env_file = 'C:\path\to\mail-settings.env'
+smtp_env_file = 'C:\path\to\mail-settings.env'
 maildir_root = 'C:\path\to\maildir'
 log_dir = 'C:\path\to\logs'
 mail_server_env_file = 'C:\path\to\mail-server.env'
