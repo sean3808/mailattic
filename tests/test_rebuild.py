@@ -158,9 +158,9 @@ def _make_rebuild_context(
         attachment_root=rebuild.resolve_store_root(resolved_stage_db),
         pst_paths=tuple(path.expanduser().resolve() for path in pst_paths),
         readpst_path=None,
-        env_file=rebuild.DEFAULT_ENV_FILE,
-        maildir_root=rebuild.DEFAULT_MAILDIR_ROOT,
-        log_dir=rebuild.DEFAULT_LOG_DIR,
+        env_file=prepared_work_dir / "fake.env",
+        maildir_root=prepared_work_dir / "default-maildir",
+        log_dir=prepared_work_dir / "default-logs",
         resume=resume,
     )
 
@@ -590,8 +590,8 @@ def test_backfill_success_marks_phase_complete_and_calls_full_resync(
     assert Path(str(called_log_dir)).is_relative_to(work_dir), (
         f"log_dir {called_log_dir!r} is not under work_dir {work_dir}"
     )
-    assert called_maildir != rebuild.DEFAULT_MAILDIR_ROOT
-    assert called_log_dir != rebuild.DEFAULT_LOG_DIR
+    assert called_maildir != context.maildir_root
+    assert called_log_dir != context.log_dir
 
 
 def test_validate_fails_when_fts_count_differs_from_messages_count(

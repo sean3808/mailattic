@@ -2103,7 +2103,11 @@ class McpServerTests(unittest.TestCase):
             )
             missing_db = root / "missing.db"
 
-            with patch("mailattic.storage.DEFAULT_DB_NAME", str(default_db)):
+            config = root / "config.toml"
+            config.write_text(
+                f"database = {json.dumps(str(default_db))}\n", encoding="utf-8"
+            )
+            with patch.dict(os.environ, {"MAILATTIC_CONFIG": str(config)}):
                 with patch.dict(os.environ, {ENV_VAR_DB: str(env_db)}, clear=False):
                     explicit_server = create_server(database_path=explicit_db)
                     env_server = create_server()

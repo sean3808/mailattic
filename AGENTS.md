@@ -33,7 +33,7 @@ uv run --locked --exact pyright            # scans only mcp_server.py / mcp_deli
 
 Choosing a route, and the canonical deptry / pip-audit commands with their exit-code meanings → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md). **A non-zero gate is not a found defect by itself**: the gate may have failed to run. Read the output.
 
-The production DB `mailattic.db` (several GB) is the **default target** of every entry point. It is **not** in this repo's root: every entry point resolves it as `--database` > `MAILATTIC_DB` > the hard-coded absolute default (`DEFAULT_DB_NAME` in `storage.py`, `DEFAULT_DATABASE_PATH` in `imap_sync.py`), which points outside this repo. To find it, read `MAILATTIC_DB` and those two constants; never assume a path. Prototypes, experiments, and one-off scripts always pass an explicit `--database` pointing at a scratch path. Backup snapshots live in a `backups/` directory next to the DB file.
+The production DB `mailattic.db` (several GB) is the **default target** of every entry point. Every entry point resolves it as `--database` > `MAILATTIC_DB` > `database` in `%APPDATA%\mailattic\config.toml` (or `MAILATTIC_CONFIG`); see [`config.example.toml`](config.example.toml). Never assume a path. Prototypes, experiments, and one-off scripts always pass an explicit `--database` pointing at a scratch path. Backup snapshots live in a `backups/` directory next to the DB file.
 
 ## Architecture map (`src/mailattic/`)
 
@@ -47,7 +47,7 @@ The production DB `mailattic.db` (several GB) is the **default target** of every
 | MCP | `mcp_server.py`, `mcp_delivery.py`, `mcp_readonly.py`, `mcp_writer.py` | CoWork bridge: six read tools + five write tools (attachment export, original export, draft reply, draft new, send) + the response-budget degradation ladder. Reads → contract #1 (bound at one point, `ReadOnlyMailReader` in `mcp_readonly.py`); writes go only through the one accessor in `mcp_writer.py`; send → contract #7. When changing output fields or degradation order, read `mcp_server.py` in this order: response-budget refusals (`_*_over_budget_error` / `_*_terminal_refusal`) → field whitelists (`shape_*` / `_shape_*`) → ladder composition (`_*_ladder_states`) → the tool handlers inside `create_server` (each calls `mcp_delivery.walk_ladder`) (#327). **Verify tool-surface changes with the probe loop** ([`docs/mcp-client-probe-loop.md`](docs/mcp-client-probe-loop.md)): headless `claude -p` against the working tree, no Claude Desktop restart (restart only for closeout acceptance; `codex exec` is explicitly excluded) |
 | Attachments | `attachment_store.py`, `quarantine.py` | content-addressed store (SHA-256); quarantine: during cleanup, a scratch raw message whose attachment failures are unresolved moves here instead of being deleted (#256) |
 | Export | `original_export.py`, `export_files.py` | original export: retrieves a stored message's original from source (.msg from PST via Outlook, .eml from IMAP server) (#53); `export_files.py`: shared file-naming and atomic file-landing helper used by attachment and original export (#64) |
-| Shared | `models.py`, `identity.py` | `models.py`: cross-layer dataclasses and search-text normalisation; `identity.py`: which addresses count as "me" (`self_addresses` table, maintained by `bes identity`) |
+| Shared | `models.py`, `identity.py`, `config.py` | `models.py`: cross-layer dataclasses and search-text normalisation; `identity.py`: which addresses count as "me" (`self_addresses` table, maintained by `bes identity`); `config.py`: per-machine config file path resolution and typed path accessors |
 | Maintenance | `db_maintenance.py`, `rebuild.py`, `archive_scrape.py` | backup / doctor / verify-cas; rebuild is the deep DR fallback |
 
 ## DB schema
@@ -163,7 +163,7 @@ Global install, DB path resolution, the daily schedule, the scratch maildir, the
 
 - **Tagging never rebuilds**: `release.ps1` builds first, and only then does the guard let the tag through.
 - **The global `bes` is a build snapshot**: `uv run bes` in the repo runs the working tree, while other projects' subagents run the last released wheel; a cross-project change takes effect only after a release. The MCP server uses `uv run --project` and follows the working tree; restarting Claude Desktop picks it up.
-- **When query results look wrong, first confirm which DB was hit**: `--database` flag > `MAILATTIC_DB` > the hard-coded absolute default in `storage.py` / `imap_sync.py` (outside this repo, not its root).
+- **When query results look wrong, first confirm which DB was hit**: `--database` flag > `MAILATTIC_DB` > `database` in `%APPDATA%\mailattic\config.toml` (or `MAILATTIC_CONFIG`); see [`config.example.toml`](config.example.toml).
 
 ## Where to look first
 

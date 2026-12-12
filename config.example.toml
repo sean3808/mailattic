@@ -1,0 +1,8 @@
+# Copy to %APPDATA%\mailattic\config.toml; MAILATTIC_CONFIG overrides that path.
+# Paths only; credentials remain in the separate settings files.
+database = 'C:\path\to\mailattic.db'
+imap_env_file = 'C:\path\to\imap.env'
+smtp_env_file = 'C:\path\to\smtp.env'
+maildir_root = 'C:\path\to\maildir'
+log_dir = 'C:\path\to\logs'
+mail_server_env_file = 'C:\path\to\mail-server.env'

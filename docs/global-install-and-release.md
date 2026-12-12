@@ -21,9 +21,9 @@ bes search --keyword test --limit 1
 
 ## 路徑解析
 
-**DB 路徑 fallback 順序**：`--database <path>` flag > `MAILATTIC_DB` env var > absolute default（`storage.py` 的 `DEFAULT_DB_NAME`，指向本 repo 之外的舊 repo 目錄 `C:\IT_Projects\mailattic\mailattic.db`，不是本 repo 根目錄）。空字串或 whitespace-only env var 視為 unset，退回 absolute default。
+**DB 路徑 fallback 順序**：`--database <path>` flag > `MAILATTIC_DB` env var > config 的 `database`；空字串或 whitespace-only env var 視為 unset。新機器先參考 [`config.example.toml`](../config.example.toml) 建立 `%APPDATA%\mailattic\config.toml`，或以 `MAILATTIC_CONFIG` 指定檔案；config 只放路徑，不放帳密。
 
-**`bes sync-imap` 各 default 寫死指向 repo root，呼叫端 cwd 不影響行為**：`env_file` / `maildir_root` / `log_dir` 三個 active sync default 都是 absolute path，從任意 cwd 呼叫（含跨專案 subagent 與 Windows Task Scheduler）行為一致。要切位置請走顯式 flag（`--env-file` / `--maildir-root` / `--log-dir` / `--database`）或 env var。此設計是有意為之，避免 default 路徑被 `.resolve()` 接到呼叫端 cwd 而失敗或產出 stray 目錄。
+**`bes sync-imap` 的 default 由 config 提供**：`imap_env_file` / `maildir_root` / `log_dir` 請填絕對路徑，從任意 cwd 呼叫（含跨專案 subagent 與 Windows Task Scheduler）行為一致。要切位置請走顯式 flag（`--env-file` / `--maildir-root` / `--log-dir` / `--database`）或既有 env var。
 
 ## 每日 IMAP sync 排程（Windows Task Scheduler）
 
@@ -72,4 +72,4 @@ guard（`scripts/guard-release-tag.py`，掛 pre-push）是**唯讀 fail-closed 
 ## 暫存 maildir 與憑證檔
 
 - **`.mailattic-work/maildir/` 是 7 天暫存跳板**：sync 後 prune mtime > 7 天且已 durable 進 DB 的 `.eml`（失敗的保留）；DR 靠 PST + DB 備份。手動 mbsync / PST backfill 用隔離的 work maildir（顯式 `--maildir-root`）（[D-20260703-1](decisions/D-20260703-1-maildir-is-7day-scratch.md)）。
-- **憑證檔**：outbound 三命令（`draft-reply` / `send-draft` / `send-batch`）的寄件設定檔比照 DB 路徑解析：`--env-file` > `MAILATTIC_SMTP_ENV_FILE` > 寫死指向 repo 根 `.env.sean3808` 的 absolute default；寄件帳號靠呈審時的 `From:` 被看見（[D-20260915-1](decisions/D-20260915-1-smtp-settings-file-resolved-by-bes-with-from-shown-at-review.md)）。`MAIL_SERVER_ENV_PATH` 只在 WSL 內手動跑 `bes scrape-archive` 時需要（排程已停用）。
+- **憑證檔**：outbound 三命令（`draft-reply` / `send-draft` / `send-batch`）的寄件設定檔比照 DB 路徑解析：`--env-file` > `MAILATTIC_SMTP_ENV_FILE` > config 的 `smtp_env_file`；寄件帳號靠呈審時的 `From:` 被看見（[D-20260915-1](decisions/D-20260915-1-smtp-settings-file-resolved-by-bes-with-from-shown-at-review.md)）。`MAIL_SERVER_ENV_PATH` 只在 WSL 內手動跑 `bes scrape-archive` 時需要（排程已停用）。

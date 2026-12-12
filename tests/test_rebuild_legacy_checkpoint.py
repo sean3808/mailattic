@@ -205,8 +205,6 @@ def test_cli_resume_of_legacy_checkpoint_refused_in_process_with_inert_phases(
     ckpt_hash_before = _sha256(ckpt_path)
 
     _stub_all_phases_must_not_run(monkeypatch)
-    nonexistent_env = tmp_path / "nonexistent.env"
-    monkeypatch.setattr(rebuild, "DEFAULT_ENV_FILE", nonexistent_env)
 
     exit_code = main(
         [

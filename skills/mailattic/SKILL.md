@@ -11,7 +11,7 @@ description: >
 
 ## Calling bes
 
-Run the released global `bes` with the database from `MAILATTIC_DB`, from the current project:
+Run the released global `bes` from the current project; the database resolves from `--database`, then `MAILATTIC_DB`, then the config's `database` key:
 
 - Use the `bes` in `uv tool dir --bin`. When the current project has its own `.venv` with a `bes` in it, call the global one by absolute path.
 - Call `bes` directly, with the current project as the working directory, never with `uv run bes` or from inside the mailattic repo: both bind the call to the mailattic development environment, which breaks independently of the released tool.

@@ -1359,14 +1359,17 @@ def _find_imap_rfc822(
 
 
 def _load_default_imap_client(env_file: Path | None = None) -> Any | None:
+    from .config import ConfigError, path_for
+
     try:
         from .imap_native import NativeImapClient
         from .imap_runtime import load_env_file
-        from .imap_sync import DEFAULT_ENV_FILE
 
-        resolved_env = env_file or DEFAULT_ENV_FILE
+        resolved_env = env_file if env_file is not None else path_for("imap_env_file")
         if resolved_env.exists():
             return NativeImapClient(load_env_file(resolved_env))
+    except ConfigError:
+        raise
     except Exception:
         pass
     return None

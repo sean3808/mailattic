@@ -19,6 +19,7 @@ from .attachment_store import (
     verify_cas,
     verify_cas_references,
 )
+from .config import ConfigError
 from .db_maintenance import backup_database, check_database, reindex_fts
 from .identity import (
     add_self_address,
@@ -27,9 +28,6 @@ from .identity import (
     resolve_self_addresses,
 )
 from .imap_sync import (
-    DEFAULT_ENV_FILE,
-    DEFAULT_LOG_DIR,
-    DEFAULT_MAILDIR_ROOT,
     estimate_sync_run,
     pre_task_sync_imap,
     run_sync_imap,
@@ -201,19 +199,19 @@ def build_parser() -> argparse.ArgumentParser:
     sync_parser.add_argument(
         "--env-file",
         type=Path,
-        default=DEFAULT_ENV_FILE,
+        default=None,
         help=argparse.SUPPRESS,
     )
     sync_parser.add_argument(
         "--maildir-root",
         type=Path,
-        default=DEFAULT_MAILDIR_ROOT,
+        default=None,
         help=argparse.SUPPRESS,
     )
     sync_parser.add_argument(
         "--log-dir",
         type=Path,
-        default=DEFAULT_LOG_DIR,
+        default=None,
         help=argparse.SUPPRESS,
     )
     sync_parser.set_defaults(handler=_handle_sync_imap)
@@ -1282,6 +1280,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     # Apply three-layer database fallback only when the subcommand declared
     # `--database` and the user didn't pass it; subcommands without `--database`
     # are left untouched (no silent attribute injection).
-    if hasattr(args, "database") and args.database is None:
-        args.database = _resolve_database_default()
-    return int(handler(args))
+    try:
+        if hasattr(args, "database") and args.database is None:
+            args.database = _resolve_database_default()
+        return int(handler(args))
+    except ConfigError as exc:
+        print(exc, file=sys.stderr)
+        return 2

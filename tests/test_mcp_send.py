@@ -321,16 +321,20 @@ def test_mcp_send_refuses_when_smtp_env_file_unset_no_default_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """When MAILATTIC_SMTP_ENV_FILE is unset, mail_send refuses clearly.
-    It must NEVER fall back to DEFAULT_SMTP_ENV_FILE, even if that file exists!
+    It must never fall back to the configured SMTP file.
     """
     db_path = initialize_database(tmp_path / "test.db")
     msg_id = _seed_message(db_path)
     _declare_self(db_path, SMTP_USER)
 
-    # Place a valid env file at DEFAULT_SMTP_ENV_FILE path to verify it is NEVER read
+    # A valid configured file must not be used by MCP send.
     mock_default = tmp_path / "fake_default.env"
     _create_env_file(mock_default)
-    monkeypatch.setattr(outbound_module, "DEFAULT_SMTP_ENV_FILE", mock_default)
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"smtp_env_file = {json.dumps(str(mock_default))}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
 
     # Ensure env var is completely unset
     monkeypatch.delenv(ENV_VAR_SMTP_ENV_FILE, raising=False)

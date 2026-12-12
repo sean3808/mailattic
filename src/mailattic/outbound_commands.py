@@ -24,7 +24,6 @@ from typing import Any
 from .imap_runtime import load_env_file
 from .original_export import imap_original_fetcher
 from .outbound import (
-    DEFAULT_SMTP_ENV_FILE,
     ENV_VAR_SMTP_ENV_FILE,
     DraftError,
     DraftNewResult,
@@ -51,8 +50,7 @@ _SMTP_ENV_FILE_KEYS = "SMTP_HOST, SMTP_PORT, SMTP_USER, and SMTP_PASSWORD"
 _SMTP_ENV_FILE_HELP = (
     "Path to an SMTP settings .env file containing "
     f"{_SMTP_ENV_FILE_KEYS}. Defaults to the "
-    f"{ENV_VAR_SMTP_ENV_FILE} environment variable, then the built-in path "
-    f"{DEFAULT_SMTP_ENV_FILE}."
+    f"{ENV_VAR_SMTP_ENV_FILE} environment variable, then config key smtp_env_file."
 )
 
 
@@ -61,7 +59,7 @@ def _missing_smtp_env_file_error(resolved_path: Path) -> str:
     return (
         f"SMTP settings file not found: {resolved_path}. Provide one of: "
         f"--env-file <path>, the {ENV_VAR_SMTP_ENV_FILE} environment variable, "
-        f"or the built-in default at {DEFAULT_SMTP_ENV_FILE}. The file must "
+        "or the config key smtp_env_file. The file must "
         f"contain {_SMTP_ENV_FILE_KEYS}."
     )
 

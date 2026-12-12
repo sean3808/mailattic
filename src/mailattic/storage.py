@@ -9,11 +9,11 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .cjk_segmentation import segment_cjk
+from .config import path_for
 from .identity import extract_address
 from .models import IngestFailure, NormalizedMessage
 from .schema import SCHEMA_SQL
 
-DEFAULT_DB_NAME = r"C:\IT_Projects\mailattic\mailattic.db"
 ENV_VAR_DB = "MAILATTIC_DB"
 
 # Fixed key for the single-row sync_state table (design.md: "Persist one row
@@ -70,7 +70,7 @@ def resolve_database_default(explicit_path: str | Path | None = None) -> Path:
     env_val = os.environ.get(ENV_VAR_DB, "")
     if env_val.strip():
         return Path(env_val)
-    return Path(DEFAULT_DB_NAME)
+    return path_for("database")
 
 
 def connect_database(
