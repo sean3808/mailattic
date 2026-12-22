@@ -16,8 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from mailattic.cli import build_parser
-from mailattic.storage import resolve_database_default
+from mailattic import cli
 from tests._pwsh_support import ps_quote, run_pwsh_command
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -95,6 +94,24 @@ def _split_windows_command_line(command: str, arguments: str) -> list[str]:
         ctypes.windll.kernel32.LocalFree(argv)
 
 
+class _SyncReached(Exception):
+    pass
+
+
+def _synced_database(monkeypatch: pytest.MonkeyPatch, argv: list[str]) -> Path:
+    """Run ``bes`` with the task's argv; return the database the sync receives."""
+    received: list[Path] = []
+
+    def _record(*, database_path: Path, **_kwargs: object) -> None:
+        received.append(database_path)
+        raise _SyncReached
+
+    monkeypatch.setattr(cli, "run_sync_imap", _record)
+    with pytest.raises(_SyncReached):
+        cli.main(argv)
+    return received[0]
+
+
 def _write_config(path: Path, database: Path) -> Path:
     path.write_text(f"database = {json.dumps(str(database))}\n", encoding="utf-8")
     return path
@@ -107,14 +124,13 @@ def test_task_without_db_path_follows_the_config_at_run_time(
 
     assert arguments == "sync-imap"
     argv = _split_windows_command_line(command, arguments)
-    args = build_parser().parse_args(argv)
     config = tmp_path / "config.toml"
     monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     for name in ("first.db", "second.db"):
         _write_config(config, tmp_path / name)
-        assert resolve_database_default(args.database) == tmp_path / name
+        assert _synced_database(monkeypatch, argv) == tmp_path / name
     monkeypatch.setenv("MAILATTIC_DB", str(tmp_path / "env.db"))
-    assert resolve_database_default(args.database) == tmp_path / "env.db"
+    assert _synced_database(monkeypatch, argv) == tmp_path / "env.db"
 
 
 def test_task_with_db_path_stays_pinned_to_it(
@@ -129,5 +145,4 @@ def test_task_with_db_path_stays_pinned_to_it(
     config = _write_config(tmp_path / "config.toml", tmp_path / "configured.db")
     monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
     monkeypatch.setenv("MAILATTIC_DB", str(tmp_path / "env.db"))
-    args = build_parser().parse_args(argv)
-    assert resolve_database_default(args.database) == Path(pinned)
+    assert _synced_database(monkeypatch, argv) == Path(pinned)
