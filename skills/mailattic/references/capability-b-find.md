@@ -8,9 +8,10 @@ Turn what Sean remembers into specific mails, then answer the business question 
 
 Run the find to the end on your own: search, swap keywords, widen dates, cross-filter and read mails, then report once.
 
-- **Verify before naming a mail.** Read its body and check it against every clue Sean gave (counterparty, topic, time, numbers). State any clue that does not match.
-- **Evidence.** Each mail you report carries subject, sender, date, `message_id` and the matching snippet. `search --json`, the cross-filter and `show --format text` leave `message_id` out: take it from `bes show <db_id> --format json`, `bes thread` or `search --full-body --json`.
-- **Ask to break a tie.** When several mails fit every clue equally well, list each with that evidence and what differs between them, and let Sean pick.
+- **Verify before naming a mail from Sean's clues.** Read its body and check it against every clue Sean gave (counterparty, topic, time, numbers). State any clue that does not match.
+- **Evidence.** Each mail named from his clues carries subject, sender, date, `message_id` and the matching snippet. `search --json`, the cross-filter and `show --format text` leave `message_id` out: take it from `bes show <db_id> --format json`, `bes thread` or `search --full-body --json`. A listing or contact history needs only subject, sender and date, plus `message_id` for a mail you cite.
+- **Ask only in three cases while searching:** several mails fit every clue equally well (a tie); there is no searchable word; or a search returns over 200 hits, the clues Sean gave are used up and it still cannot be narrowed.
+- **A tie is Sean's to break.** List each tied mail with that evidence and what differs between them, and end the reply by asking which one. The newest wins only when Sean asked for the latest.
 
 The find ends with the report. When Sean's request already asked for a reply, go on to `capability-c-reply.md`.
 
@@ -86,7 +87,7 @@ Keep each customer's mails and values in its own group. When Sean named no custo
 
 ### Stage 4: Read, check whose turn it is, report
 
-Read each candidate mail or thread with `bes show` / `bes thread --format text`. Then check whether we owe a reply:
+Read each candidate mail or thread with `bes show` / `bes thread --format text`. Then, for the confirmed mail or each tied candidate, check whether we owe a reply:
 
 ```bash
 uv run {SKILL_DIR}/scripts/ball-in-court.py --seed-db-id 123
@@ -100,7 +101,7 @@ The report has five sections:
 ```
 ## Facts
 db_id / message_id / subject / From / To / CC / sent_at / source / folder
-The cleaned body in full; for several mails, in time order, marking the final version.
+The cleaned body in full for the confirmed mail or each tied candidate (any other candidate gets its evidence line only); for several mails, in time order, marking the final version.
 
 ## Prices / commitments
 Each value with its snippet and db_id. Asked about price but found none: "the archive has no explicit quote from this customer for this product".
@@ -119,7 +120,7 @@ Hand-extracted values (currency-less wording is easy to miss); single-dot correc
 
 Apply rule 1 in `SKILL.md`. When `find-cross-filter.py` returns zero, the search once more step is `bes search --keyword <MUST>` with widened dates: if that also returns zero, read its stderr line; if it returns rows, treat them as candidates and continue as usual. A zero-row listing is not re-queried; report it with the time from its stderr line, applying rule 1's uncertainty caveats. Contact-history results are answers as they stand.
 
-More than 200 hits usually means the MUST term is too generic: narrow it yourself with dates, a domain or a second term, and ask Sean for a customer or code once the clues he gave are used up.
+More than 200 hits usually means the MUST term is too generic: narrow it yourself with dates, a domain or a second term, and ask Sean for a customer or code once the clues he gave are used up and it still cannot be narrowed.
 
 ## Attachments
 
