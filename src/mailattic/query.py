@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import mimetypes
 import re
 import sqlite3
@@ -1774,6 +1775,162 @@ def get_message(
         "attachment_names": [
             attachment["attachment_name"] for attachment in attachments_list
         ],
+    }
+
+
+# An image shown in the new content of this many messages is likely a signature.
+_REPEATED_IMAGE_MESSAGES = 3
+
+
+@dataclass(frozen=True)
+class InlineImage:
+    """One image the body references, as recorded at import (#187)."""
+
+    ref_order: int
+    attachment_id: int | None  # None = the message has no part for it
+    cid: str
+    in_new: bool
+    preceding_text: str | None
+    follows_ref_order: int | None
+    repeated: bool
+
+
+@dataclass(frozen=True)
+class MessageInlineImages:
+    """``status``: recorded_with_images / recorded_none / not_recorded.
+
+    ``boundary_found`` is None unless images were recorded.
+    """
+
+    status: str
+    boundary_found: bool | None = None
+    cannot_split: bool = False
+    images: tuple[InlineImage, ...] = ()
+
+    @property
+    def listed(self) -> list[InlineImage]:
+        """New content (everything when it cannot be split), repeated ones last."""
+        shown = [image for image in self.images if image.in_new or self.cannot_split]
+        return sorted(shown, key=lambda image: (image.repeated, image.ref_order))
+
+
+def _has_inline_image_tables(connection: sqlite3.Connection) -> bool:
+    """False for a database that was never upgraded."""
+    found = connection.execute(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' "
+        "AND name IN ('inline_image_messages', 'inline_image_refs')"
+    ).fetchone()[0]
+    return found == 2
+
+
+def get_inline_images(
+    database_path: str | Path,
+    stored_message_id: int,
+    *,
+    read_only: bool = False,
+) -> MessageInlineImages:
+    """The inline-image facts of one stored message."""
+    connection = connect_database(database_path, create=False, read_only=read_only)
+    try:
+        if (
+            connection.execute(
+                "SELECT 1 FROM messages WHERE id = ?", [stored_message_id]
+            ).fetchone()
+            is None
+        ):
+            raise KeyError(f"Stored message id {stored_message_id} was not found.")
+        record = (
+            connection.execute(
+                "SELECT is_reply, boundary_found FROM inline_image_messages "
+                "WHERE message_id = ?",
+                [stored_message_id],
+            ).fetchone()
+            if _has_inline_image_tables(connection)
+            else None
+        )
+        if record is None:
+            return MessageInlineImages("not_recorded")
+        rows = connection.execute(
+            "SELECT r.ref_order, r.attachment_id, r.cid, r.in_new, "
+            "r.preceding_text, r.follows_ref_order, a.content_hash "
+            "FROM inline_image_refs AS r "
+            "LEFT JOIN message_attachments AS a ON a.id = r.attachment_id "
+            "WHERE r.message_id = ? ORDER BY r.ref_order",
+            [stored_message_id],
+        ).fetchall()
+        if not rows:
+            return MessageInlineImages("recorded_none")
+        repeated = _repeated_image_hashes(
+            connection, [row["content_hash"] for row in rows if row["content_hash"]]
+        )
+    finally:
+        connection.close()
+
+    return MessageInlineImages(
+        status="recorded_with_images",
+        boundary_found=bool(record["boundary_found"]),
+        cannot_split=bool(record["is_reply"]) and not record["boundary_found"],
+        images=tuple(
+            InlineImage(
+                ref_order=row["ref_order"],
+                attachment_id=row["attachment_id"],
+                cid=row["cid"],
+                in_new=bool(row["in_new"]),
+                preceding_text=row["preceding_text"],
+                follows_ref_order=row["follows_ref_order"],
+                repeated=row["content_hash"] in repeated,
+            )
+            for row in rows
+        ),
+    )
+
+
+def _repeated_image_hashes(
+    connection: sqlite3.Connection, content_hashes: list[str]
+) -> set[str]:
+    """Hashes in the new content of enough messages; unsplit replies do not count."""
+    # CROSS JOIN keeps the small refs table as the outer loop: content_hash has
+    # no index on the large attachments table.
+    rows = connection.execute(
+        "SELECT a.content_hash FROM inline_image_refs AS r "
+        "CROSS JOIN message_attachments AS a ON a.id = r.attachment_id "
+        "CROSS JOIN inline_image_messages AS m ON m.message_id = r.message_id "
+        "WHERE r.in_new = 1 AND NOT (m.is_reply AND NOT m.boundary_found) "
+        "AND a.content_hash IN (SELECT value FROM json_each(?)) "
+        "GROUP BY a.content_hash HAVING COUNT(DISTINCT r.message_id) >= ?",
+        [json.dumps(content_hashes), _REPEATED_IMAGE_MESSAGES],
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+def get_inline_attachment_flags(
+    database_path: str | Path,
+    message_ids: list[int],
+    *,
+    read_only: bool = False,
+) -> dict[int, tuple[bool, bool | None]]:
+    """``attachment id -> (inline, in new content)``, for every attachment of the
+    given messages that have recorded inline images; other messages are absent.
+
+    "In new content" is None for an attachment that is not inline.
+    """
+    connection = connect_database(database_path, create=False, read_only=read_only)
+    try:
+        if not _has_inline_image_tables(connection):
+            return {}
+        rows = connection.execute(
+            "SELECT a.id, r.in_new FROM message_attachments AS a "
+            "LEFT JOIN inline_image_refs AS r ON r.attachment_id = a.id "
+            "WHERE a.message_id IN (SELECT value FROM json_each(?)) "
+            "AND EXISTS (SELECT 1 FROM inline_image_refs AS x "
+            "WHERE x.message_id = a.message_id)",
+            [json.dumps(message_ids)],
+        ).fetchall()
+    finally:
+        connection.close()
+    return {
+        row[0]: (row[1] is not None, None if row[1] is None else bool(row[1]))
+        for row in rows
     }
 
 
