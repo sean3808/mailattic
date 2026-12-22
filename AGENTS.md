@@ -31,7 +31,7 @@ uv run --locked --exact pyright            # scans only mcp_server.py / mcp_deli
 
 Choosing a route, and the canonical deptry / pip-audit commands with their exit-code meanings → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md). **A non-zero gate is not a found defect by itself**: the gate may have failed to run. Read the output.
 
-The production DB `mailattic.db` (several GB) is the **default target** of every entry point. Every entry point resolves it as `--database` > `MAILATTIC_DB` > `database` in `%APPDATA%\mailattic\config.toml` (or `MAILATTIC_CONFIG`); see [`config.example.toml`](config.example.toml). Never assume a path. Prototypes, experiments, and one-off scripts always pass an explicit `--database` pointing at a scratch path. Backup snapshots live in a `backups/` directory next to the DB file.
+The production DB `mailattic.db` (several GB) is the **default target** of every entry point. Every entry point resolves it as `--database` > `MAILATTIC_DB` > `database` in `%APPDATA%\mailattic\config.toml` (or `MAILATTIC_CONFIG`); see [`config.example.toml`](config.example.toml). Never assume a path; when query results look wrong, first confirm which DB was hit. Prototypes, experiments, and one-off scripts always pass an explicit `--database` pointing at a scratch path. Backup snapshots live in a `backups/` directory next to the DB file.
 
 ## Where to look first
 
@@ -63,7 +63,7 @@ Every entry is the canonical location; globbing around them usually finds a stal
 - **New scripts are Python `.py`** (git hooks included, as pre-commit local hooks: `entry: uv run python scripts/xxx.py`, `language: system`); shell actions use stdlib. The existing `.ps1` / `.sh` files stay; before changing the parameters of a `.ps1` run through `pwsh -File`, read PC-091 in `docs/agents/trigger-resolution-detail.md`.
 - **`PYTHONIOENCODING=utf-8`**: required when running Python directly or using the Python API; the `bes` CLI handles it internally.
 - **WSL writing to `/mnt/<drive>` → always robocopy from Windows or a tar bundle, whatever the file count.** `rsync` / `cp -a` / `tar -x` straight to `/mnt/c/...` once reset the storage controller and corrupted data ([D-20260525-1](docs/decisions/D-20260525-1-no-wsl-write-to-mnt-drive.md)); the commands are in [`docs/wsl-environment.md`](docs/wsl-environment.md).
-- **Work done outside Windows (Linux cloud agent, WSL, container) is a draft PR** until the hosted Windows Full passes on its head: the launcher and `pyright` run only on Windows. Before dispatching such work → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md#work-returned-from-a-non-windows-environment).
+- **Work done outside Windows (Linux cloud agent, WSL, container) is a draft PR** until the hosted Windows Full passes on its head: the launcher and `pyright` run only on Windows. CI skips drafts, so dispatch `ci.yml` manually on the draft's head. Before dispatching such work → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md#work-returned-from-a-non-windows-environment).
 - **The global `bes` is a build snapshot**: `uv run bes` runs the working tree, while other projects run the last released wheel, so a cross-project change takes effect only after a release. The MCP server follows the working tree once Claude Desktop restarts.
 
 ### Tests and one-off artefacts
@@ -116,6 +116,6 @@ Put a role marker on the **first line** of every issue or PR comment, copied who
 
 ## Trigger→Resolution hot
 
-Pitfalls hit at least twice live in `docs/agents/trigger-resolution.md` (the session-park promote flow appends there). Claude Code loads it through the next line; an agent that does not process `@` imports reads that file before judging whether a branch is merged, running long commands or two test runs, dispatching a review of a guard, handling a failed closeout gate, or handing Sean a command to run.
+Pitfalls hit at least twice live in `docs/agents/trigger-resolution.md` (the session-park promote flow appends there). Claude Code loads it through the next line; an agent that does not process `@` imports reads that file before judging whether a branch is merged, running long commands or two test runs, dispatching a review of a guard, handling a failed closeout gate, proving the production DB was only read, or handing Sean a command to run.
 
 @docs/agents/trigger-resolution.md

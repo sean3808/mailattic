@@ -82,6 +82,33 @@ def test_edit_of_contract_table_reminds(tmp_path):
     _assert_reminder(_run(payload, tmp_path))
 
 
+def test_windows_path_to_the_contract_table_reminds(tmp_path):
+    """Claude 在這台機器送的是反斜線路徑。"""
+    _assert_reminder(_run(_post_edit(r"C:\repo\docs\behaviour-contracts.md"), tmp_path))
+
+
+@pytest.mark.parametrize("field", ["content", "old_string"])
+def test_contract_text_in_any_edit_field_reminds(tmp_path, field):
+    """整檔覆寫（Write 的 content）與刪掉契約段（只有 old_string）都要響。"""
+    payload = _post_edit(
+        str(tmp_path / "AGENTS.md"), **{field: "## Behaviour contracts"}
+    )
+    _assert_reminder(_run(payload, tmp_path))
+
+
+def test_settings_route_every_edit_tool_to_the_hook():
+    settings = json.loads(
+        (_REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8")
+    )
+    matchers = [
+        entry["matcher"]
+        for entry in settings["hooks"]["PostToolUse"]
+        if any(_HOOK.name in hook["command"] for hook in entry["hooks"])
+    ]
+    routed = {tool for matcher in matchers for tool in matcher.split("|")}
+    assert {"Edit", "Write", "Bash"} <= routed
+
+
 def _post_bash(command: str) -> dict:
     return {
         "hook_event_name": "PostToolUse",

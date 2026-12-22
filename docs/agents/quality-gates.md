@@ -95,8 +95,8 @@ a change to `scripts/report-diff-coverage.ps1` runs
 
 ### full
 
-Run for medium/high closeout and release. It is authoritative and keeps all
-marked nodes:
+Run for medium/high closeout, and for release when no green `hosted-full`
+exists for `HEAD`. It is authoritative and keeps all marked nodes:
 
 ```powershell
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Full
@@ -161,8 +161,8 @@ implementation feedback, full for medium/high closeout, full-sequential
 for fallback and equivalence proof, and full-coverage only through
 `scripts\report-diff-coverage.ps1` (or the `measure-test-metrics` CI job). `quick` is not release evidence, and no
 route reproduces a raw canonical pytest command by hand outside the
-launcher. Release invokes the same launcher with `-Route Full`; there is no
-hidden sixth pytest variant. A new worker count requires a new immutable
+launcher. Release accepts a green `hosted-full` for `HEAD` and otherwise invokes
+the same launcher with `-Route Full`; there is no hidden sixth pytest variant. A new worker count requires a new immutable
 benchmark and decision.
 
 Every route creates the seven managed leaves below one ignored

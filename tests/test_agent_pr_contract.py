@@ -16,6 +16,7 @@ MARKDOWN_HEADING = re.compile(
 # What every session pays for. Codex stops reading project instructions at 32 KiB and
 # Claude follows a shorter file better, so growth has to be a decision, not drift.
 ALWAYS_LOADED_BUDGET = 19_000
+CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
 
 
 def _heading_section_ranges(markdown: str) -> dict[str, tuple[int, int]]:
@@ -73,15 +74,17 @@ def test_ready_for_agent_brief_is_declared_to_be_the_review_baseline():
 
 
 def _always_loaded() -> list[Path]:
-    """AGENTS.md plus everything it pulls in through `@path` lines."""
+    """AGENTS.md plus everything it pulls in through `@path` imports."""
     files, queue = [], [AGENTS]
     while queue:
         path = queue.pop()
         if path in files:
             continue
         files.append(path)
-        text = path.read_text(encoding="utf-8")
-        queue += [path.parent / m for m in re.findall(r"^@(\S+)\s*$", text, re.M)]
+        # Claude Code expands `@path` anywhere in a line, but not inside code.
+        prose = CODE.sub("", path.read_text(encoding="utf-8"))
+        targets = (path.parent / m for m in re.findall(r"(?<!\S)@([\w./-]*\w)", prose))
+        queue += [t for t in targets if t.is_file()]
     return files
 
 
@@ -101,7 +104,12 @@ def test_always_loaded_documents_stay_within_budget():
 def test_agents_md_indexes_every_contract_title():
     """根檔的索引是契約表標題的第二份拷貝；少一條，agent 就不知道要先讀那一列。"""
     table = (REPO_ROOT / "docs" / "behaviour-contracts.md").read_text(encoding="utf-8")
-    titles = dict(re.findall(r"^\| (\d+) \| \*\*(.+?)\*\*", table, re.MULTILINE))
+    row = re.compile(r"^\| (\d+) \| \*\*(.+?)\*\*( \((?:CLI|MCP) form)?", re.MULTILINE)
+    # A title may cite its ADR inside the parentheses; the index leaves that out.
+    titles = {
+        number: re.sub(r", \[D-[^)]+\)", "", title) + (f"{form})" if form else "")
+        for number, title, form in row.findall(table)
+    }
     index = dict(
         re.findall(
             r"^- #(\d+) (.+)$",
@@ -110,12 +118,23 @@ def test_agents_md_indexes_every_contract_title():
         )
     )
     assert titles
-    assert index.keys() == titles.keys()
-    form = re.compile(r" \((?:CLI|MCP) form.*$")
-    for number, title in index.items():
-        assert form.sub("", title) == form.sub("", titles[number]), (
-            f"AGENTS.md index #{number} does not match docs/behaviour-contracts.md"
-        )
+    assert index == titles, "AGENTS.md index does not match docs/behaviour-contracts.md"
+
+
+def test_contract_section_links_to_the_table():
+    """/closeout 的契約閘只從這一段的連結找到契約表；連結移走，閘就靜默瞎掉。"""
+    section = _section(AGENTS, "behaviour-contracts")
+    assert "](docs/behaviour-contracts.md)" in section, (
+        "keep the link to docs/behaviour-contracts.md inside this section: "
+        "/closeout's contract gate finds the table only through it"
+    )
+
+
+def test_pr_delivery_section_states_every_requirement():
+    """PR 範本與三份文件都指到這一段；CI 只擋得到標題與 Closes。"""
+    section = _section(AGENTS, "pull-request-delivery-contract")
+    for phrase in ("`## Squash message`", "why", "`Closes #n`", "**ready for review**"):
+        assert phrase in section, f"PR delivery section no longer states {phrase}"
 
 
 @pytest.mark.parametrize("folder", [".", "src"])
