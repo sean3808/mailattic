@@ -89,7 +89,7 @@ _Source: `[mailattic-dev 2026-10]`._
 
 ### C6 — A new repair path runs only after the old path fails; logic that drops content keeps it when it cannot tell
 
-Placed in front, a repair reroutes input that was already correct; a cleaner that treats an unclosed tag as noise swallows the rest of the body. In a fix to decoding, cleaning, or quote splitting, the old path must still run first, and the dropping branch needs an explicit "cannot tell, keep it" exit. When a shared traversal or parse function changes, compare the output of every caller, not only the one that was broken. Not applicable to new features that reroute no existing input, nor to an allowlist sanitiser, whose job is to drop what it does not recognise (D-20261118-2).
+Placed in front, a repair reroutes input that was already correct; a cleaner that treats an unclosed tag as noise swallows the rest of the body. In a fix to decoding, cleaning, or quote splitting, the old path must still run first, and the dropping branch needs an explicit "cannot tell, keep it" exit. When a shared traversal or parse function changes, compare the output of every caller, not only the one that was broken. Not applicable to new features that reroute no existing input. An allowlist sanitiser may drop unlisted markup on purpose (D-20261118-2); losing visible text there is still a violation.
 
 _Source: `docs/agents/trigger-resolution-detail.md` PC-230; #92 (every-caller comparison)._
 
@@ -169,7 +169,7 @@ _Source: `docs/agents/trigger-resolution-detail.md` PC-079._
 
 ### E8 — A guard's regression test violates only that guard and names which one refused
 
-Checks that share one failure form (same exit code, same exception type) cover for each other, so the test stays green with the new guard removed. Build the input to break only the rule under test, assert on the message that identifies it, and show in the PR that the test goes red with the guard commented out. Not applicable to pure transformation or calculation tests.
+Checks that share one failure form (same exit code, same exception type) cover for each other, so the test stays green with the new guard removed. Build the input to break only the rule under test, assert on the message that identifies it, and show in the PR that the test goes red with the guard commented out. To prove one term of a count is needed, compare the same input with and without it (E3). Not applicable to pure transformation or calculation tests.
 
 _Source: `docs/agents/trigger-resolution-detail.md` PC-096._
 
@@ -177,9 +177,9 @@ _Source: `docs/agents/trigger-resolution-detail.md` PC-096._
 
 ## F. Guards
 
-### F1 — Judge a guard against its stated threat model
+### F1 — Judge a guard against its threat model, not against every conceivable bypass
 
-A change that adds or alters a guard (authorisation gate, boundary guard, never-overwrite or never-delete promise) must have its threat model stated in the issue or an ADR: who the principal is, what the confused deputy can do, and which residual risks are accepted. A bypass inside that model is a defect; one outside it, or one the issue already accepted, is not a finding. Without the statement, review finds one more bypass every round and never converges.
+For a change to a guard (authorisation gate, boundary guard, never-overwrite or never-delete promise), take the principal, what the confused deputy can do, the accepted residual risks, and the settled designs from the issue, the ADR, or the dispatch. A bypass inside that model is a defect; one outside it, or one already accepted, is not a finding. If none of them states the model, ask for it before listing bypasses: without it, review finds one more every round and never converges.
 
 _Source: `docs/decisions/D-20260908-1-guards-defend-confused-deputy-not-deliberate-collision.md`; `docs/agents/trigger-resolution-detail.md` PC-204._
 

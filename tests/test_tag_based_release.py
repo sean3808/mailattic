@@ -1147,16 +1147,24 @@ def test_operator_docs_distinguish_backup_release_and_skill_archive():
         "AGENTS.md must keep its pointer to the release procedure"
     )
 
-    assert "scripts\\release.ps1 -Tag bes-vYYYY.MM.DD.N" in combined
-    assert "scripts\\install-release-pre-push.ps1" in combined
-    assert "scripts\\reinstall-global.ps1" in combined
+    for phrase in (
+        "scripts\\release.ps1 -Tag bes-vYYYY.MM.DD.N",
+        "scripts\\install-release-pre-push.ps1",
+        "scripts\\reinstall-global.ps1",
+        "備份",
+        "archive",
+        "skill",
+        "GitHub Actions",
+        "pyproject.toml",
+    ):
+        assert phrase in combined, (
+            f"README + AGENTS.md + release doc no longer mention {phrase!r}; they must "
+            "keep push, release, and skill archive apart"
+        )
     # Case-folded: the claim under test is that the docs say a push is only a
     # backup, and "git push" is written lowercase in prose and uppercase at the
     # start of a sentence. Casing carries none of that meaning.
-    assert "git push" in combined.lower() and "備份" in combined
-    assert "archive" in combined and "skill" in combined
-    assert "GitHub Actions" in combined
-    assert "pyproject.toml" in combined
+    assert "git push" in combined.lower(), "the docs must say a push is only a backup"
     assert "publish-cli-on-archive" not in agents
 
 

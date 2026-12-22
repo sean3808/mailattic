@@ -60,7 +60,7 @@ Every entry is the canonical location; globbing around them usually finds a stal
 ### Environment
 
 - **Windows 11 / Python 3.13 / `uv` / `.venv/`**, run locally. Use `uv` for everything: pip, poetry, a bare `python`, and older Pythons are out. Source PSTs are read-only.
-- **New scripts are Python `.py`** (git hooks included, as pre-commit local hooks: `entry: uv run python scripts/xxx.py`, `language: system`); shell actions use stdlib. The existing `.ps1` / `.sh` files stay as they are.
+- **New scripts are Python `.py`** (git hooks included, as pre-commit local hooks: `entry: uv run python scripts/xxx.py`, `language: system`); shell actions use stdlib. The existing `.ps1` / `.sh` files stay; before changing the parameters of a `.ps1` run through `pwsh -File`, read PC-091 in `docs/agents/trigger-resolution-detail.md`.
 - **`PYTHONIOENCODING=utf-8`**: required when running Python directly or using the Python API; the `bes` CLI handles it internally.
 - **WSL writing to `/mnt/<drive>` → always robocopy from Windows or a tar bundle, whatever the file count.** `rsync` / `cp -a` / `tar -x` straight to `/mnt/c/...` once reset the storage controller and corrupted data ([D-20260525-1](docs/decisions/D-20260525-1-no-wsl-write-to-mnt-drive.md)); the commands are in [`docs/wsl-environment.md`](docs/wsl-environment.md).
 - **Work done outside Windows (Linux cloud agent, WSL, container) is a draft PR** until the hosted Windows Full passes on its head: the launcher and `pyright` run only on Windows. Before dispatching such work → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md#work-returned-from-a-non-windows-environment).
@@ -69,11 +69,11 @@ Every entry is the canonical location; globbing around them usually finds a stal
 ### Tests and one-off artefacts
 
 - **pytest runs only through the four routes of `scripts\invoke-pytest.ps1`**, with no environment variables needed. Exit 18 only means the volume could not be established (dangling junction, UNC).
-- **One-off artefacts stay under `.project-runtime/`**: fixtures, scratch DBs, and test output use `tmp_path` (the launcher points it there). Other tool output goes to an existing managed leaf; before adding a new ignored path, read the runtime contract in `scripts/project-tool-environment.ps1`.
+- **One-off artefacts stay under `.project-runtime/`**: fixtures, scratch DBs, and test output use `tmp_path` (the launcher points it there). Other tool output goes to an existing managed leaf; before adding a new ignored path, read the runtime contract in `scripts/project-tool-environment.ps1`. For an artefact a contract places outside the working tree → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md#artefacts-a-contract-places-outside-the-working-tree).
 
 ### git, review, and merge
 
-- **main has several writers**: check `git status --short` before starting, and leave every pre-existing change unrelated to the task exactly as it is (unreverted, unoverwritten, unstaged). Stage by explicit path (`git add -A` / `git add .` sweep in other writers' files), confirm each file with `git diff --cached --name-only` before committing, trust the `[<branch> <sha>]` that `git commit` prints as the landing point, and re-check `git branch --show-current` before pushing. The offending session sees no symptom at all; only a later `--stat` reveals it (PC-088 / PC-133).
+- **main has several writers**: check `git status --short` before starting, and leave every pre-existing change unrelated to the task exactly as it is (unreverted, unoverwritten, unstaged). Stage by explicit path (`git add -A` / `git add .` sweep in other writers' files), confirm each file with `git diff --cached --name-only` before committing, trust the `[<branch> <sha>]` that `git commit` prints as the landing point, and re-check `git branch --show-current` before pushing. Run a gate that takes minutes on a feature branch, not with work staged on a shared one; delete a branch by listing its SHA, checking it, and deleting it in one call. The offending session sees no symptom at all; only a later `--stat` reveals it (PC-088 / PC-133).
 - **Everything reaches `main` through a squash-merged PR.** The server protects `main` and requires `hosted-full` ([D-20261113-1](docs/decisions/D-20261113-1-hosted-windows-full-is-merge-evidence.md)). Squash-only is deliberate ([D-20260812-1](docs/decisions/D-20260812-1-keep-squash-only-merge.md)): merge on GitHub, and use `--ff-only` only to sync local main to `origin/main`. Only the coordinator (the session Sean is talking to) merges; a dispatched Lead or Worker reports `blocked: ready-to-merge`. When Sean is asked first → [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md#squash-merging-a-pr).
 - **Size decides the semantic review** ([D-20260820-1](docs/decisions/D-20260820-1-review-trigger-is-change-size-not-pr.md)): M/L always get one, wherever they were produced; S (config, docs, archive, chore, a known one-liner) skips it; unclear counts as M.
 
@@ -116,6 +116,6 @@ Put a role marker on the **first line** of every issue or PR comment, copied who
 
 ## Trigger→Resolution hot
 
-Pitfalls hit at least twice live in `docs/agents/trigger-resolution.md` (the session-park promote flow appends there). Claude Code loads it through the next line; an agent that does not process `@` imports reads that file before touching git concurrency, long-running commands, a failed closeout gate, or anything Sean must run himself.
+Pitfalls hit at least twice live in `docs/agents/trigger-resolution.md` (the session-park promote flow appends there). Claude Code loads it through the next line; an agent that does not process `@` imports reads that file before judging whether a branch is merged, running long commands or two test runs, dispatching a review of a guard, handling a failed closeout gate, or handing Sean a command to run.
 
 @docs/agents/trigger-resolution.md

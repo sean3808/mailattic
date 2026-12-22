@@ -62,7 +62,7 @@ title: 展示提前、與遠端化脫鉤——在全新的公開 repo 以 mailat
 
 同一次也定了 README 的寫法：當成使用文件寫，能用與不能用的路徑照實列，不寫「這是展示、不是產品」這類定位宣告。[D-20260813-2](D-20260813-2-open-source-is-showcase-not-product.md) 的實質不變（不為假想使用者付跨平台成本），只是不對外宣告。README 也不再有介紹開發過程的段落。
 
-第 6 點的其餘部分不變：`docs/decisions/` 整批帶、行為契約與交付流程留在 `AGENTS.md`。
+第 6 點的其餘部分不變：`docs/decisions/` 整批帶、行為契約與交付流程留在 `AGENTS.md`（後半句已由文末 2026-12-22 補記改寫）。
 
 ## 補記 2026-10-14：日期放掉，改成清單做完才公開（Sean）
 
@@ -77,3 +77,13 @@ Sean 2026-10-14 表示沒有硬性期限，而這套系統是他最重要的基�
 **同日再定：先搬家、後公開，兩步拆開（Sean）。** 搬家＝Sean 的日常使用（信庫、每日同步、全域 `bes` 與 skill、CoWork）改跑新這一版，遠端先用私有的；公開仍是最後一步，照 Decision 第 2 點另建全新的公開 repo、以最終的樹當第一個 commit，私有期間的提交紀錄不帶。Consequences 裡「改名在搬家的同一步做」不變，變的只是搬家不再等公開。缺陷票直接修在這條線上，舊 repo 的 main 不再收程式修正；公開之前 issue 留在舊 repo。「兩個收不回來的動作」原封不動留在最後。
 
 放掉日期之後，Rejected alternatives 裡以時程為理由的兩條（第一版就做到樣本可跑、多人共用）失去了那個理由；兩者沒有因此被採納，要重開需另行決定。
+
+## 補記 2026-12-22：契約全文移出 `AGENTS.md`（Sean 選 #199 方案 A）
+
+2026-10-13 補記的「行為契約與交付流程留在 `AGENTS.md`」改為：
+
+- 七列契約的全文與錨點測試住 [`docs/behaviour-contracts.md`](../behaviour-contracts.md)，語意不變。
+- 把關段與七個標題留在 `AGENTS.md`，理由見 [D-20260820-3](D-20260820-3-migrate-to-contract-anchored-flowback.md)：不在每次載入的位置時曾兩次沒送達。
+- 原本的「Delivery flow」四步拿掉，內容已由把關段、[`issue-tracker.md`](../agents/issue-tracker.md) 與 PR 交付段涵蓋。
+
+原因是 `AGENTS.md` 離 Codex 的 32 KiB 上限只剩約 1.2 KB，而契約全文只有改到相關行為時才用得到。

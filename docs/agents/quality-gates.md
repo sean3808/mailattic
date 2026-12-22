@@ -508,7 +508,7 @@ Asia/Taipei) and manual dispatch, and calls the canonical launcher with
 manual dispatch runs all four jobs for the selected ref. To check a draft before marking it
 ready, manually dispatch its head ref. Local Full remains a development check
 and fallback. `scripts/release.ps1` accepts a green `hosted-full` for `HEAD` and
-runs local Full only when it finds none.
+runs local Full only when it finds none; a failed `hosted-full` stops the release.
 
 The two green signals have different meanings:
 

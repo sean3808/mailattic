@@ -21,7 +21,7 @@
 **Sync 規則**（單向 Windows → WSL，安全方向）：
 - WSL mirror **不是** git；每次跑 smoke / integration 前必須手動 sync 改動過去
 - WSL → Windows 大量小檔禁用（PC-026，見 D-20260525-1）
-- WSL 端寫 `/mnt/<drive>` 不看檔案數量，一律改走 robocopy 或 tar bundle（[D-20260525-1](decisions/D-20260525-1-no-wsl-write-to-mnt-drive.md)）。呼叫 wsl 執行腳本時**必須**用 `MSYS_NO_PATHCONV=1` 包裝 wsl 命令 + 寫成 .sh 檔執行（PC-038 + PC-041：Git Bash inline `bash -c '...'` 內含 `/mnt/c/...` 或 `/root/...` 會被 MSYS 翻成 Windows path，$variable 被吞為空字串）
+- WSL 端寫 `/mnt/<drive>` 不看檔案數量，一律改走 robocopy 或 tar bundle（[D-20260525-1](decisions/D-20260525-1-no-wsl-write-to-mnt-drive.md)）：在 Windows 端跑 `robocopy "\\wsl$\Ubuntu-24.04\..." "C:\..." /E /Z /R:2 /W:2 /MT:8`，或先在 WSL 用 `tar -czf` 打包成一個檔再搬。呼叫 wsl 執行腳本時**必須**用 `MSYS_NO_PATHCONV=1` 包裝 wsl 命令 + 寫成 .sh 檔執行（PC-038 + PC-041：Git Bash inline `bash -c '...'` 內含 `/mnt/c/...` 或 `/root/...` 會被 MSYS 翻成 Windows path，$variable 被吞為空字串）
 
 > **🔴 硬性規則 — WSL 端任何 `uv` 操作只在 `/root/projects`，禁在 `/mnt/c` 上執行 `uv`**（PC-017 reparse-point 污染根因）。在 WSL 內對 `/mnt/c/IT_Projects/mailattic/.venv`（即 Windows 開發 venv）跑 `uv sync` / `uv run` 會種進 Linux-only 的 `lib64` reparse point，被 Windows file lock 卡住，使隔日 Windows 端 `uv` 操作（含每日同步若誤用 `uv run`）silent 失敗。任何 WSL 上的 `uv sync` / `uv run` / venv rebuild **一律**在 ext4 mirror `/root/projects/mailattic` 上做，絕不在 `/mnt/c` mount 上做。每日同步排程本身已改呼叫 Windows-native 全域 `bes`（不再 `uv run`），不碰任何 venv；此禁令守的是手動 WSL 操作不要再生污染向量。背景見 `harden-sync-scheduling` change 與 PC-017。
 

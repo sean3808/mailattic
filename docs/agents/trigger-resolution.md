@@ -2,7 +2,7 @@
 
 > **本檔每個 session 都會載入**。每格一句；成因、補救步驟、實測細節在 [`trigger-resolution-detail.md`](trigger-resolution-detail.md) 的同一個 `PC-NNN`，一句話不夠用時才讀。
 > **寫入方**：session-park 的 promote 流程。`hit_count >= 2` 的候選過 dedup gate 後，完整四欄 append 到 detail 檔，本檔只加精簡的一列。只在改某一類檔案時才會踩到的，寫到那一類的召回點，不佔本檔。
-> **已移到召回點，不再升回本檔**：PC-079、PC-096、PC-204、PC-230、PC-231（`CODING_STANDARDS.md`），PC-074、PC-104（`docs/mcp-server-contract.md`），PC-077、PC-088、PC-133（`AGENTS.md` 的測試與 git 規則），PC-091（只留 detail：新腳本一律用 Python），PC-270（只留 detail：全域 hook 已擋）。
+> **已移到召回點，不再升回本檔**：PC-079、PC-096、PC-230、PC-231（`CODING_STANDARDS.md`），PC-074、PC-104（`docs/mcp-server-contract.md`），PC-077、PC-088、PC-133（`AGENTS.md` 的常用指令與 git 規則），PC-091（只留 detail：新腳本一律用 Python），PC-270（只留 detail：全域 hook 已擋）。
 
 | Trigger 症狀 | 適用 | 做法 | 不適用 |
 |---|---|---|---|
@@ -13,3 +13,4 @@
 | 正式 DB 寫入、寄信、`release.ps1` 被 auto mode 擋下 | auto mode；動作屬 real-world transaction | 直接把完整指令（語法照上一列 PC-177）交給 Sean 以 `!` 跑，或請他加 permission rule → PC-210 | 唯讀 probe、dry-run |
 | 測試一次冒出一整批與改動無關的 error，或以 `PermissionError [WinError 32]` 收場 | 同一個工作目錄同時有兩個 pytest（常見：背景在跑完整測試，前景又跑一次） | 背景有測試在跑時前景只做唯讀的事；等它結束再跑，並行的那兩次結果都不算數 → PC-227 | 不同工作目錄各跑各的 |
 | 證明「只讀正式信庫」時，旁邊多出或改了 `-wal`／`-shm` | WAL 模式資料庫，含 `mode=ro` 唯讀開啟 | 唯讀開啟也會建出這兩個檔：看主檔大小與修改時間，`-wal` 非空才算寫入，`-shm` 不當證據；不要去刪它們 → PC-169 | 非 WAL 模式 |
+| 守門類改動的跨模型審查每輪都答得出「還能怎麼繞過」 | 送審的是守門類改動，審查沒拿到威脅模型 | 第 1 輪就附 [D-20260908-1](../decisions/D-20260908-1-guards-defend-confused-deputy-not-deliberate-collision.md)、該票的 principal／deputy 劃線、已接受的殘留風險、不在審查範圍的設計 → PC-204 | 判準內側找到的問題照修 |
