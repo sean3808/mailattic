@@ -716,6 +716,18 @@ def strip_quote_tail(text: str) -> str:
     return _parse_body_quotes(text).stripped_text
 
 
+def new_content_spans(text: str) -> list[tuple[int, int]]:
+    """The spans of *text* (``\n`` line endings) that strip_quote_tail keeps."""
+    analysis = _parse_body_quotes(text)
+    if analysis.stripped_text == text:
+        return [(0, len(text))]
+    if analysis.top_posted_cut is not None:
+        return [(0, analysis.top_posted_cut)]
+    return [
+        (start, end) for start, end, kind in analysis.line_spans if kind == "normal"
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Thread walker
 # ---------------------------------------------------------------------------

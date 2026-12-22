@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tempfile
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
 from email import policy
@@ -1393,10 +1394,101 @@ def _text_before_image(before: str) -> str | None:
     return None
 
 
+# A marker, or a character that neither a marker nor a table layout can add.
+_ALIGNMENT_CHAR = re.compile(_IMAGE_MARKER.pattern + r"|[^\s|]")
+
+
+def _key_offsets(text: str) -> list[int]:
+    """Offsets of the characters two renderings of one HTML body share."""
+    return [m.start() for m in _ALIGNMENT_CHAR.finditer(text) if len(m.group()) == 1]
+
+
+def _aligned_index(keys: str, other: str, index: int) -> int:
+    """The index in *other* of the point just before ``keys[index]``.
+
+    The two differ only where a table laid out differently, so the point is
+    found by the text around it, nearest to the same index.
+    """
+    if keys == other:
+        return index
+    for size in (40, 16, 6, 2):
+        before, after = keys[max(0, index - size) : index], keys[index : index + size]
+        for context, lead in (
+            (before + after, len(before)),
+            (after, 0),
+            (before, len(before)),
+        ):
+            if not context:
+                continue
+            found = [m.start() + lead for m in re.finditer(re.escape(context), other)]
+            if found:
+                return min(found, key=lambda point: abs(point - index))
+    return min(index, len(other))
+
+
+def _split_marked_text(
+    clean: str, marked: str, split: bool
+) -> tuple[dict[int, bool], str, str]:
+    """Which side each marker is on, then the new and the quoted part of *marked*.
+
+    The sides are decided on the marker-free *clean* text; markers only locate
+    images. ``split`` False means all of it is new content.
+    """
+    from .query import new_content_spans  # query imports storage
+
+    offsets = _key_offsets(marked)
+    keys = "".join(marked[offset] for offset in offsets)
+    if split:
+        clean_offsets = _key_offsets(clean)
+        clean_keys = "".join(clean[offset] for offset in clean_offsets)
+        # Neighbouring lines are one run of key characters: align each run once.
+        runs: list[list[int]] = []
+        for span in new_content_spans(clean):
+            first, last = (bisect_left(clean_offsets, offset) for offset in span)
+            if runs and first <= runs[-1][1]:
+                runs[-1][1] = last
+            else:
+                runs.append([first, last])
+        is_new = [False] * len(keys)
+        for first, last in runs:
+            start = 0 if first == 0 else _aligned_index(clean_keys, keys, first)
+            end = (
+                len(keys)
+                if last == len(clean_keys)
+                else _aligned_index(clean_keys, keys, last)
+            )
+            is_new[start:end] = [True] * len(is_new[start:end])
+    else:
+        is_new = [True] * len(keys)
+
+    # An image touching new content on either side is new.
+    side_of: dict[int, bool] = {}
+    for marker in _IMAGE_MARKER.finditer(marked):
+        index = bisect_left(offsets, marker.start())
+        side_of[int(marker.group(1))] = index == 0 or any(is_new[index - 1 : index + 1])
+
+    def part(wanted: bool) -> str:
+        dropped = {
+            offset for offset, new in zip(offsets, is_new, strict=True) if new != wanted
+        }
+        text = "".join(
+            char for offset, char in enumerate(marked) if offset not in dropped
+        )
+        return _IMAGE_MARKER.sub(
+            lambda m: m.group() if side_of[int(m.group(1))] == wanted else "", text
+        )
+
+    return side_of, part(True), part(False)
+
+
 def _inline_image_record(
     message: Any, attachments: list[dict[str, object]], parts: list[Any]
 ) -> InlineImageRecord:
-    """Which images the HTML body references, and where each one sits (#187)."""
+    """Which images the HTML body references, and where each one sits (#187).
+
+    Every image of a message that is not a reply is new content, whatever
+    boundary stripping finds.
+    """
     from .query import render_text, strip_quote_tail  # query imports storage
 
     is_reply = any(
@@ -1416,22 +1508,21 @@ def _inline_image_record(
         sources.append(src)
         return f"\ue100{len(sources) - 1}\ue101"
 
-    texts: list[str] = []
-    for content in html_parts:
-        extractor = _HTMLTextExtractor(image_marker=mark)
-        extractor.feed(content)
-        extractor.close()
-        texts.append(extractor.get_text().strip())
-    rendered = render_text(
-        strip_table_fidelity_warnings("\n\n".join(text for text in texts if text))
-    )
-    new_text = strip_quote_tail(rendered)
-    boundary_found = new_text != rendered
-    # A top-posted reply leaves the quoted history as the tail of the text.
-    quoted_text = (
-        rendered[len(new_text) :]
-        if boundary_found and rendered.startswith(new_text)
-        else rendered
+    def convert(image_marker: Callable[[str], str] | None) -> str:
+        texts: list[str] = []
+        for content in html_parts:
+            extractor = _HTMLTextExtractor(image_marker=image_marker)
+            extractor.feed(content)
+            extractor.close()
+            texts.append(extractor.get_text().strip())
+        joined = "\n\n".join(text for text in texts if text)
+        rendered = render_text(strip_table_fidelity_warnings(joined))
+        return rendered.replace("\r\n", "\n").replace("\r", "\n")
+
+    clean = convert(None)
+    boundary_found = strip_quote_tail(clean) != clean
+    side_of, new_text, quoted_text = _split_marked_text(
+        clean, convert(mark), boundary_found and is_reply
     )
 
     # ``build_normalized_message`` drops nameless attachments: index the rest.
@@ -1451,8 +1542,8 @@ def _inline_image_record(
         index, dot_collapsed = _match_content_id(cid, content_ids)
         image = cid if index is None else index
         image_of.append(image)
-        marker = f"\ue100{number}\ue101"
-        in_new = marker in new_text or marker not in rendered
+        # A marker that rendering deleted counts as new: do not hide it.
+        in_new = side_of.get(number, True)
         if image not in chosen or (in_new and not chosen[image][1]):
             chosen[image] = (number, in_new)
             matches[image] = (index, cid, dot_collapsed)
@@ -1843,6 +1934,7 @@ class _HTMLTextExtractor(HTMLParser):
         value and returns a word to place where the image sits."""
         super().__init__()
         self._image_marker = image_marker
+        self._pre_depth = 0
         self._lines: list[str] = []
         self._words: list[str] = []
         self._skipped: list[str] = []
@@ -1897,6 +1989,8 @@ class _HTMLTextExtractor(HTMLParser):
         if tag in _HTML_SKIPPED_TAGS:
             self._skip_depth += 1
             return
+        if tag == "pre":
+            self._pre_depth += 1
         if tag not in _HTML_GLUE_TAGS:
             self._glue = False
         if not self._skip_depth:
@@ -1936,6 +2030,8 @@ class _HTMLTextExtractor(HTMLParser):
             if not self._skip_depth:
                 self._skipped = []
             return
+        if tag == "pre":
+            self._pre_depth = max(0, self._pre_depth - 1)
         if tag not in _HTML_GLUE_TAGS:
             self._glue = False
         if tag in _HTML_CELL_TAGS:
@@ -1953,6 +2049,12 @@ class _HTMLTextExtractor(HTMLParser):
             self._end_line()
 
     def handle_data(self, data: str) -> None:
+        if self._image_marker is not None:
+            # The sender's text must not look like a marker, and a source line
+            # wrap is not a line the reader sees.
+            data = data.replace("\ue100", "").replace("\ue101", "")
+            if not self._pre_depth:
+                data = re.sub(r"[\r\n]+", " ", data)
         if not data.strip():
             self._glue = False
             return

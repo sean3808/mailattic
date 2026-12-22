@@ -256,15 +256,11 @@ def test_body_text_is_the_same_as_the_unrecorded_parse(tmp_path: Path) -> None:
         "<table><tr><td>品項</td><td>圖</td></tr>"
         '<tr><td>甲</td><td><img src="cid:a@example"></td></tr></table>'
     )
-    raw = _eml(html, {"a@example": "a.png"})
-    path = tmp_path / "one.eml"
-    path.write_bytes(raw)
 
-    database = _import(tmp_path, raw)
+    database = _import(tmp_path, _eml(html, {"a@example": "a.png"}))
 
-    assert _rows(database, "SELECT body_text FROM messages") == [
-        (str(parser._parse_eml_file(path)["body_text"]).strip(),)
-    ]
+    # What base 2c719f1 extracts for this HTML.
+    assert _rows(database, "SELECT body_text FROM messages") == [("品項 | 圖\n甲 |",)]
     assert len(_refs(database)) == 1
 
 
@@ -310,7 +306,7 @@ def _assert_persisted_but_not_recorded(database: Path) -> None:
 
 
 def test_write_failure_keeps_the_message_and_no_partial_record(
-    tmp_path: Path,
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     database = initialize_database(tmp_path / "scratch.db")
     connection = sqlite3.connect(database)
@@ -327,6 +323,12 @@ def test_write_failure_keeps_the_message_and_no_partial_record(
     _import(tmp_path, _eml(_ISSUE_HTML, _ISSUE_IMAGES))
 
     _assert_persisted_but_not_recorded(database)
+    (warning,) = [
+        line for line in capsys.readouterr().err.splitlines() if "inline-image" in line
+    ]
+    assert "attachment-inline-record" in warning
+    for content in ("secret", "Placeholder", "example.com", ".eml", "INBOX"):
+        assert content not in warning
 
 
 def test_compute_failure_keeps_the_message(
@@ -389,3 +391,111 @@ def test_empty_cid_does_not_match_a_part_without_content_id(tmp_path: Path) -> N
     database = _import(tmp_path, message.as_bytes())
 
     assert _rows(database, "SELECT attachment_id FROM inline_image_refs") == [(None,)]
+
+
+def _sides(database: Path) -> list[tuple]:
+    """``(name, in_new)`` per reference."""
+    return [(row[1], row[2]) for row in _refs(database)]
+
+
+def test_leading_image_above_a_top_banner_hides_nothing(tmp_path: Path) -> None:
+    html = (
+        '<img src="cid:logo@example"><p>[EXTERNAL]</p><p>請看新圖</p>'
+        '<img src="cid:new@example">'
+    )
+    images = {"logo@example": "logo.png", "new@example": "new.png"}
+
+    database = _import(tmp_path, _eml(html, images, reply=True))
+
+    assert _messages(database) == [(1, 0)]
+    assert _sides(database) == [("logo.png", 1), ("new.png", 1)]
+
+
+def test_image_on_the_line_right_before_a_quote_header(tmp_path: Path) -> None:
+    html = (
+        "<p>新的內容</p>"
+        '<p><img src="cid:new@example">From: someone@example.com</p>'
+        "<p>Sent: Monday, 3 March 2025 09:00</p>"
+        '<p>舊的內容</p><img src="cid:old-logo@example">'
+    )
+
+    database = _import(tmp_path, _eml(html, _ISSUE_IMAGES, reply=True))
+
+    assert _messages(database) == [(1, 1)]
+    assert _refs(database) == [
+        (1, "new.png", 1, "新的內容", None, 0),
+        (2, "old-logo.png", 0, "舊的內容", None, 0),
+    ]
+
+
+def test_table_that_changes_layout_with_markers_still_splits(tmp_path: Path) -> None:
+    """Image-only cells turn a plain table into a data table with repeated text."""
+    html = (
+        '<table><tr><td rowspan="2">品項甲</td><td><img src="cid:a@example"></td></tr>'
+        '<tr><td><img src="cid:b@example"></td></tr></table><p>以上</p>'
+        + _QUOTE_HEADER
+        + '<p>舊的內容</p><img src="cid:c@example">'
+    )
+    images = {"a@example": "a.png", "b@example": "b.png", "c@example": "c.png"}
+
+    database = _import(tmp_path, _eml(html, images, reply=True))
+
+    assert _sides(database) == [("a.png", 1), ("b.png", 1), ("c.png", 0)]
+
+
+def test_interleaved_reply_splits_by_line(tmp_path: Path) -> None:
+    html = (
+        "<p>&gt; 問題一</p><p>&gt; 第二行</p>"
+        '<p><img src="cid:q@example"></p>'
+        "<p>&gt; 第三行</p><p>回答如下</p>"
+        '<img src="cid:a@example">'
+    )
+    images = {"q@example": "q.png", "a@example": "a.png"}
+
+    database = _import(tmp_path, _eml(html, images, reply=True))
+
+    assert _messages(database) == [(1, 1)]
+    assert _sides(database) == [("q.png", 0), ("a.png", 1)]
+    assert _refs(database)[1][3] == "回答如下"
+
+
+def test_every_image_of_a_non_reply_is_new(tmp_path: Path) -> None:
+    html = (
+        "<p>轉寄給你</p><p>-----Original Message-----</p><p>原本的話</p>"
+        '<img src="cid:a@example">'
+    )
+
+    database = _import(tmp_path, _eml(html, {"a@example": "a.png"}))
+
+    # The boundary is still recorded as stripping finds it.
+    assert _messages(database) == [(0, 1)]
+    assert _refs(database) == [(1, "a.png", 1, "原本的話", None, 0)]
+
+
+@pytest.mark.parametrize(
+    ("html", "preceding"),
+    [
+        (
+            "<p>Please change the outer carton label\r\nto look like\r\nthis:</p>",
+            "…l to look like this:",
+        ),
+        ("<p>外箱標籤請改成\r\n下面這樣：</p>", "外箱標籤請改成 下面這樣："),
+        ("<pre>第一行\n第二行</pre>", "第二行"),
+    ],
+)
+def test_source_line_wraps_do_not_cut_the_preceding_text(
+    tmp_path: Path, html: str, preceding: str
+) -> None:
+    database = _import(
+        tmp_path, _eml(html + '<img src="cid:a@example">', {"a@example": "a.png"})
+    )
+
+    assert _refs(database) == [(1, "a.png", 1, preceding, None, 0)]
+
+
+def test_sender_text_cannot_forge_an_image_marker(tmp_path: Path) -> None:
+    html = '<p>圖\ue1009\ue101</p><img src="cid:a@example">'
+
+    database = _import(tmp_path, _eml(html, {"a@example": "a.png"}))
+
+    assert _refs(database) == [(1, "a.png", 1, "圖9", None, 0)]

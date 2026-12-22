@@ -558,7 +558,11 @@ def _handle_attachments(args: argparse.Namespace) -> int:
             dedupe=args.dedupe,
         )
         if args.new_inline_images:
-            inline = get_inline_images(args.database, args.message_db_id)
+            try:
+                inline = get_inline_images(args.database, args.message_db_id)
+            except KeyError as exc:  # no such message
+                print(_format_exception_message(exc), file=sys.stderr)
+                return 2
             if inline.status == "not_recorded":
                 print(
                     f"error: 訊息 {args.message_db_id} 沒有內嵌圖片資訊，"
@@ -571,7 +575,7 @@ def _handle_attachments(args: argparse.Namespace) -> int:
         report = None
         if inline is not None:
             report = _new_inline_image_report(args.database, args.message_db_id, inline)
-    except (FileNotFoundError, KeyError, ValueError, sqlite3.Error) as exc:
+    except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
         print(_format_exception_message(exc), file=sys.stderr)
         return 2
 
@@ -761,7 +765,8 @@ def _looks_like_image(attachment: dict[str, object]) -> bool:
     if mime_type.startswith("image/"):
         return True
     name = str(attachment.get("attachment_name") or "").lower()
-    return mime_type == "application/octet-stream" and name.endswith(_IMAGE_EXTENSIONS)
+    untyped = mime_type in ("", "application/octet-stream")
+    return untyped and name.endswith(_IMAGE_EXTENSIONS)
 
 
 def _print_inline_image_block(

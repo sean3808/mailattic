@@ -433,6 +433,14 @@ def _record_inline_images(
         ),
     )
     summary.failure_count += 1
+    # IMAP sync drops the per-message failure count: the log line is what shows.
+    # No mail content here.
+    print(
+        "warning: inline-image facts were not recorded for stored message "
+        f"{stored_message_id} ({error_type}); see ingest_failures, "
+        "error_stage=attachment-inline-record",
+        file=sys.stderr,
+    )
 
 
 def _record_attachment_failures(

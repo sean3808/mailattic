@@ -91,6 +91,20 @@ def test_issue_literal_example(tmp_path, capsys, reply) -> None:
         "2. old-logo.png　接在「…someone@example.com」之後",
     ]
 
+    code, _, _ = _run(
+        capsys,
+        "attachments",
+        "--database",
+        database,
+        "--message",
+        1,
+        "--new-inline-images",
+        "--copy-to",
+        tmp_path / "out",
+    )
+    assert code == 0
+    assert _exported(tmp_path / "out") == ["new.png", "old-logo.png"]
+
 
 def test_position_lines(tmp_path, capsys) -> None:
     html = (
@@ -164,12 +178,12 @@ def test_two_messages_are_not_repeated(tmp_path, capsys) -> None:
         _with_logo(3, _QUOTED_LOGO, reply=True),
         _with_logo(4, _UNSPLIT_LOGO, reply=True),
     )
-    first = _rows_id(database, 1)
+    first = _stored_id(database, 1)
 
     assert "重複出現" not in _show(capsys, database, first)
 
 
-def _rows_id(database: Path, number: int) -> int:
+def _stored_id(database: Path, number: int) -> int:
     connection = sqlite3.connect(database)
     try:
         return connection.execute(
@@ -187,7 +201,7 @@ def test_third_message_makes_it_repeated_and_last(tmp_path, capsys) -> None:
         _with_logo(2, _NEW_LOGO),
         _with_logo(3, _NEW_LOGO),
     )
-    first = _rows_id(database, 1)
+    first = _stored_id(database, 1)
 
     assert _block(_show(capsys, database, first)) == [
         _HEADER,
@@ -497,3 +511,30 @@ def test_query_results_used_by_mcp_gain_no_keys(tmp_path) -> None:
 
     assert not {key for key in keys if "inline" in key or "new_content" in key}
     assert "repeated" not in keys
+
+
+@pytest.mark.parametrize("mime", [None, ""])
+def test_not_recorded_image_without_a_mime_type(tmp_path, capsys, mime) -> None:
+    database = _import(tmp_path, _eml(_BOUNDARY_HTML, _ISSUE_IMAGES))
+    _forget_records(database)
+    connection = sqlite3.connect(database)
+    try:
+        connection.execute("UPDATE message_attachments SET mime_type = ?", [mime])
+        connection.commit()
+    finally:
+        connection.close()
+
+    assert _NOT_RECORDED in _show(capsys, database)
+
+
+def test_forwarded_non_reply_lists_every_image(tmp_path, capsys) -> None:
+    database = _import(tmp_path, _eml(_BOUNDARY_HTML, _ISSUE_IMAGES))
+
+    out = _show(capsys, database)
+
+    assert _CANNOT_SPLIT not in out
+    assert "未列出" not in out
+    assert [line.split("\u3000")[0] for line in _block(out)[1:]] == [
+        "1. new.png",
+        "2. old-logo.png",
+    ]
