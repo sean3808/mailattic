@@ -4,6 +4,17 @@ Turn what Sean remembers into specific mails, then answer the business question 
 
 `{SKILL_DIR}` below is the base directory shown when this skill loads.
 
+## Finish the find, then report
+
+Run the find to the end on your own: search, swap keywords, widen dates, cross-filter and read mails, then report once.
+
+- **Verify before naming a mail from Sean's clues.** Read its body and check it against every clue Sean gave (counterparty, topic, time, numbers). State any clue that does not match.
+- **Evidence.** Each mail named from his clues carries subject, sender, date, `message_id` and the matching snippet. `search --json`, the cross-filter and `show --format text` leave `message_id` out: take it from `bes show <db_id> --format json`, `bes thread` or `search --full-body --json`. A listing or contact history needs only subject, sender and date, plus `message_id` for a mail you cite.
+- **Ask only in three cases while searching:** several mails fit every clue equally well (a tie); there is no searchable word; or a search returns over 200 hits, the clues Sean gave are used up and it still cannot be narrowed.
+- **A tie is Sean's to break.** List each tied mail with that evidence and what differs between them, and end the reply by asking which one. The newest wins only when Sean asked for the latest.
+
+The find ends with the report. When Sean's request already asked for a reply, go on to `capability-c-reply.md`.
+
 ## Choose the path
 
 Pick the first that fits:
@@ -19,8 +30,6 @@ Pick the first that fits:
 4. **The whole relationship** ("how long have we corresponded", "who there writes to me"): `bes contact-history --contact <email>` or `--domain <domain>`, `--format json`. Mails with no sender count in `unknown_count`, outside both the inbound and outbound counts. Then narrow to a period or person and drill down with the five stages if a specific mail is needed.
 5. **The anchor is a file** ("that PDF", a file name, a language version): `bes attachments`, see "Attachments" below.
 6. **A vague memory**: the five stages.
-
-Show Sean each stage's result before the next; he will point at the mail ("that one, #21853") rather than you picking it.
 
 ## Reading search results
 
@@ -38,7 +47,7 @@ These are the places where a result looks complete and is not:
 
 ### Stage 1: Terms
 
-Split Sean's wording into MUST terms (customer, person, order or product code; usually one or two), CONTEXT terms (the topic: lead time, spec, price, quote; three to five, any may match), and a time range if he gave one. Ask him back only when the terms are too thin to search (one generic word, or a customer name with no topic).
+Split Sean's wording into MUST terms (customer, person, order or product code; usually one or two), CONTEXT terms (the topic: lead time, spec, price, quote; three to five, any may match), and a time range if he gave one. Search with whatever he gave, even one generic word or a bare customer name; ask him back only when there is no searchable word at all.
 
 ### Stage 2: Coarse search
 
@@ -56,7 +65,7 @@ For "MUST and a CONTEXT term in the same mail":
 uv run {SKILL_DIR}/scripts/find-cross-filter.py --must "範例客戶" --context "交期,規格,價格,報價,單價,數量" --from-date 2025-04-01 --to-date 2025-06-30
 ```
 
-(The context words are the Chinese the mails are written in: lead time, spec, price, quote, unit price, quantity.) Each hit prints a snippet around the matched word. Narrow to under 20 candidates and show them. When the snippet misses the key sentence, the mail may use English for it: add English synonyms to `--context`. For the conversation around one hit, `bes thread <db_id> --format text`.
+(The context words are the Chinese the mails are written in: lead time, spec, price, quote, unit price, quantity.) Each hit prints a snippet around the matched word. Narrow to under 20 candidates, then read them. When the snippet misses the key sentence, the mail may use English for it: add English synonyms to `--context`. For the conversation around one hit, `bes thread <db_id> --format text`.
 
 ### Stage 3.5: Split by customer, extract prices
 
@@ -74,18 +83,11 @@ uv run {SKILL_DIR}/scripts/find-cross-filter.py --must "範例客戶" --context 
 - In a body table, `item |  | 5` keeps one slot per column, blanks included; read values by position against the header row.
 - A line starting with `[表格失真提示]` (table fidelity warning) means the columns of the table below it, or of every table in the mail when it is the first line, could not be recovered. A table broken into one cell per line with no warning is the same case in older mail. Assign no value to a column from that text: report the mail and offer the original (`bes export-original`).
 
-Report the split and let Sean choose:
-
-```
-Hits by customer:
-- domain A (X mails): quotes found
-- domain B (Y mails): no quote
-Which customer should I pin down?
-```
+Keep each customer's mails and values in its own group. When Sean named no customer, report every group with its evidence; when he named one, the others go under "Excluded candidates".
 
 ### Stage 4: Read, check whose turn it is, report
 
-Read the chosen mail or thread with `bes show` / `bes thread --format text`. Then check whether we owe a reply:
+Read each candidate mail or thread with `bes show` / `bes thread --format text`. Then, for the confirmed mail or each tied candidate, check whether we owe a reply:
 
 ```bash
 uv run {SKILL_DIR}/scripts/ball-in-court.py --seed-db-id 123
@@ -98,8 +100,8 @@ The report has five sections:
 
 ```
 ## Facts
-db_id / subject / From / To / CC / sent_at / source / folder
-The cleaned body in full; for several mails, in time order, marking the final version.
+db_id / message_id / subject / From / To / CC / sent_at / source / folder
+The cleaned body in full for the confirmed mail or each tied candidate (any other candidate gets its evidence line only); for several mails, in time order, marking the final version.
 
 ## Prices / commitments
 Each value with its snippet and db_id. Asked about price but found none: "the archive has no explicit quote from this customer for this product".
@@ -118,7 +120,7 @@ Hand-extracted values (currency-less wording is easy to miss); single-dot correc
 
 Apply rule 1 in `SKILL.md`. When `find-cross-filter.py` returns zero, the search once more step is `bes search --keyword <MUST>` with widened dates: if that also returns zero, read its stderr line; if it returns rows, treat them as candidates and continue as usual. A zero-row listing is not re-queried; report it with the time from its stderr line, applying rule 1's uncertainty caveats. Contact-history results are answers as they stand.
 
-More than 200 hits usually means the MUST term is too generic: ask Sean for a customer or code.
+More than 200 hits usually means the MUST term is too generic: narrow it yourself with dates, a domain or a second term, and ask Sean for a customer or code once the clues he gave are used up and it still cannot be narrowed.
 
 ## Attachments
 
@@ -145,4 +147,4 @@ One row per attachment. Cite the source mail by `rfc_message_id` or `dedup_key`.
 
 ## Wrap-up
 
-Delete the temp files (`rm .tmp_*.json`). When Sean will keep citing a mail, save it as `originals_<topic>_<keyword>.txt` in the current project root and give him the path. After a find, ask whether to reply; yes → `capability-c-reply.md`.
+Delete the temp files (`rm .tmp_*.json`). When Sean will keep citing a mail, save it as `originals_<topic>_<keyword>.txt` in the current project root and give him the path.
