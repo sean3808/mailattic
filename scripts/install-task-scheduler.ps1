@@ -27,7 +27,10 @@
   scripts/install-global.ps1 first).
 
 .PARAMETER DbPath
-  Windows path to the canonical SQLite DB passed via --database. Default: repo-root mailattic.db.
+  Windows path to a SQLite DB to pin the task to, passed via --database. When omitted (default),
+  the task runs `bes sync-imap` without --database, so each run resolves the DB from MAILATTIC_DB,
+  then the config's `database` key. A task already installed with a pinned path keeps it until
+  it is reinstalled.
 
 .PARAMETER Uninstall
   Remove the task instead of installing.
@@ -48,7 +51,7 @@ param(
     [string]$TaskFolder = "MyTasks",
     [string]$StartTime  = "08:45",
     [string]$BesPath    = "",
-    [string]$DbPath     = "C:\IT_Projects\mailattic\mailattic.db",
+    [string]$DbPath     = "",
     [switch]$Uninstall
 )
 
@@ -109,7 +112,13 @@ $startBoundaryStr = $startBoundary.ToString("yyyy-MM-ddTHH:mm:ss")
 Write-Host "Installing task '$taskUri':" -ForegroundColor Cyan
 Write-Host "  StartBoundary : $startBoundaryStr (local)" -ForegroundColor Gray
 Write-Host "  BesPath       : $BesPath" -ForegroundColor Gray
-Write-Host "  DbPath        : $DbPath" -ForegroundColor Gray
+$dbDisplay = if ($DbPath) { $DbPath } else { "(not pinned; resolved by bes on each run)" }
+Write-Host "  DbPath        : $dbDisplay" -ForegroundColor Gray
+
+$besArguments = "sync-imap"
+if ($DbPath) {
+    $besArguments += " --database `"$DbPath`""
+}
 
 $xmlContent = Get-Content -LiteralPath $templatePath -Raw -Encoding utf8
 
@@ -121,7 +130,7 @@ function Esc([string]$v) { [System.Security.SecurityElement]::Escape($v) }
 $xmlContent = $xmlContent.Replace("__TASK_URI__",       (Esc $taskUri))
 $xmlContent = $xmlContent.Replace("__START_BOUNDARY__", $startBoundaryStr)
 $xmlContent = $xmlContent.Replace("__BES_PATH__",       (Esc $BesPath))
-$xmlContent = $xmlContent.Replace("__DB_PATH__",        (Esc $DbPath))
+$xmlContent = $xmlContent.Replace("__BES_ARGUMENTS__",  (Esc $besArguments))
 
 # Fail loud if any placeholder survived substitution (drift guard: XML template
 # and this script must stay in lockstep).
