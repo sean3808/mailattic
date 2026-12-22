@@ -255,8 +255,6 @@ class ImapSyncState:
 
     def clear_all(self) -> None:
         """Delete the state file (full-resync reset; dedup gate prevents re-insert)."""
-        import contextlib
-
         self._data = {}
         self._database = None
         with contextlib.suppress(FileNotFoundError):
