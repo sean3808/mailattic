@@ -560,12 +560,16 @@ def _align(separator_cell: str) -> str:
 
 
 def _render_pipe_table(
-    header: list[str], aligns: list[str], rows: list[list[str]]
+    header: list[str], aligns: list[str], rows: list[list[str]], font_style: str
 ) -> str:
+    # Outlook desktop (Word engine) does not inherit the wrapping div's font
+    # into table cells, so every cell repeats it (#188).
+    font_css = f"{font_style}; " if font_style else ""
+
     def cell(tag: str, text: str, align: str) -> str:
         align_css = f" text-align: {align};" if align else ""
         return (
-            f'<{tag} style="{_TABLE_CELL_BORDER}{align_css}">'
+            f'<{tag} style="{font_css}{_TABLE_CELL_BORDER}{align_css}">'
             f"{html.escape(text)}</{tag}>"
         )
 
@@ -580,14 +584,15 @@ def _render_pipe_table(
     )
 
 
-def _authored_text_to_html(text: str) -> str:
+def _authored_text_to_html(text: str, font_style: str) -> str:
     """Convert agent-authored plain text to an HTML fragment.
 
     Markdown pipe tables become inline-styled ``<table>`` elements; everything
     else is escaped with line breaks as ``<br>`` (same as :func:`_esc`).  A table
     block ends at the first line without a pipe.  A candidate block whose
     separator or body rows do not match the header's cell count is kept as plain
-    text rather than guessing a column.
+    text rather than guessing a column.  A non-empty ``font_style`` is repeated
+    on every table cell; the caller still wraps the fragment for the other text.
     """
     lines = text.split("\n")
     parts: list[str] = []
@@ -624,7 +629,7 @@ def _authored_text_to_html(text: str) -> str:
                 if not bodyless and all(len(r) == len(header) for r in rows):
                     aligns = [_align(c) for c in sep_cells]
                     flush()
-                    parts.append(_render_pipe_table(header, aligns, rows))
+                    parts.append(_render_pipe_table(header, aligns, rows, font_style))
                     i = j
                     continue
                 # Mismatched (or unsure) body rows: the whole block stays plain text.
@@ -712,7 +717,7 @@ def build_quoted_reply_bodies(
     # HTML body: escaped reply + quoted block div with <hr> separator and <b> labels
     cc_row = f"<b>Cc:</b> {_esc(cc_val)}<br>\n" if cc_val else ""
     header_html = (
-        _authored_text_to_html(reply_text)
+        _authored_text_to_html(reply_text, font_style)
         + "\n<div>\n<hr>\n"
         + f"<b>From:</b> {_esc(from_val)}<br>\n"
         + f"<b>Sent:</b> {_esc(sent_val)}<br>\n"
@@ -1481,7 +1486,7 @@ def assemble_draft_new(
     msg["Date"] = formatdate(localtime=True)
 
     plain_body = body_text
-    html_body = _authored_text_to_html(plain_body)
+    html_body = _authored_text_to_html(plain_body, font_style)
     if font_style:
         html_body = f'<div style="{font_style}">\n{html_body}\n</div>'
 
