@@ -1,4 +1,3 @@
-<!-- mattpocock-skills template: v1.3.2 -->
 # External Skill Routing
 
 External skill packs (currently `mattpocock/skills`, installed with `npx skills`) assume repo conventions this project does
