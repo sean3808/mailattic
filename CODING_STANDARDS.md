@@ -3,7 +3,7 @@
 Checklist for the **Standards axis of code review** (`/code-review` reads this file). Every rule comes from a defect that actually happened in this repo, with its source cited.
 Real-world use: `docs/real-world-context.md` (who uses this work, how much data, what is unsupported, which errors matter). Judge Speculative Generality against it: code built for a need the real use does not have is a finding.
 
-**Mechanical rules live in `ruff.toml` and `.pre-commit-config.yaml` (plus `pyright` per `pyproject.toml`) and are not repeated here.** Behaviour contracts #1–#7 in `AGENTS.md` `## Behaviour contracts` are guarded by their anchor tests and `/closeout`'s contract gate; `/code-review`'s Spec axis checks intent. This file does not supersede that gate.
+**Mechanical rules live in `ruff.toml` and `.pre-commit-config.yaml` (plus `pyright` per `pyproject.toml`) and are not repeated here.** Behaviour contracts #1–#7 in `docs/behaviour-contracts.md` are guarded by their anchor tests and `/closeout`'s contract gate; `/code-review`'s Spec axis checks intent. This file does not supersede that gate.
 
 **How to apply**: walk all sections, not only the rules that jump out. On a hit, cite the rule ID and the offending line.
 
@@ -87,6 +87,18 @@ The parsed result is often sent back to a server (a name), or used as a state ke
 
 _Source: `[mailattic-dev 2026-10]`._
 
+### C6 — A new repair path runs only after the old path fails; logic that drops content keeps it when it cannot tell
+
+Placed in front, a repair reroutes input that was already correct; a cleaner that treats an unclosed tag as noise swallows the rest of the body. In a fix to decoding, cleaning, or quote splitting, the old path must still run first, and the dropping branch needs an explicit "cannot tell, keep it" exit. When a shared traversal or parse function changes, compare the output of every caller, not only the one that was broken. Not applicable to new features that reroute no existing input.
+
+_Source: `docs/agents/trigger-resolution-detail.md` PC-230 (#92)._
+
+### C7 — Tightening a match needs a near-miss length test and a grammar-derived list of what stops matching
+
+After a loose regex or selector check is made strict, review kept finding forgotten shapes and quadratic time. The change must time long input that almost matches (timing only the early-return path hides it), and must take the "matched before, not now" list from the syntax itself (for CSS selectors: every suffix kind, `::before` and `:nth-child(2)` included), not from the samples at hand. Not applicable to loosening a match.
+
+_Source: `docs/agents/trigger-resolution-detail.md` PC-231._
+
 ---
 
 ## D. Paths and host independence
@@ -148,6 +160,28 @@ _Source: `[mailattic-dev 2026-10]`._
 An existing test may use the bug under repair as its trigger and go red when the bug is fixed; a comment such as "probed against the current decoder" is a clue. Move the trigger outside the fix's scope without changing the assertion, and add a separate test for the new behaviour. Before a dispatch requires existing assertions to remain unchanged, search test comments for such dependencies and flag the exception.
 
 _Source: `[mailattic-dev 2026-11]`._
+
+### E7 — An equivalence, parity, or golden test compares two independent sources
+
+Once one side delegates to the other, or both share one serialisation setting, the test passes at 100% and detects nothing. When a change makes the two sides share code, replace the test with one on the interface shape this repo owns, with the expected value derived independently from upstream behaviour.
+
+_Source: `docs/agents/trigger-resolution-detail.md` PC-079._
+
+### E8 — A guard's regression test violates only that guard and names which one refused
+
+Checks that share one failure form (same exit code, same exception type) cover for each other, so the test stays green with the new guard removed. Build the input to break only the rule under test, assert on the message that identifies it, and confirm the test goes red with the guard commented out. Not applicable to pure transformation or calculation tests.
+
+_Source: `docs/agents/trigger-resolution-detail.md` PC-096._
+
+---
+
+## F. Guards
+
+### F1 — Judge a guard against its stated threat model
+
+A change that adds or alters a guard (authorisation gate, boundary guard, never-overwrite or never-delete promise) must have its threat model stated in the issue or an ADR: who the principal is, what the confused deputy can do, and which residual risks are accepted. A bypass inside that model is a defect; one outside it, or one the issue already accepted, is not a finding. Without the statement, review finds one more bypass every round and never converges.
+
+_Source: `docs/decisions/D-20260908-1-guards-defend-confused-deputy-not-deliberate-collision.md`; `docs/agents/trigger-resolution-detail.md` PC-204._
 
 ---
 

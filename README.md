@@ -100,7 +100,9 @@ PST import reads through a running Outlook profile, and the test launcher is Pow
 | MCP tools and their limits | [`docs/mcp-server-contract.md`](docs/mcp-server-contract.md) |
 | Database tables | [`docs/db-schema.md`](docs/db-schema.md) |
 | Global install, release, and scheduling | [`docs/global-install-and-release.md`](docs/global-install-and-release.md) |
-| Project rules, architecture map, behaviour contracts | [`AGENTS.md`](AGENTS.md) |
+| Project rules | [`AGENTS.md`](AGENTS.md) |
+| Architecture map | [`src/AGENTS.md`](src/AGENTS.md) |
+| Behaviour contracts | [`docs/behaviour-contracts.md`](docs/behaviour-contracts.md) |
 | Exact meaning of a project term | [`GLOSSARY.md`](GLOSSARY.md) |
 | Why a design was chosen | [`docs/decisions.md`](docs/decisions.md) (records are written in Traditional Chinese) |
 | All documents | [`docs/INDEX.md`](docs/INDEX.md) |

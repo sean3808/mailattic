@@ -1143,7 +1143,9 @@ def test_operator_docs_distinguish_backup_release_and_skill_archive():
     combined = readme + agents + release_doc
 
     assert "docs/global-install-and-release.md" in readme
-    assert "docs/global-install-and-release.md" in agents
+    assert "docs/global-install-and-release.md" in agents, (
+        "AGENTS.md must keep its pointer to the release procedure"
+    )
 
     assert "scripts\\release.ps1 -Tag bes-vYYYY.MM.DD.N" in combined
     assert "scripts\\install-release-pre-push.ps1" in combined

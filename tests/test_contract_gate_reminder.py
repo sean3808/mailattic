@@ -76,6 +76,12 @@ def test_edit_of_anchor_test_reminds(tmp_path):
     _assert_reminder(_run(_post_edit("tests/test_mcp_server.py"), tmp_path))
 
 
+def test_edit_of_contract_table_reminds(tmp_path):
+    """契約表被改就響，不看改的文字有沒有「契約」二字。"""
+    payload = _post_edit("docs/behaviour-contracts.md", new_string="改一個錯字")
+    _assert_reminder(_run(payload, tmp_path))
+
+
 def test_bash_command_mentioning_anchor_test_reminds(tmp_path):
     """Bash 通道：命令字串提到 anchor test 檔名就響（刻意寧可多響）。"""
     payload = {
@@ -143,18 +149,15 @@ def test_malformed_stdin_reports_to_stderr_and_exits_zero(tmp_path):
     assert "[contract-gate-reminder]" in proc.stderr
 
 
-def test_anchor_tests_match_agents_md_contract_section():
+def test_anchor_tests_match_the_contract_table():
     """
-    hook 的 ANCHOR_TESTS 是 AGENTS.md `## 行為契約` 表的第二份拷貝，兩邊沒有東西綁住。
+    hook 的 ANCHOR_TESTS 是 docs/behaviour-contracts.md 契約表的第二份拷貝。
     改名或新增 anchor test 只動一邊，gate 就靜默瞎掉（= 本 hook 存在要修的失效類型）。
     """
-    lines = (_REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()
-    start = lines.index("## Behaviour contracts (行為契約)")
-    end = next(
-        i for i, ln in enumerate(lines[start + 1 :], start + 1) if ln.startswith("## ")
+    table = (_REPO_ROOT / "docs" / "behaviour-contracts.md").read_text(encoding="utf-8")
+    in_table = set(re.findall(r"tests/(test_\w+\.py)", table))
+    assert in_table, "docs/behaviour-contracts.md 裡找不到任何 anchor test 路徑"
+    assert in_table == _load_hook_module().ANCHOR_TESTS, (
+        "契約表與 .claude/hooks/contract_gate_reminder.py 的 ANCHOR_TESTS "
+        "不一致，兩邊一起改"
     )
-    section = "\n".join(lines[start:end])
-
-    in_agents_md = set(re.findall(r"tests/(test_\w+\.py)", section))
-    assert in_agents_md, "AGENTS.md `## 行為契約` 段裡找不到任何 anchor test 路徑"
-    assert in_agents_md == _load_hook_module().ANCHOR_TESTS

@@ -132,7 +132,9 @@ def test_ci_docs_identify_hosted_full_as_merge_evidence() -> None:
     assert "manual dispatch" in docs
     assert "`hosted-full` job is merge evidence" in docs
     assert "every non-draft pull request and push to main" in docs
-    assert "release evidence still uses local Full" in docs
+    # release.ps1 takes a green hosted-full for HEAD (#135); the doc must not deny it.
+    assert "accepts a green `hosted-full` for `HEAD`" in docs
+    assert "release evidence still uses local Full" not in docs
     assert (
         "does not replace local Full evidence for merge readiness or release"
         not in docs

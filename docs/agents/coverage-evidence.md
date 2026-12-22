@@ -6,7 +6,7 @@ The durable, canonical record of change-level diff-coverage observations. It
 lives here rather than inside any archived change directory: an archive is
 immutable history and must not become an append target.
 
-How rows are produced: [`quality-gates.md > Diff coverage evidence`](quality-gates.md#diff-coverage-evidence).
+How rows are produced: [`coverage-measurement.md > Diff coverage evidence`](coverage-measurement.md#diff-coverage-evidence).
 
 ## What this ledger is for
 
