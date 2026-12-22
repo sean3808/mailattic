@@ -21,6 +21,7 @@ from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 import charset_normalizer
 
@@ -29,6 +30,8 @@ from .models import (
     ExtractedMessage,
     ExtractionResult,
     IngestFailure,
+    InlineImageRecord,
+    InlineImageRef,
     MaildirSource,
     PstSource,
 )
@@ -556,6 +559,7 @@ def _parse_maildir_message(
             raw_message = _parse_eml_file(
                 resolved_message_path, attachment_root=attachment_root
             )
+        _run_inline_image_step(raw_message)
         return ExtractionResult(
             message=ExtractedMessage(
                 raw_message=raw_message,
@@ -574,6 +578,18 @@ def _parse_maildir_message(
                 error_message=str(exc),
             )
         )
+
+
+def _run_inline_image_step(raw_message: dict[str, object]) -> None:
+    """Run the deferred inline-image step of one parsed mail (#187)."""
+    step = raw_message.pop("inline_images_step", None)
+    if not callable(step):
+        return
+    try:
+        raw_message["inline_images"] = step()
+    except Exception as exc:
+        # The mail is still imported; ingest ledgers the missing record.
+        raw_message["inline_images_error"] = type(exc).__name__
 
 
 class MaildirParser:
@@ -846,7 +862,10 @@ def _parse_email_message(
     (sender,) = _repair_mislabelled_names(
         [{"name": sender_name, "email": sender_email}], message, "from"
     )
-    attachments = _extract_attachments(message, attachment_root=attachment_root)
+    attachment_parts: list[Any] = []
+    attachments = _extract_attachments(
+        message, attachment_root=attachment_root, parts_out=attachment_parts
+    )
 
     recipients: dict[str, list[dict[str, str | None]]] = {}
     for header_name in ("To", "Cc", "Bcc"):
@@ -883,6 +902,10 @@ def _parse_email_message(
         "in_reply_to": message.get("In-Reply-To"),
         "references": message.get("References"),
         "raw_headers": _extract_raw_headers(raw_bytes),
+        # Deferred: only the maildir path runs it (_run_inline_image_step).
+        "inline_images_step": partial(
+            _inline_image_record, message, attachments, attachment_parts
+        ),
     }
 
 
@@ -1122,12 +1145,8 @@ def _fallback_attachment_name(mime_type: str | None, sequence_number: int) -> st
     return f"unnamed-attachment-{sequence_number}{ext}"
 
 
-def _extract_body_text(message: Any) -> str:
-    plain_parts: list[str] = []
-    html_parts: list[str] = []
-    html_attribute_values: list[str] = []
-    has_data_table = False
-
+def _iter_body_text_parts(message: Any) -> Iterator[tuple[str, str]]:
+    """``(subtype, decoded content)`` of every text part the body is made from."""
     for part, in_alt in _walk_own_parts_with_context(
         message, exclude_non_rfc822_message_containers=True
     ):
@@ -1142,9 +1161,19 @@ def _extract_body_text(message: Any) -> str:
         content = _without_lone_surrogates(
             _detect_and_decode(raw_bytes, part.get_content_charset())
         )
-        if part.get_content_subtype() == "plain":
+        yield part.get_content_subtype(), content
+
+
+def _extract_body_text(message: Any) -> str:
+    plain_parts: list[str] = []
+    html_parts: list[str] = []
+    html_attribute_values: list[str] = []
+    has_data_table = False
+
+    for subtype, content in _iter_body_text_parts(message):
+        if subtype == "plain":
             plain_parts.append(content)
-        elif part.get_content_subtype() == "html":
+        elif subtype == "html":
             html_text, html_has_data_table, attribute_values = (
                 _html_to_text_and_table_flag(content)
             )
@@ -1225,7 +1254,9 @@ def _extract_attachments(
     message: Any,
     *,
     attachment_root: Path | None = None,
+    parts_out: list[Any] | None = None,
 ) -> list[dict[str, object]]:
+    """``parts_out`` receives the MIME part of each returned attachment."""
     attachments: list[dict[str, object]] = []
     unnamed_seq = 0
     for part, in_alt in _walk_own_parts_with_context(message):
@@ -1286,6 +1317,8 @@ def _extract_attachments(
             except Exception:
                 attachment["_decode_error"] = True
         attachments.append(attachment)
+        if parts_out is not None:
+            parts_out.append(part)
     return attachments
 
 
@@ -1321,6 +1354,139 @@ def _is_attachment_part(
         return part.get_content_type() != "message/delivery-status"
 
     return not in_alternative
+
+
+# Private Use Area delimiters: ``render_text`` leaves them alone.
+_IMAGE_MARKER = re.compile("\ue100([0-9]+)\ue101")
+_PRECEDING_TEXT_LIMIT = 20
+
+
+def _content_id_key(value: str) -> str:
+    return value.strip().strip("<>").strip().casefold()
+
+
+def _collapse_dots(value: str) -> str:
+    return re.sub(r"\.{2,}", ".", value)
+
+
+def _match_content_id(cid: str, content_ids: list[str]) -> tuple[int | None, bool]:
+    """``(attachment index, matched only after collapsing dots)`` for one cid."""
+    if not cid:  # parts without a Content-ID must not match an empty reference
+        return None, False
+    if cid in content_ids:
+        return content_ids.index(cid), False
+    collapsed = [_collapse_dots(value) for value in content_ids]
+    if _collapse_dots(cid) in collapsed:
+        return collapsed.index(_collapse_dots(cid)), True
+    return None, False
+
+
+def _text_before_image(before: str) -> str | None:
+    """The last non-empty line of *before*, shortened to its tail."""
+    for line in reversed(_IMAGE_MARKER.sub(" ", before).split("\n")):
+        # Cell separators at either end are layout, not the sender's text.
+        text = " ".join(line.split()).strip("| ")
+        if text:
+            if len(text) <= _PRECEDING_TEXT_LIMIT:
+                return text
+            return f"…{text[-_PRECEDING_TEXT_LIMIT:].lstrip()}"
+    return None
+
+
+def _inline_image_record(
+    message: Any, attachments: list[dict[str, object]], parts: list[Any]
+) -> InlineImageRecord:
+    """Which images the HTML body references, and where each one sits (#187)."""
+    from .query import render_text, strip_quote_tail  # query imports storage
+
+    is_reply = any(
+        str(message.get(name) or "").strip() for name in ("In-Reply-To", "References")
+    )
+    html_parts = [
+        content
+        for subtype, content in _iter_body_text_parts(message)
+        if subtype == "html"
+    ]
+    if not any("cid:" in content.lower() for content in html_parts):
+        return InlineImageRecord(is_reply=is_reply, boundary_found=False)
+
+    sources: list[str] = []
+
+    def mark(src: str) -> str:
+        sources.append(src)
+        return f"\ue100{len(sources) - 1}\ue101"
+
+    texts: list[str] = []
+    for content in html_parts:
+        extractor = _HTMLTextExtractor(image_marker=mark)
+        extractor.feed(content)
+        extractor.close()
+        texts.append(extractor.get_text().strip())
+    rendered = render_text(
+        strip_table_fidelity_warnings("\n\n".join(text for text in texts if text))
+    )
+    new_text = strip_quote_tail(rendered)
+    boundary_found = new_text != rendered
+    # A top-posted reply leaves the quoted history as the tail of the text.
+    quoted_text = (
+        rendered[len(new_text) :]
+        if boundary_found and rendered.startswith(new_text)
+        else rendered
+    )
+
+    # ``build_normalized_message`` drops nameless attachments: index the rest.
+    content_ids = [
+        _content_id_key(str(part.get("Content-ID") or ""))
+        for attachment, part in zip(attachments, parts, strict=True)
+        if str(attachment["attachment_name"]).strip()
+    ]
+
+    # One entry per distinct image: its first occurrence in new content, else
+    # its first occurrence. A marker repeated by a table span counts once.
+    chosen: dict[int | str, tuple[int, bool]] = {}
+    image_of: list[int | str] = []
+    matches: dict[int | str, tuple[int | None, str, bool]] = {}
+    for number, src in enumerate(sources):
+        cid = _content_id_key(unquote(src[4:]))
+        index, dot_collapsed = _match_content_id(cid, content_ids)
+        image = cid if index is None else index
+        image_of.append(image)
+        marker = f"\ue100{number}\ue101"
+        in_new = marker in new_text or marker not in rendered
+        if image not in chosen or (in_new and not chosen[image][1]):
+            chosen[image] = (number, in_new)
+            matches[image] = (index, cid, dot_collapsed)
+
+    ordered = sorted(chosen, key=lambda image: chosen[image][0])
+    order_of = {image: order for order, image in enumerate(ordered, start=1)}
+    refs: list[InlineImageRef] = []
+    for image in ordered:
+        number, in_new = chosen[image]
+        index, cid, dot_collapsed = matches[image]
+        text = new_text if in_new else quoted_text
+        position = text.find(f"\ue100{number}\ue101")
+        before = text[: max(position, 0)].rstrip(" \t\n|")
+        follows = None
+        while ending := re.search(_IMAGE_MARKER.pattern + "$", before):
+            previous = image_of[int(ending.group(1))]
+            if previous != image:
+                follows = order_of[previous]
+                break
+            before = before[: ending.start()].rstrip(" \t\n|")
+        refs.append(
+            InlineImageRef(
+                ref_order=order_of[image],
+                attachment_index=index,
+                cid=cid,
+                in_new=in_new,
+                preceding_text=None if follows else _text_before_image(before),
+                follows_ref_order=follows,
+                dot_collapsed=dot_collapsed,
+            )
+        )
+    return InlineImageRecord(
+        is_reply=is_reply, boundary_found=boundary_found, refs=tuple(refs)
+    )
 
 
 def _html_to_text_and_table_flag(html: str) -> tuple[str, bool, list[str]]:
@@ -1672,8 +1838,11 @@ class _HTMLTextExtractor(HTMLParser):
     ``_HTML_PROSE_MAX_CHARS`` characters; such a table is then rendered plain).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, image_marker: Callable[[str], str] | None = None) -> None:
+        """``image_marker`` (opt-in, #187) is given each ``<img src="cid:...">``
+        value and returns a word to place where the image sits."""
         super().__init__()
+        self._image_marker = image_marker
         self._lines: list[str] = []
         self._words: list[str] = []
         self._skipped: list[str] = []
@@ -1748,6 +1917,18 @@ class _HTMLTextExtractor(HTMLParser):
                 self._tables[-1].open_row()
             elif tag in _HTML_CELL_TAGS:
                 self._tables[-1].open_cell(attrs)
+        if tag == "img" and self._image_marker is not None:
+            self._mark_image(attrs, self._image_marker)
+
+    def _mark_image(self, attrs: Any, image_marker: Callable[[str], str]) -> None:
+        src = (dict(attrs).get("src") or "").strip()
+        if not src.lower().startswith("cid:"):
+            return
+        if self._skip_depth:
+            self._skipped.append(image_marker(src))
+        else:
+            target = self._tables[-1].tokens if self._tables else self._words
+            target.append(image_marker(src))
 
     def handle_endtag(self, tag: str) -> None:
         if tag in _HTML_SKIPPED_TAGS:
