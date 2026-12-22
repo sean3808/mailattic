@@ -17,7 +17,7 @@
 | `show` | 取單封信完整內容（subject / body / recipients / attachments）；`--format text --new-only` 僅保留新內容（去除引用歷史；支援置頂回覆、下方回覆與夾敘回覆）；保守 fallback：無法識別邊界時回傳全文不截斷 | `<message_id>` / `--format raw\|json\|text` / `--json` (alias) / `--new-only`（僅 `--format text` 有效；搭配 `raw`/`json` exit 非 0） |
 | `export-original` | 從原始來源取出原信（PST 經 Outlook 另存 `.msg`，IMAP 伺服器抓取 `.eml`），寫成檔案供 Outlook 打開核對表格與原始呈現；兩邊皆找不到時回報主旨、寄件人與日期，不報錯了事 | `<identifier>` / `--copy-to <dir>` / `--overwrite` / `--skip-existing` / `--json` / `--database <path>` |
 | `thread` | 重建同 thread 全部信件按時序排（走 in_reply_to + references_header）；`--format text --new-only` 每封只保留新內容；保守 fallback 同上 | `<message_id_or_db_id>` / `--format raw\|json\|text` / `--new-only` |
-| `sync-imap` | 從 IMAP server 增量同步（mbsync container 走 `run_sync.py`，這支是 CLI fallback） | `--account <name>` / `--database <path>` / `--pre-task`（caller 任務前主動同步，含 15 分鐘最小間隔閘門：距上次同步 < 15min 則 skip，避免連續任務 burst sync；上次若失敗，skip 輸出會帶 `last sync failed`；之後有 run 沒記到完成帶 `last sync did not complete`；狀態讀不到帶 `last sync status unknown`）/ `--json`（僅搭配 `--pre-task`：以 JSON 輸出結果；未帶 `--pre-task` 時 exit 2） |
+| `sync-imap` | 從 IMAP server 增量同步（mbsync container 走 `run_sync.py`，這支是 CLI fallback） | `--account <name>` / `--database <path>` / `--folder <name>` / `--allow-bulk-fetch`（搭配 `--folder`，放行被大量保護擋下的資料夾，見下節）/ `--full-resync`（見下節）/ `--pre-task`（caller 任務前主動同步，含 15 分鐘最小間隔閘門：距上次同步 < 15min 則 skip，避免連續任務 burst sync；上次若失敗，skip 輸出會帶 `last sync failed`；之後有 run 沒記到完成帶 `last sync did not complete`；狀態讀不到帶 `last sync status unknown`）/ `--json`（僅搭配 `--pre-task`：以 JSON 輸出結果；未帶 `--pre-task` 時 exit 2） |
 | `draft-reply` | 對 DB 內某封信產生 **reply-all** 草稿（原寄件人非自己時進 To + 原 To/CC 去重排自己、In-Reply-To + References 接續、bracketed Message-ID、BCC 寄件人自己），寫 `.eml` 到 `outbound/drafts/`，預設只產不送；stdout 印 draft_id / From / Subject / To / Cc / Bcc / Message-ID / 附件（名稱與位元組數）/ `fingerprint:`（草稿 `.eml` 全 bytes 的 SHA-256，供呈審後寄出用）/ `Quote:`（`original message (cleaned)` = HTML 部分引用從 IMAP 即時取回、清洗過的原信 HTML；`stored text (<原因>)` = 退回引用存檔文字，下一行 `Quote notice:` 給使用者看的說明） | `<message_id>` / `--body-from <file>` / `--attach <path>`（可重複）/ `--subject <text>`（選填，原樣取代預設的「Re: 原主旨」，不影響 thread header）/ `--env-file <smtp-settings-path>`（選填，解析順序見下方「outbound 發信運維前提」）|
 | `draft-new` | 產生不錨定既有郵件的**新信草稿**（fresh Message-ID、無 In-Reply-To / References、From 依寄件帳號、BCC 寄件人自己），寫 `.eml` 到 `outbound/drafts/`，預設只產不送；stdout 印 draft_id / From / Subject / To / Cc / Bcc / Message-ID / 附件（名稱與位元組數）/ `fingerprint:` / Recipient check（標記每位 To/Cc/Bcc 地址為 seen、never seen 或 never seen (domain seen)） | `--to <addr>`（必填，可重複）/ `--subject <text>`（必填，非空白單行）/ `--body-from <file>`（必填）/ `--cc <addr>`（可重複）/ `--bcc <addr>`（可重複）/ `--attach <path>`（可重複）/ `--database <path>` / `--env-file <smtp-settings-path>`（選填）|
 | `show-draft` | 唯讀顯示已存草稿的標頭、附件、內文與 fingerprint，供寄送前審閱 | `<draft_id>` / `--database <path>`（選填，依序使用指定路徑、`MAILATTIC_DB`、config 的 `database`） |
@@ -55,6 +55,12 @@ JSON 結果（`--pre-task` 與 log 之外的程式介面）對應欄位 `attachm
 - 檔名或位元組數對不上帳上那筆時不補（2026-10-09 裁決）；重新抽出的檔案仍留在附件儲存區，沒有任何信引用它。
 - 只有 IMAP 同步會自動重試；PST 等檔案匯入留下的附件失敗不在重試範圍內。
 - 同一封信裡檔名與位元組數都相同的兩個附件，帳上分不開，計數時算一個。
+
+## `sync-imap` 大量保護與 `--full-resync`（`#189`）
+
+- 被大量保護擋下的資料夾用 `bes sync-imap --folder <name> --allow-bulk-fetch` 放行，執行前先把封數報給 Sean。只放行指名的資料夾，不清任何資料夾的進度。沒帶 `--folder`，或併用 `--full-resync`、`--pre-task`，以用法錯誤（exit 2）結束。
+- `--full-resync` 會重走整個信箱，在這個資料量下以小時計，不是被擋資料夾的出口。確認前會先印出要重走的資料夾數與封數；算不出來就非零結束，不清任何進度。
+- `--full-resync --folder <name>` 只限制這一次同步哪些資料夾，仍會清除**所有**資料夾的進度。
 
 ## `sync-imap` transport security
 
@@ -150,7 +156,7 @@ from mailattic.query import search_messages, SearchFilters, get_message
 - **IMAP 資料夾名是 modified UTF-7（RFC 3501），naive utf-8 decode 對 CJK folder 靜默產生 mojibake**：中文資料夾（`寄件備份`）在 LIST 回應是 `&W8RO9lCZTv0-` 形式；utf-8 decode 不報錯、原樣存進 DB 變亂碼。**不會讓 sync 崩**（SELECT/STATUS 用同 wire form round-trip），症狀只在依 folder 名 filter 時現形。修法：LIST 後做 mUTF-7 decode（`&..-` 間是 modified-base64 的 UTF-16BE，`,`→`/`，`&-`=literal `&`）；要 APPEND 到 CJK folder 需反向 encode。伴生事實：server 可能不支援 SPECIAL-USE；中文 locale Outlook 建中文名特殊資料夾。 `[jean-wan-mail-platform 2026-07]`
 
 <!-- from lesson-lookup/mail-sync -->
-- **IMAP 增量同步的 per-folder UID watermark 掉一筆，症狀是「那個資料夾整包重抓」而不是「同步壞掉」**——而擋在中間的 bulk guard 會讓它看起來像同步失敗。實例：INBOX 的 watermark 從 `.imap_watermarks.json` 消失，守門判定「watermark 為 None ＝ 全新世代」且待抓 2061 筆超過門檻 500，於是整個 folder 一封都沒進、exit 非零，其餘 8 個資料夾照常同步。診斷順序（先分辨兩種完全不同的成因，處置相反）：(1) 讀 watermark 檔，確認是「該 folder 的 key 不見了」還是「key 還在但 uidvalidity 不同」；(2) 連伺服器查該 folder 當下的 `UIDVALIDITY`（STATUS 即可，不必 SELECT），跟檔內其他 folder 的世代號比對——**同一批號 ＝ 伺服器沒換世代、是狀態檔掉了；號碼變了 ＝ 真的換世代、舊 UID 不可比較**；(3) 只有第二種才非重抓不可。**不要反射性用 `--full-resync`**：它通常實作成 `clear_all()`，清掉**所有** folder 的 watermark，把「一個 folder 的問題」放大成整個信箱重抓；要放行單一 folder 就指定 folder ＋放行守門的確認回呼。**也不要手寫 watermark 補成「DB 裡的最大 UID」**：看似精準，但會**永久跳過**該 UID 以下任何漏掉的信，而 UID 有缺號時你無法證明那個區間沒有漏（本例 3007 封散在 56794–59956，中間有缺號）——寧可多抓一次讓 dedup gate 吸收。順帶的認知修正：本地封數多於伺服器現有封數是正常的（本例 DB 3007 vs 伺服器 2061），長期歸檔庫本來就會保留伺服器上已被刪除／被 POP 收走的信，差額不是遺失。negative signal：一次性全量匯入（PST／mbox）沒有 watermark 概念；真的換了 UIDVALIDITY 世代時上面「不要重抓」的建議反過來。 `[jean-wan-mail-platform 2026-08]`
+- **IMAP 增量同步的 per-folder UID watermark 掉一筆，症狀是「那個資料夾整包重抓」而不是「同步壞掉」**——而擋在中間的 bulk guard 會讓它看起來像同步失敗。實例：INBOX 的 watermark 從 `.imap_watermarks.json` 消失，守門判定「watermark 為 None ＝ 全新世代」且待抓 2061 筆超過門檻 500，於是整個 folder 一封都沒進、exit 非零，其餘 8 個資料夾照常同步。診斷順序（先分辨兩種完全不同的成因，處置相反）：(1) 讀 watermark 檔，確認是「該 folder 的 key 不見了」還是「key 還在但 uidvalidity 不同」；(2) 連伺服器查該 folder 當下的 `UIDVALIDITY`（STATUS 即可，不必 SELECT），跟檔內其他 folder 的世代號比對——**同一批號 ＝ 伺服器沒換世代、是狀態檔掉了；號碼變了 ＝ 真的換世代、舊 UID 不可比較**；(3) 只有第二種才非重抓不可。**不要反射性用 `--full-resync`**：它通常實作成 `clear_all()`，清掉**所有** folder 的 watermark，把「一個 folder 的問題」放大成整個信箱重抓；要放行單一 folder 用 `bes sync-imap --folder <name> --allow-bulk-fetch`（見上面「大量保護與 `--full-resync`」一節）。**也不要手寫 watermark 補成「DB 裡的最大 UID」**：看似精準，但會**永久跳過**該 UID 以下任何漏掉的信，而 UID 有缺號時你無法證明那個區間沒有漏（本例 3007 封散在 56794–59956，中間有缺號）——寧可多抓一次讓 dedup gate 吸收。順帶的認知修正：本地封數多於伺服器現有封數是正常的（本例 DB 3007 vs 伺服器 2061），長期歸檔庫本來就會保留伺服器上已被刪除／被 POP 收走的信，差額不是遺失。negative signal：一次性全量匯入（PST／mbox）沒有 watermark 概念；真的換了 UIDVALIDITY 世代時上面「不要重抓」的建議反過來。 `[jean-wan-mail-platform 2026-08]`
 
 - **查詢時本機 CPU 飆高不一定是本專案**：曾經是本機防毒的即時掃描拖慢 DB 存取。診斷筆記只留本機，不進版控。
 

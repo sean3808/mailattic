@@ -125,6 +125,33 @@ def estimate_sync_run(
         client.close()
 
 
+def count_full_resync(
+    *,
+    env_file: str | Path | None = None,
+    folder: str | None = None,
+) -> tuple[int, int]:
+    """(folders, messages) a full resync would re-walk; writes nothing (#189).
+
+    A listing the client skipped makes the total unknown, so it raises.
+    """
+    env = load_env_file(path_or(env_file, "imap_env_file"))
+    validate_sync_environment(env)
+    client = NativeImapClient(env)
+    try:
+        folders = resolve_folders(client=client, folder=folder)
+        skipped = skipped_listings(client, folder)
+        if skipped:
+            raise RuntimeError(f"skipped folder: {'; '.join(skipped)}")
+        messages = 0
+        for imap_folder in folders:
+            status_uidvalidity(client, imap_folder)
+            client.select_folder(imap_folder.wire_name)
+            messages += len(client.search_uids_after(None))
+        return len(folders), messages
+    finally:
+        client.close()
+
+
 def run_sync_imap(
     *,
     database_path: str | Path | None = None,
@@ -134,6 +161,7 @@ def run_sync_imap(
     attachment_root: Path | None = None,
     folder: str | None = None,
     full_resync: bool = False,
+    release_folder: str | None = None,
 ) -> SyncExecutionResult:
     database_path = resolve_database_default(database_path)
     env_file = path_or(env_file, "imap_env_file")
@@ -158,6 +186,7 @@ def run_sync_imap(
         attachment_root=attachment_root,
         folder=folder,
         confirm_fn=(lambda _: True) if full_resync else None,
+        release_folder=release_folder,
     )
 
 

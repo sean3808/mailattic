@@ -143,7 +143,7 @@ def test_dry_run_bulk_guard_warning(tmp_path: Path, monkeypatch, capsys) -> None
     captured = capsys.readouterr().out
     assert "WARNING" in captured
     assert "INBOX" in captured
-    assert "--full-resync" in captured
+    assert "--allow-bulk-fetch" in captured
 
 
 def test_folder_scope(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -191,6 +191,18 @@ def test_full_resync_prompt(tmp_path: Path, monkeypatch, capsys) -> None:
     account_root.mkdir(parents=True, exist_ok=True)
     state_path = account_root / ".imap_watermarks.json"
     state_path.write_text('{"version":1,"watermarks":{}}', encoding="utf-8")
+
+    class FakeImapClient:
+        def __init__(self, env) -> None:
+            pass
+
+        def list_folders(self) -> list[ImapFolder]:
+            return []
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("mailattic.imap_sync.NativeImapClient", FakeImapClient)
 
     # User says N → cancelled, state file preserved
     monkeypatch.setattr("builtins.input", lambda prompt: "N")

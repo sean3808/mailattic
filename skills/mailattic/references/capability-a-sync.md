@@ -19,7 +19,10 @@ To see how much a sync would fetch without writing anything: `bes sync-imap --dr
 
 ## Failures
 
-- **`bulk_guard ... exceeds bulk threshold 500`**: a guard, not a breakage; a folder would be rescanned from the start. Report the count to Sean; `bes sync-imap --full-resync` re-fetches everything and falls under rule 4 in `SKILL.md`.
+- **`bulk_guard ... exceeds bulk threshold 500`**: a guard, not a breakage; a folder would be fetched from the start. The other folders sync normally and the run exits 1.
+  - Report the folder and count to Sean **before** running the command the message gives: `bes sync-imap --folder <name> --allow-bulk-fetch`. It releases that folder only.
+  - `bes sync-imap --full-resync` is not the way out: it re-walks the whole mailbox, which takes hours at this data size, and falls under rule 4 in `SKILL.md`.
+  - `--full-resync --folder <name>` still clears **every** folder's progress; an interrupted one leaves the other folders to start over.
 - **IMAP timeout or connection reset (exit 1)**: retry `--pre-task` once, after the 15 minutes have passed.
 - **A message that cannot be stored (exit 1, names a UID)**: sync stops at that UID on purpose so no mail is lost silently, and retries it next time. When the same UID blocks every run, report it to Sean.
 - **`skipped folder: LIST returned a folder name that is not ASCII`**: only that folder was skipped; report the folder name to Sean.
