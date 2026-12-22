@@ -17,10 +17,12 @@ from mailattic.outbound import (
     reply_font_style,
 )
 from mailattic.outbound_commands import _handle_draft_reply
+from mailattic.reply_quote import quotable_original_from_rfc822
 from mailattic.storage import initialize_database
 from tests.test_mcp_send import _declare_self, _seed_message
 from tests.test_outbound_draft import PLACEHOLDER_SMTP_SETTINGS
 from tests.test_outbound_quoted_reply import _make_original, _seed_db
+from tests.test_reply_quote_original import _original_eml
 
 FONT_ENV = {
     "MAIL_FONT_LATIN": "Aptos",
@@ -284,7 +286,10 @@ def test_cli_table_cells_carry_the_body_font(
     plain_part = parsed.get_body(preferencelist=("plain",))
     assert plain_part is not None
     plain = plain_part.get_content().replace("\r\n", "\n")
-    assert plain.startswith(TABLE_BODY)
+    if command == "draft-new":
+        assert plain.rstrip("\n") == TABLE_BODY
+    else:
+        assert plain.startswith(TABLE_BODY)
     assert "font-family" not in plain
 
 
@@ -306,6 +311,24 @@ def test_mcp_table_cells_carry_the_body_font(
     )
 
     _assert_cells_use_the_body_font(_draft_html(draft.draft_path))
+
+
+def test_reply_table_is_styled_and_the_quoted_original_table_is_not() -> None:
+    quotable = quotable_original_from_rfc822(_original_eml())
+    assert quotable is not None
+    assert "<td" in quotable.html_fragment
+
+    _, html_body = build_quoted_reply_bodies(
+        _make_original(),
+        TABLE_BODY,
+        font_style=reply_font_style(FONT_ENV),
+        quotable=quotable,
+    )
+
+    reply, marker, quoted = html_body.partition("</div><!-- reply -->")
+    assert marker
+    _assert_cells_use_the_body_font(reply)
+    assert quotable.html_fragment in quoted
 
 
 def test_without_font_the_table_markup_is_unchanged() -> None:
