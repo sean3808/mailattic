@@ -93,9 +93,7 @@ def estimate_sync_run(
     env = load_env_file(env_file)
     validate_sync_environment(env)
     account_name = env["IMAP_ACCOUNT_NAME"]
-    maildir_path = Path(maildir_root).expanduser().resolve()
-    state_path = maildir_path / account_name / ".imap_watermarks.json"
-    state = ImapSyncState(state_path)
+    state = ImapSyncState(_mirror_path(maildir_root, account_name))
     factory = client_factory or (lambda e: NativeImapClient(e))
     client = factory(env)
     try:

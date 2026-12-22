@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import sys
+import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -26,6 +27,11 @@ _LOCK_BYTE = 1 << 30
 _CONTENDED = (
     (errno.EACCES,) if sys.platform == "win32" else (errno.EAGAIN, errno.EWOULDBLOCK)
 )
+# A contended lock is retried for at most 8 x 0.05 s = 0.4 s, which outlasts
+# the momentary hold of another run's pre-task check. It is not queueing: a real
+# sync holds the lock far longer, and this run then skips.
+_LOCK_RETRIES = 8
+_LOCK_RETRY_PAUSE_SECONDS = 0.05
 
 
 class SyncInProgressError(RuntimeError):
@@ -78,7 +84,7 @@ def _started_at(descriptor: int) -> str | None:
 
 
 def _acquire(lock_path: Path, *, create: bool) -> int | None:
-    """Lock *lock_path* without waiting and return its descriptor.
+    """Lock *lock_path* without queueing and return its descriptor.
 
     ``create=False`` writes nothing: a missing file has no holder (None).
     """
@@ -92,15 +98,23 @@ def _acquire(lock_path: Path, *, create: bool) -> int | None:
         if not create and isinstance(exc, FileNotFoundError):
             return None
         raise SyncLockError(f"cannot open sync lock file {lock_path}: {exc}") from exc
-    try:
-        _lock(descriptor)
-    except OSError as exc:
-        started_at = _started_at(descriptor)
-        os.close(descriptor)
-        if exc.errno in _CONTENDED:
-            raise SyncInProgressError(started_at) from exc
-        raise SyncLockError(f"cannot lock sync lock file {lock_path}: {exc}") from exc
-    return descriptor
+    retries = _LOCK_RETRIES
+    while True:
+        try:
+            _lock(descriptor)
+            return descriptor
+        except OSError as exc:
+            if exc.errno in _CONTENDED and retries:
+                retries -= 1
+                time.sleep(_LOCK_RETRY_PAUSE_SECONDS)
+                continue
+            started_at = _started_at(descriptor)
+            os.close(descriptor)
+            if exc.errno in _CONTENDED:
+                raise SyncInProgressError(started_at) from exc
+            raise SyncLockError(
+                f"cannot lock sync lock file {lock_path}: {exc}"
+            ) from exc
 
 
 def _release(descriptor: int) -> None:
@@ -124,9 +138,14 @@ def hold_sync_locks(*lock_paths: Path) -> Iterator[None]:
             descriptor = _acquire(lock_path, create=True)
             assert descriptor is not None
             held.append(descriptor)
-            os.lseek(descriptor, 0, os.SEEK_SET)
-            os.ftruncate(descriptor, 0)
-            os.write(descriptor, started_at)
+            try:
+                os.lseek(descriptor, 0, os.SEEK_SET)
+                os.ftruncate(descriptor, 0)
+                os.write(descriptor, started_at)
+            except OSError as exc:
+                raise SyncLockError(
+                    f"cannot write sync lock file {lock_path}: {exc}"
+                ) from exc
         yield
     finally:
         for descriptor in reversed(held):

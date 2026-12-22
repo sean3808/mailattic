@@ -66,12 +66,13 @@ JSON 結果（`--pre-task` 與 log 之外的程式介面）對應欄位 `attachm
 
 - 兩個會寫入的同步只要共用同一個信庫或同一個進度鏡像（`<maildir>/<account>/.imap_watermarks.json`），就不能同時跑；兩者都不同則互不影響。`--dry-run` 不受影響。
 - 鎖是作業系統的 advisory lock，鎖在 `<信庫檔名>.sync-lock` 與 `.imap_watermarks.json.lock` 上。行程結束（含被強制終止）就自動放開；殘留的鎖檔不會擋下一次同步，不用刪。
-- 後到的同步立刻結束、不等待：exit 0，訊息 `another sync is running, started <時間>; archive may not be current`（讀不到開始時間就省略）。它不寫 `sync_state` 與 log、不動鏡像與 maildir、不連 IMAP。
+- 後到的同步不排隊（鎖被占用時最多重試 0.4 秒，吸收 `--pre-task` 瞬間的檢查）就結束：exit 0，訊息 `another sync is running, started <時間>; archive may not be current`（讀不到開始時間就省略）。它不寫 `sync_state` 與 log、不動鏡像與 maildir、不連 IMAP。
 - `--pre-task --json` 回 `status: skipped`、`last_sync_failed: true`、`last_sync_exit_code: null`、`last_sync_failure_stage: in_progress`，鍵與其他 `skipped` 結果相同；沒有更早的紀錄時 `last_sync_at` 與 `elapsed_seconds` 為 `null`。
 - `--full-resync` 在詢問確認之前就以非零結束，進度鏡像不變；自己執行時，鎖從詢問之前持有到同步結束。
 - 鎖檔建不起來或打不開時以非零結束，不會不上鎖照跑。
 - Python API：`run_sync_imap` 丟 `mailattic.imap_state.SyncInProgressError`。
 - 舊版 `bes`（沒有這把鎖）與新版同時跑仍會互撞。
+- container 路徑（`docker/run_sync.py`）不取這把鎖，和其他同步同時跑不會被擋。
 
 ## `sync-imap` transport security
 

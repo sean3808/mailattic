@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sqlite3
@@ -16,6 +17,8 @@ import pytest
 
 from mailattic.cli import main
 from mailattic.imap_native import ImapFolder
+from mailattic.imap_runtime import SyncExecutionResult
+from mailattic.imap_state import database_lock_path, hold_sync_locks
 from mailattic.imap_sync import pre_task_sync_imap, run_sync_imap
 
 _MESSAGES = 3
@@ -282,11 +285,14 @@ def test_pre_task_json_reports_in_progress(tmp_path: Path, recent: bool) -> None
             f"start={end} end={end} new=0 deduped=0 exit=0\n", encoding="utf-8"
         )
     with _running_sync(mailbox):
+        before = _trace(mailbox)
         code, output = _finish(
             _spawn(tmp_path / "second", "run", mailbox.argv("--pre-task", "--json"))
         )
+        assert _trace(mailbox) == before
 
     assert code == 0, output
+    assert not (tmp_path / "second" / "constructed").exists()
     payload = json.loads(output)
     assert set(payload) == {
         "status",
@@ -378,6 +384,129 @@ def test_unopenable_lock_file_is_an_error(
     assert mailbox.mirror.read_text(encoding="utf-8") == "{}"
     assert not mailbox.database.exists()
     assert not mailbox.log_dir.exists()
+
+
+def test_full_resync_holds_the_lock_while_syncing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mailbox = _Mailbox(tmp_path)
+    monkeypatch.setattr("mailattic.imap_sync.NativeImapClient", _EmptyServer)
+    monkeypatch.setattr("builtins.input", lambda prompt: "y")
+    during_sync: list[tuple[int, str]] = []
+
+    def sync_while_another_tries(**kwargs) -> SyncExecutionResult:
+        during_sync.append(_finish(_spawn(tmp_path / "second", "run", mailbox.argv())))
+        return SyncExecutionResult(0, 0, 0, 0, 0, 0, 0)
+
+    monkeypatch.setattr("mailattic.imap_sync.sync_native", sync_while_another_tries)
+
+    assert main(mailbox.argv("--full-resync")) == 0
+    code, output = during_sync[0]
+    assert code == 0, output
+    assert _IN_PROGRESS in output
+
+
+def test_failing_lock_call_is_an_error_not_contention(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    mailbox = _Mailbox(tmp_path)
+
+    def broken(*args: object) -> None:
+        raise OSError(errno.EINVAL, "locking unavailable")
+
+    monkeypatch.setattr(
+        "msvcrt.locking" if sys.platform == "win32" else "fcntl.flock", broken
+    )
+    monkeypatch.setattr("mailattic.imap_native.NativeImapClient", _EmptyServer)
+
+    code = main(mailbox.argv())
+
+    output = "".join(capsys.readouterr())
+    assert code != 0
+    assert "cannot lock sync lock file" in output
+    assert _IN_PROGRESS not in output
+    assert not mailbox.database.exists()
+
+
+def test_unwritable_lock_file_is_reported_as_a_lock_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    mailbox = _Mailbox(tmp_path)
+
+    def disk_full(*args: object) -> None:
+        raise OSError(errno.ENOSPC, "no space left")
+
+    monkeypatch.setattr("os.ftruncate", disk_full)
+
+    code = main(mailbox.argv("--full-resync"))
+
+    output = "".join(capsys.readouterr())
+    assert code != 0
+    assert "cannot write sync lock file" in output
+    assert "cannot count messages" not in output
+
+
+@pytest.mark.parametrize("side", ["database", "mirror"])
+def test_unopenable_lock_file_fails_the_pre_task_gate(
+    tmp_path: Path, capsys, side: str
+) -> None:
+    mailbox = _Mailbox(tmp_path)
+    mailbox.log_dir.mkdir()
+    end = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
+    (mailbox.log_dir / "mbsync-2026-12-01.log").write_text(
+        f"start={end} end={end} new=0 deduped=0 exit=0\n", encoding="utf-8"
+    )
+    mailbox.mirror.parent.mkdir(parents=True)
+    blocked = (
+        mailbox.database.with_name(mailbox.database.name + ".sync-lock")
+        if side == "database"
+        else mailbox.mirror.with_name(mailbox.mirror.name + ".lock")
+    )
+    blocked.mkdir()
+
+    code = main(mailbox.argv("--pre-task"))
+
+    output = "".join(capsys.readouterr())
+    assert code != 0
+    assert "cannot open sync lock file" in output
+
+
+def test_lock_released_during_the_retries_does_not_skip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    mailbox = _Mailbox(tmp_path)
+    monkeypatch.setattr("mailattic.imap_native.NativeImapClient", _EmptyServer)
+    holder = hold_sync_locks(database_lock_path(mailbox.database))
+    holder.__enter__()
+    released: list[bool] = []
+
+    def release_at_first_pause(seconds: float) -> None:
+        if not released:
+            holder.__exit__(None, None, None)
+            released.append(True)
+
+    monkeypatch.setattr("time.sleep", release_at_first_pause)
+
+    code = main(mailbox.argv())
+
+    output = capsys.readouterr().out
+    assert released
+    assert code == 0, output
+    assert _IN_PROGRESS not in output
+
+
+def test_retries_on_a_held_lock_stay_under_half_a_second(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    mailbox = _Mailbox(tmp_path)
+    pauses: list[float] = []
+    with hold_sync_locks(database_lock_path(mailbox.database)):
+        monkeypatch.setattr("time.sleep", pauses.append)
+        code = main(mailbox.argv())
+
+    assert code == 0
+    assert _IN_PROGRESS in capsys.readouterr().out
+    assert 0 < sum(pauses) < 0.5
 
 
 class _EmptyServer:
