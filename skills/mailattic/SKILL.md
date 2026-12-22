@@ -42,7 +42,7 @@ Read the reference for the task before acting:
 | Reply to a stored mail | `references/capability-c-reply.md` and `references/review-and-send.md` |
 | Start a new thread | `references/capability-d-new-thread.md` and `references/review-and-send.md` |
 
-A reply needs the original's `message_id`; without it, find the mail first. A reply stays the default whenever earlier correspondence on the topic exists. After a find, ask Sean whether to reply.
+A reply needs the original's `message_id`; without it, find the mail first. A reply stays the default whenever earlier correspondence on the topic exists.
 
 ## Not available
 
