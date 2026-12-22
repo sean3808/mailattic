@@ -13,7 +13,8 @@ bes sync-imap --pre-task --json
 `--pre-task` is safe to call every time: within 15 minutes of the previous attempt it skips. An attempt is not a success: a failed run also starts the 15 minutes, and its skip result says so (`last_sync_failed: true`). Read the result:
 
 - `synced` with exit 0, or `skipped` with `last_sync_failed: false`: go on; the archive reflects the last successful sync time, not mail that arrived afterwards.
-- `last_sync_failed: true`, a non-zero exit, or `status: failed`: the archive may be incomplete. Tell Sean, and keep that caveat on every answer that depends on recent mail. A retry inside the 15 minutes only repeats the skip.
+- `another sync is running` (exit 0; with `--pre-task --json`, `last_sync_failure_stage: in_progress`): not a failure, but this call synced nothing. One writing sync runs at a time per database and per progress mirror, and `--full-resync` is refused with a non-zero exit. Do not retry, race or end the other process; answer from the existing data and say it may not be current.
+- Any other `last_sync_failed: true`, a non-zero exit, or `status: failed`: the archive may be incomplete. Tell Sean, and keep that caveat on every answer that depends on recent mail. A retry inside the 15 minutes only repeats the skip.
 
 To see how much a sync would fetch without writing anything: `bes sync-imap --dry-run`.
 

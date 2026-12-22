@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import re
 import ssl
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,7 +23,14 @@ from .imap_runtime import (
     load_env_file,
     validate_sync_environment,
 )
-from .imap_state import ImapSyncState
+from .imap_state import (
+    ImapSyncState,
+    SyncInProgressError,
+    check_sync_lock,
+    database_lock_path,
+    hold_sync_locks,
+    mirror_lock_path,
+)
 from .query import get_sync_status
 from .storage import resolve_database_default
 
@@ -84,9 +93,7 @@ def estimate_sync_run(
     env = load_env_file(env_file)
     validate_sync_environment(env)
     account_name = env["IMAP_ACCOUNT_NAME"]
-    maildir_path = Path(maildir_root).expanduser().resolve()
-    state_path = maildir_path / account_name / ".imap_watermarks.json"
-    state = ImapSyncState(state_path)
+    state = ImapSyncState(_mirror_path(maildir_root, account_name))
     factory = client_factory or (lambda e: NativeImapClient(e))
     client = factory(env)
     try:
@@ -152,6 +159,14 @@ def count_full_resync(
         client.close()
 
 
+def _mirror_path(maildir_root: str | Path, account_name: str) -> Path:
+    return (
+        Path(maildir_root).expanduser().resolve()
+        / account_name
+        / ".imap_watermarks.json"
+    )
+
+
 def run_sync_imap(
     *,
     database_path: str | Path | None = None,
@@ -162,7 +177,14 @@ def run_sync_imap(
     folder: str | None = None,
     full_resync: bool = False,
     release_folder: str | None = None,
+    confirm_full_resync: Callable[[], None] | None = None,
 ) -> SyncExecutionResult:
+    """Run one writing sync, alone on its database and progress mirror (#191).
+
+    Raises :class:`SyncInProgressError` at once, having written nothing, when
+    another sync holds either. ``confirm_full_resync`` is asked under the lock,
+    before the progress is cleared; raising from it cancels the run.
+    """
     database_path = resolve_database_default(database_path)
     env_file = path_or(env_file, "imap_env_file")
     maildir_root = path_or(maildir_root, "maildir_root")
@@ -170,24 +192,64 @@ def run_sync_imap(
     env = load_env_file(env_file)
     validate_sync_environment(env)
     account_name = env["IMAP_ACCOUNT_NAME"]
-    state_path = (
-        Path(maildir_root).expanduser().resolve()
-        / account_name
-        / ".imap_watermarks.json"
-    )
-    if full_resync:
-        ImapSyncState(state_path).clear_all()
-    return sync_native(
-        env=env,
-        database_path=Path(database_path).expanduser().resolve(),
-        maildir_root=Path(maildir_root).expanduser().resolve(),
-        state_path=state_path,
-        log_dir=Path(log_dir).expanduser().resolve(),
-        attachment_root=attachment_root,
-        folder=folder,
-        confirm_fn=(lambda _: True) if full_resync else None,
-        release_folder=release_folder,
-    )
+    state_path = _mirror_path(maildir_root, account_name)
+    with hold_sync_locks(
+        database_lock_path(Path(database_path)), mirror_lock_path(state_path)
+    ):
+        if full_resync:
+            if confirm_full_resync is not None:
+                confirm_full_resync()
+            ImapSyncState(state_path).clear_all()
+        return sync_native(
+            env=env,
+            database_path=Path(database_path).expanduser().resolve(),
+            maildir_root=Path(maildir_root).expanduser().resolve(),
+            state_path=state_path,
+            log_dir=Path(log_dir).expanduser().resolve(),
+            attachment_root=attachment_root,
+            folder=folder,
+            confirm_fn=(lambda _: True) if full_resync else None,
+            release_folder=release_folder,
+        )
+
+
+def _check_no_running_sync(
+    database_path: str | Path | None,
+    env_file: str | Path | None,
+    maildir_root: str | Path | None,
+) -> None:
+    """Writes nothing; raises :class:`SyncInProgressError` for a running sync.
+
+    A side whose path cannot be resolved is not checked: no sync could be
+    started on it with these settings, and the skip itself writes nothing.
+    """
+    with contextlib.suppress(ConfigError):
+        check_sync_lock(database_lock_path(resolve_database_default(database_path)))
+    try:
+        env = load_env_file(path_or(env_file, "imap_env_file"))
+        state_path = _mirror_path(
+            path_or(maildir_root, "maildir_root"), env["IMAP_ACCOUNT_NAME"]
+        )
+    except (ConfigError, FileNotFoundError, KeyError):
+        return
+    check_sync_lock(mirror_lock_path(state_path))
+
+
+def _in_progress_result(
+    exc: SyncInProgressError, last_sync_at: datetime | None, now: datetime
+) -> dict[str, object]:
+    """The ``skipped`` shape for a sync that is running right now (#191)."""
+    return {
+        "status": "skipped",
+        "last_sync_at": last_sync_at.isoformat() if last_sync_at else None,
+        "elapsed_seconds": (now - last_sync_at).total_seconds()
+        if last_sync_at
+        else None,
+        "last_sync_failed": True,
+        "last_sync_exit_code": None,
+        "last_sync_failure_stage": "in_progress",
+        "last_sync_failure_message": str(exc),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -353,7 +415,8 @@ def pre_task_sync_imap(
 
     If the last completed sync finished less than *min_interval_seconds* ago,
     skip the sync and return a skipped status dict.  Otherwise, run the normal
-    sync and return the result.
+    sync and return the result.  While another sync runs, the result is
+    ``skipped`` with stage ``in_progress``, however recent the last one is.
 
     The *now*, *last_sync*, and *last_sync_exit_code* parameters are injectable
     for testing so tests do not depend on the wall clock or real log files.
@@ -389,6 +452,10 @@ def pre_task_sync_imap(
             effective_last_sync = effective_last_sync.replace(tzinfo=UTC)
         elapsed = (effective_now - effective_last_sync).total_seconds()
         if elapsed < min_interval_seconds:
+            try:
+                _check_no_running_sync(database_path, env_file, maildir_root)
+            except SyncInProgressError as exc:
+                return _in_progress_result(exc, effective_last_sync, effective_now)
             # Fixed shape: every key always present, null when not applicable
             # (same convention as mail_sync_status), so callers never branch
             # on key presence.
@@ -410,14 +477,17 @@ def pre_task_sync_imap(
                     result_payload["last_sync_failure_message"] = failure[1]
             return result_payload
 
-    result = run_sync_imap(
-        database_path=database_path,
-        env_file=env_file,
-        maildir_root=maildir_root,
-        log_dir=log_dir,
-        attachment_root=attachment_root,
-        folder=folder,
-    )
+    try:
+        result = run_sync_imap(
+            database_path=database_path,
+            env_file=env_file,
+            maildir_root=maildir_root,
+            log_dir=log_dir,
+            attachment_root=attachment_root,
+            folder=folder,
+        )
+    except SyncInProgressError as exc:
+        return _in_progress_result(exc, effective_last_sync, effective_now)
     last_sync_at = (
         effective_last_sync.isoformat() if effective_last_sync is not None else None
     )
