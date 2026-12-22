@@ -20,7 +20,6 @@ To see how much a sync would fetch without writing anything: `bes sync-imap --dr
 
 ## Failures
 
-
 - **`bulk_guard ... exceeds bulk threshold 500`**: a guard, not a breakage; a folder would be fetched from the start. The other folders sync normally and the run exits 1.
   - Report the folder and count to Sean **before** running the command the message gives: `bes sync-imap --folder <name> --allow-bulk-fetch`. It releases that folder only.
   - `bes sync-imap --full-resync` is not the way out: it re-walks the whole mailbox, which takes hours at this data size, and falls under rule 4 in `SKILL.md`.
