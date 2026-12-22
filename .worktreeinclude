@@ -10,10 +10,10 @@
 #   (which is itself a junction — chicken-and-egg).
 # - `.agents/skills/` is where Codex looks for repo-scope skills. Unlike the
 #   entries above it holds real files, not junctions: the Matt skill set is
-#   installed there and gitignored, and there is no USER-scope copy for Codex
-#   to fall back on (Claude Code is unaffected — it loads that set from a
-#   user-level plugin cache). Without this entry a fresh worktree's Codex
-#   agent has no Matt skills at all. The pattern covers the whole directory
+#   installed there with `npx skills`, pinned by skills-lock.json, and
+#   gitignored (Claude Code is unaffected — it loads the user-level install
+#   from ~/.claude/skills/). Without this entry a fresh worktree lacks the
+#   repo-pinned copy. The pattern covers the whole directory
 #   on purpose: naming skills one by one would silently miss whatever
 #   upstream adds next.
 .agents/skills/

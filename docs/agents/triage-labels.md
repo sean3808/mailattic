@@ -102,7 +102,7 @@ The parent drops its readiness label — nobody picks it up — but it is **not*
 
 ### Applying `ready-for-human`
 
-The comment opens with the pending decision stated as a question plus its options, so the summary can start from that line instead of re-reading the whole body. Long-lived proposal issues are the case this exists for. The body opens on the question, gives (A) / (B) with a recommendation, and keeps any non-decision finding as a separate record rather than inflating it into a second question.
+The comment opens with the pending decision stated as a question plus its options, so the summary can start from that line instead of re-reading the whole body. Long-lived proposal issues are the case this exists for. An issue filed for a decision from the start does the same in its body: it opens on the question, gives (A) / (B) with a recommendation, and keeps any non-decision finding as a separate record rather than inflating it into a second question.
 
 **Every decision Sean owes lives on an issue** (Sean, 2026-10-10). A decision that surfaces mid-session lands as a comment on the issue it belongs to, or as a new issue when none fits, and `session-continuity.md` lists the issue number as a pointer. A decision written only into the hand-off note is visible to one machine and gets re-copied at every park; the 2026-10-01 batch sat that way for nine days without being re-verified.
 
