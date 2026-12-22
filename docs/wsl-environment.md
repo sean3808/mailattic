@@ -21,7 +21,7 @@
 **Sync 規則**（單向 Windows → WSL，安全方向）：
 - WSL mirror **不是** git；每次跑 smoke / integration 前必須手動 sync 改動過去
 - WSL → Windows 大量小檔禁用（PC-026，見 D-20260525-1）
-- 反向少量檔（< 100 個）安全，但**必須**用 `MSYS_NO_PATHCONV=1` 包裝 wsl 命令 + 寫成 .sh 檔執行（PC-038 + PC-041：Git Bash inline `bash -c '...'` 內含 `/mnt/c/...` 或 `/root/...` 會被 MSYS 翻成 Windows path，$variable 被吞為空字串）
+- WSL 端寫 `/mnt/<drive>` 不看檔案數量，一律改走 robocopy 或 tar bundle（[D-20260525-1](decisions/D-20260525-1-no-wsl-write-to-mnt-drive.md)）：在 Windows 端跑 `robocopy "\\wsl$\Ubuntu-24.04\..." "C:\..." /E /Z /R:2 /W:2 /MT:8`，或先在 WSL 用 `tar -czf` 打包成一個檔再搬。呼叫 wsl 執行腳本時**必須**用 `MSYS_NO_PATHCONV=1` 包裝 wsl 命令 + 寫成 .sh 檔執行（PC-038 + PC-041：Git Bash inline `bash -c '...'` 內含 `/mnt/c/...` 或 `/root/...` 會被 MSYS 翻成 Windows path，$variable 被吞為空字串）
 
 > **🔴 硬性規則 — WSL 端任何 `uv` 操作只在 `/root/projects`，禁在 `/mnt/c` 上執行 `uv`**（PC-017 reparse-point 污染根因）。在 WSL 內對 `/mnt/c/IT_Projects/mailattic/.venv`（即 Windows 開發 venv）跑 `uv sync` / `uv run` 會種進 Linux-only 的 `lib64` reparse point，被 Windows file lock 卡住，使隔日 Windows 端 `uv` 操作（含每日同步若誤用 `uv run`）silent 失敗。任何 WSL 上的 `uv sync` / `uv run` / venv rebuild **一律**在 ext4 mirror `/root/projects/mailattic` 上做，絕不在 `/mnt/c` mount 上做。每日同步排程本身已改呼叫 Windows-native 全域 `bes`（不再 `uv run`），不碰任何 venv；此禁令守的是手動 WSL 操作不要再生污染向量。背景見 `harden-sync-scheduling` change 與 PC-017。
 
@@ -126,7 +126,7 @@ WSL `.venv` 是 May 25 設的；之後 `pyproject.toml` 加新 dependency（例�
 ## Cross-reference
 
 - **PC-019**：Docker Engine on WSL2 沒 `docker.exe`，Windows host 不能直跑 `docker compose`
-- **PC-026**：WSL → /mnt/c 大量小檔禁用，必走 robocopy 從 Windows 端拉
+- **PC-026**：WSL → /mnt/c 禁止直寫（不看檔案數量），必走 robocopy 從 Windows 端拉
 - **PC-038**：Git Bash → wsl args 必加 `MSYS_NO_PATHCONV=1`
 - **PC-041**：腳本內含 `export PATH=/root/.local/bin:$PATH` 必須寫進 .sh 檔，不可 inline 在 `bash -c '...'`（Git Bash outer shell 會展開 `(x86)` paren 字元炸 syntax）
 - **PC-017** / `scripts/rebuild-venv.ps1`：`.venv/lib64` reparse-point file lock 卡 uv sync 的修法
@@ -137,7 +137,7 @@ WSL `.venv` 是 May 25 設的；之後 `pyproject.toml` 加新 dependency（例�
 - **`wsl -- bash -c '... pkill -f <pattern> ...'` 可能殺掉自己**：呼叫端的命令列本身含有 pattern，`pkill -f` 會命中它，exit 15 後的清理與複製都不會執行；若命令列其他地方仍含原字串，`[x]xx` 寫法也無效。把殺行程步驟寫進獨立 `.sh`，用 `wsl -- bash /path/script.sh` 執行；或用 `pgrep -f` 列 PID、排除 `$$` 後再 kill，並以 `pgrep -fc` 驗證剩餘數。若 pattern 不出現在呼叫端命令列（例如以 PID 殺），不適用。 `[mailattic 2026-11]`
 
 <!-- from lesson-lookup/wsl -->
-- **WSL `rsync` / 大量小檔寫入 `/mnt/<drive>` 會把 Windows 儲存控制器壓出 timeout/reset，整顆硬碟短暫消失**：I/O path（Linux → drvfs → NTFS → Intel RST/VMD → SATA）對 metadata-heavy 寫入開銷大，觸發 `iaStorVD` Event 129 reset + `disk` 51 + `Ntfs` 50/141（delayed write failure）；BIOS 一度看不到 SSD（需完整斷電恢復），chkdsk 卻顯示 NTFS 正常 = 控制器層 timeout 非 FS 損毀。修法：(1) WSL→Windows 大量搬遷一律 Windows-native `robocopy SRC DST /E /Z /R:2 /W:2 /MT:8`（不要激進值）；(2) WSL 來源先 `tar -czf` 打包成單一檔；(3) 開發目錄要嘛全 WSL ext4 要嘛全 Windows，不混合 heavy-write 跨邊界。判準：寫入端在 WSL + 目的地 `/mnt/<drive>` + >1 萬檔或 metadata-heavy → 禁 rsync。退場：同碟再現三組 Event signature → SSD 直接退場。 `[host-maintenance 2026-05; jean-wan-mail-platform 2026-05]`
+- **WSL `rsync` / 大量小檔寫入 `/mnt/<drive>` 會把 Windows 儲存控制器壓出 timeout/reset，整顆硬碟短暫消失**：I/O path（Linux → drvfs → NTFS → Intel RST/VMD → SATA）對 metadata-heavy 寫入開銷大，觸發 `iaStorVD` Event 129 reset + `disk` 51 + `Ntfs` 50/141（delayed write failure）；BIOS 一度看不到 SSD（需完整斷電恢復），chkdsk 卻顯示 NTFS 正常 = 控制器層 timeout 非 FS 損毀。修法：(1) WSL→Windows 大量搬遷一律 Windows-native `robocopy SRC DST /E /Z /R:2 /W:2 /MT:8`（不要激進值）；(2) WSL 來源先 `tar -czf` 打包成單一檔；(3) 開發目錄要嘛全 WSL ext4 要嘛全 Windows，不混合 heavy-write 跨邊界。判準：寫入端在 WSL + 目的地 `/mnt/<drive>` → 禁 rsync，不看檔案數量。退場：同碟再現三組 Event signature → SSD 直接退場。 `[host-maintenance 2026-05; jean-wan-mail-platform 2026-05]`
 
 <!-- from lesson-lookup/wsl -->
 - **production 跑 Docker container 用的 binary ≠ native WSL 也有**：container image 內 `apt-get install` 的工具（mbsync/isync 等）native distro 預設沒裝，直接跑報 exit 127。native 直跑的 script 要 pre-flight `command -v <bin>`；新 distro bootstrap doc 列清單。 `[jean-wan-mail-platform 2026-05]`

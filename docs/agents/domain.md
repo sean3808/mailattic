@@ -9,7 +9,7 @@ This is a **single-context** repo: one glossary, decisions under `docs/decisions
 
 ## Before exploring, read these
 
-- **`AGENTS.md`** at the repo root (`CLAUDE.md` only imports it) — the project's own orientation doc (vision, architecture map, DB schema, conventions, the `## Behaviour contracts` behavioral canon). Read it first; it is the highest-signal file in the repo.
+- **`AGENTS.md`** at the repo root (`CLAUDE.md` only imports it) — the project's own orientation doc (what this is, commands, hard rules, and a pointer table to everything else). Read it first. The module map is in `src/AGENTS.md`.
 - **`GLOSSARY.md`** — the glossary / ubiquitous language. Terms carry `Definition` / `Avoid` / `Why` (with Owner + SoT).
 - **`docs/decisions/`** — this repo's ADRs. Read the ones that touch the area you're about to work in. **Note the path: `docs/decisions/`, not `docs/adr/`.**
 - **`docs/INDEX.md`** — generated index of everything under `docs/`. Use it to find the relevant topic doc instead of globbing.
@@ -28,25 +28,27 @@ Index freshness is maintained by a harness hook (session start + after any write
 
 ## Where behavior questions go
 
-The current behavioral canon is **AGENTS.md `## Behaviour contracts`** (each entry bound to an anchor test) plus the code itself. `docs/decisions/` holds *why a path was chosen over alternatives*.
+The current behavioral canon is **`docs/behaviour-contracts.md`** (each entry bound to an anchor test) plus the code itself. `docs/decisions/` holds *why a path was chosen over alternatives*.
 
-- A behavior question → read `## Behaviour contracts`, then the code.
+- A behavior question → read `docs/behaviour-contracts.md`, then the code.
 - A "why is it built this way / can I change it" question → read the ADR.
 
 ## File structure
 
 ```
 /
-├── AGENTS.md                       ← project orientation + behaviour contracts (read first)
+├── AGENTS.md                       ← project orientation + hard rules (read first)
 ├── CLAUDE.md                       ← one line: @AGENTS.md
 ├── GLOSSARY.md                      ← glossary / ubiquitous language
 ├── docs/
 │   ├── INDEX.md                    ← generated
+│   ├── behaviour-contracts.md      ← the seven contracts + anchor tests
 │   ├── decisions.md                ← generated ADR index, do not hand-edit
 │   └── decisions/
 │       ├── D-20260525-1-no-wsl-write-to-mnt-drive.md
 │       └── D-20260820-3-migrate-to-contract-anchored-flowback.md
 └── src/
+    └── AGENTS.md                   ← module map
 ```
 
 ## Use the glossary's vocabulary

@@ -100,7 +100,9 @@ PST 匯入要經由執行中的 Outlook，測試啟動器是 PowerShell。maildi
 | MCP 工具與它們的限制 | [`docs/mcp-server-contract.md`](docs/mcp-server-contract.md) |
 | 資料庫的表 | [`docs/db-schema.md`](docs/db-schema.md) |
 | 全域安裝、發行與排程 | [`docs/global-install-and-release.md`](docs/global-install-and-release.md) |
-| 專案規則、架構地圖、行為契約 | [`AGENTS.md`](AGENTS.md) |
+| 專案規則 | [`AGENTS.md`](AGENTS.md) |
+| 架構地圖 | [`src/AGENTS.md`](src/AGENTS.md) |
+| 行為契約 | [`docs/behaviour-contracts.md`](docs/behaviour-contracts.md) |
 | 專案用詞的精確意思 | [`GLOSSARY.md`](GLOSSARY.md) |
 | 某個設計當初為什麼這樣選 | [`docs/decisions.md`](docs/decisions.md)（紀錄以繁體中文撰寫） |
 | 全部文件 | [`docs/INDEX.md`](docs/INDEX.md) |

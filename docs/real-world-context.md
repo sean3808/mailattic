@@ -5,7 +5,7 @@
 ## 誰在用
 
 - **使用者只有 Sean**，包含他開的 agent。Sean 的說法是「只有我、單一電腦單一帳號」（第 3 題）；「帳號」指哪一種（作業系統或信箱）他沒有細分。
-- **日常的呼叫者是 agent，不是人打指令**：走全域 `bes` CLI，或 CoWork 的 MCP。Outlook 仍是 Sean 收發信的人類介面（`AGENTS.md`）。
+- **日常的呼叫者是 agent，不是人打指令**：走全域 `bes` CLI，或 CoWork 的 MCP。Outlook 仍是 Sean 每天收發信的人類介面，這個 DB 負責長期累積；兩邊靠 message-id 去重並存。
 
 ## 平常用量
 

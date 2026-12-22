@@ -121,7 +121,10 @@ def test_no_new_dead_markdown_pointers_and_baseline_only_shrinks():
     baseline = _read_baseline()
     new = found - baseline
     healed = baseline - found
-    assert not new, f"dead markdown pointers not in the baseline:\n{_format(new)}"
+    assert not new, (
+        "dead markdown pointers not in the baseline (a file or heading moved: "
+        f"update the links below, not this test):\n{_format(new)}"
+    )
     assert not healed, (
         "baseline entries that are no longer dead (delete them from "
         f"{BASELINE.name}):\n{_format(healed)}"

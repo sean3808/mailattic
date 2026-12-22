@@ -151,3 +151,7 @@ from mailattic.query import search_messages, SearchFilters, get_message
 
 <!-- from lesson-lookup/mail-sync -->
 - **IMAP 增量同步的 per-folder UID watermark 掉一筆，症狀是「那個資料夾整包重抓」而不是「同步壞掉」**——而擋在中間的 bulk guard 會讓它看起來像同步失敗。實例：INBOX 的 watermark 從 `.imap_watermarks.json` 消失，守門判定「watermark 為 None ＝ 全新世代」且待抓 2061 筆超過門檻 500，於是整個 folder 一封都沒進、exit 非零，其餘 8 個資料夾照常同步。診斷順序（先分辨兩種完全不同的成因，處置相反）：(1) 讀 watermark 檔，確認是「該 folder 的 key 不見了」還是「key 還在但 uidvalidity 不同」；(2) 連伺服器查該 folder 當下的 `UIDVALIDITY`（STATUS 即可，不必 SELECT），跟檔內其他 folder 的世代號比對——**同一批號 ＝ 伺服器沒換世代、是狀態檔掉了；號碼變了 ＝ 真的換世代、舊 UID 不可比較**；(3) 只有第二種才非重抓不可。**不要反射性用 `--full-resync`**：它通常實作成 `clear_all()`，清掉**所有** folder 的 watermark，把「一個 folder 的問題」放大成整個信箱重抓；要放行單一 folder 就指定 folder ＋放行守門的確認回呼。**也不要手寫 watermark 補成「DB 裡的最大 UID」**：看似精準，但會**永久跳過**該 UID 以下任何漏掉的信，而 UID 有缺號時你無法證明那個區間沒有漏（本例 3007 封散在 56794–59956，中間有缺號）——寧可多抓一次讓 dedup gate 吸收。順帶的認知修正：本地封數多於伺服器現有封數是正常的（本例 DB 3007 vs 伺服器 2061），長期歸檔庫本來就會保留伺服器上已被刪除／被 POP 收走的信，差額不是遺失。negative signal：一次性全量匯入（PST／mbox）沒有 watermark 概念；真的換了 UIDVALIDITY 世代時上面「不要重抓」的建議反過來。 `[jean-wan-mail-platform 2026-08]`
+
+- **查詢時本機 CPU 飆高不一定是本專案**：曾經是本機防毒的即時掃描拖慢 DB 存取。診斷筆記只留本機，不進版控。
+
+- **SMTP 收下 ≠ 最終送達 ≠ 出現在寄件備份**：收下之後仍可能退信；寄件備份只有在 APPEND 成功時才看得到。APPEND 警告不是重寄的理由（契約 #3）。

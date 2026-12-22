@@ -21,7 +21,7 @@ Infer the repo from `git remote -v` — `gh` does this automatically when run in
 
 The issue is where intent lives, from first report through to done: what to do, why, and what counts as finished. Its full text, comments included, is the intent baseline for `/code-review`'s Spec axis and `/closeout`'s contract gate — so read the comments, not just the body.
 
-An issue is not the behavioral canon. What the system must do lives in `AGENTS.md > ## Behaviour contracts` plus the code.
+An issue is not the behavioral canon. What the system must do lives in `docs/behaviour-contracts.md` plus the code.
 
 ## Pull requests as a triage surface
 
