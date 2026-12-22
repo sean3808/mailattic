@@ -21,7 +21,7 @@ Infer the repo from `git remote -v` — `gh` does this automatically when run in
 
 The issue is where intent lives, from first report through to done: what to do, why, and what counts as finished. Its full text, comments included, is the intent baseline for `/code-review`'s Spec axis and `/closeout`'s contract gate — so read the comments, not just the body.
 
-An issue is not the behavioral canon. What the system must do lives in `AGENTS.md > ## Behaviour contracts` plus the code. The Spectra change directories used before 2026-08-20 are retired ([D-20260820-3](../decisions/D-20260820-3-migrate-to-contract-anchored-flowback.md)) and not carried in this repo; new work does not open one.
+An issue is not the behavioral canon. What the system must do lives in `AGENTS.md > ## Behaviour contracts` plus the code.
 
 ## Pull requests as a triage surface
 
@@ -84,6 +84,6 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 2. **三個寫入方各有唯一字串**，尤其 `Codex implementer` —— 它最容易被誤認成 Sean。
 3. **不依賴 `gh` 的 author 欄**。那欄永遠是 token owner，靠它區分的方案都是假的。
 
-**未標記的留言 = 歸屬不明、要問**：兩個 agent 寫入方一律必標，Sean 是自願標。2026-10-03 以前的留言另有 `/session-dispatch` 與 `/session-merge-queue` 兩個標記，屬已退役的雙 session 分工（`#207`）。
+**未標記的留言 = 歸屬不明、要問**：兩個 agent 寫入方一律必標，Sean 是自願標。
 
 **「誰寫的」與「誰決定」分開記**：角色標記只答前者；決策歸屬寫在標題（`## 拍板：走 (A)（2026-08-11，Sean）`）。Codex 寫下 Sean 的裁決時，標記寫 `Codex implementer`、標題寫 Sean。既有 comment 保持原樣 —— 歷史歸屬只有當事 session 知道，事後補等於猜。

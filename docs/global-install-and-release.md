@@ -2,7 +2,7 @@
 
 ## 一次性設定（跨專案使用）
 
-讓其他專案的 Claude Code / Codex / Copilot subagent 直接 `bes search ...` 而不必 cd 過來：
+讓其他專案的 Claude Code / Codex subagent 直接 `bes search ...` 而不必 cd 過來：
 
 ```powershell
 # 1. 全域 build-snapshot install（清 dist → uv build wheel → uv tool install --force <wheel>，非 editable）

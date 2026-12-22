@@ -9,7 +9,7 @@
 - **Interfaces**: CLI `bes` (subcommands print JSON) + Python API. The cross-project hub is the **`mailattic` skill** (dev-canonical in this repo's `skills/`; the SSOT is the downstream release copy), not bare `bes` calls.
 - **CoWork**: the sandbox cannot run a host CLI, so an MCP server reaches it through the Claude Desktop bridge (six read tools, five write tools) → [`docs/mcp-server-contract.md`](docs/mcp-server-contract.md). Whether the sandbox can see the DB and CAS directory depends on per-session mounts, so it is not an interface (`#28` §1 / §2.2); host subagents are unaffected.
 - **Dual-track**: Outlook handles daily send and receive (the human interface); this DB handles long-term accumulation. The two coexist through the message-id dedup gate.
-- **This repo is the public home** (`sean3808/mailattic`, [D-20261010-1](docs/decisions/D-20261010-1-showcase-ships-ahead-of-remoteization-in-a-fresh-repo.md)): daily development and issues happen here. The earlier private repo is frozen as an archive; its commit history and original threads were not carried over, so an unlinked `#NNN` in the docs is usually a private-era ticket that cannot be looked up here. Issues, PRs, and commits carry placeholders only: no real mail content, real domains, or real addresses (the pre-commit check blocks them). This includes mailbox folder names and PST file names, which often carry customer or vendor names and real addresses; dispatch briefs that ask a Worker to report on real mail list these fields as forbidden too. Debugging that needs real mail as evidence keeps that evidence on the local machine.
+- **This repo is the public home** (`sean3808/mailattic`, [D-20261010-1](docs/decisions/D-20261010-1-showcase-ships-ahead-of-remoteization-in-a-fresh-repo.md)): daily development and issues happen here. The earlier private repo is frozen as an archive; its commit history and original threads were not carried over, so an unlinked `#NNN` in the docs is often a private-era ticket that cannot be looked up here. Public numbering restarted at 1, so `gh issue view NNN` can return an unrelated issue without any error: use it as intent only when its title matches what the text says about it. Issues, PRs, and commits carry placeholders only: no real mail content, real domains, or real addresses (the pre-commit check blocks them). This includes mailbox folder names and PST file names, which often carry customer or vendor names and real addresses; dispatch briefs that ask a Worker to report on real mail list these fields as forbidden too. Debugging that needs real mail as evidence keeps that evidence on the local machine.
 - **The human-facing front page** is [`README.md`](README.md) (English first; [`README.zh-TW.md`](README.zh-TW.md) is the Traditional Chinese edition, and the two change together). This file is the rules for agents.
 
 **Out of scope**: enterprise mail server / eDiscovery / GUI client / push notifications / semantic vector search (FTS5 keyword only) / attachment OCR / task tracking (chasing commitments belongs to a task tool, [D-20260603-1](docs/decisions/D-20260603-1-no-task-or-commitment-tracking.md)) / a product for third parties to import their own mailboxes (open source here is a showcase; no cross-platform cost is paid for hypothetical users, [D-20260813-2](docs/decisions/D-20260813-2-open-source-is-showcase-not-product.md)). A request that lands on this list gets reported before any work starts.
@@ -22,7 +22,7 @@ uv run bes <subcommand> [flags]            # CLI, runs the working tree
 
 # The launcher is the only pytest entry (a contract test patrols raw calls outside it)
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Quick            # daily; not release evidence
-pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Full             # closeout (until #73) / development / fallback / release; hosted-full on the PR is merge evidence
+pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Full             # closeout when no green hosted Full matches / development / fallback / release; hosted-full on the PR is merge evidence
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route FullSequential   # when parallelism is suspect
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Targeted tests\test_query.py::test_x
 
@@ -81,7 +81,7 @@ Two semantics fail silently when misused, returning a plausible-looking wrong an
 ### git, review, and merge
 
 - **main has several writers**: check `git status --short` before starting, and leave every pre-existing change unrelated to the task exactly as it is (unreverted, unoverwritten, unstaged). Stage by explicit path (`git add -A` / `git add .` sweep in other writers' files), confirm each file with `git diff --cached --name-only` before committing, trust the `[<branch> <sha>]` that `git commit` prints as the landing point, and re-check `git branch --show-current` before pushing. The offending session sees no symptom at all; only a later `--stat` reveals it (PC-088 / PC-133).
-- **Semantic review is triggered by size, not by a PR** ([D-20260820-1](docs/decisions/D-20260820-1-review-trigger-is-change-size-not-pr.md)): M/L always get a semantic review, wherever they were produced; S (config, docs, archive, chore, a known one-liner) skips the semantic review; when the size is unclear, treat it as M. Every size still reaches main through a squash-merged PR: the server protects `main` and requires `hosted-full` ([D-20261113-1](docs/decisions/D-20261113-1-hosted-windows-full-is-merge-evidence.md)), so a direct `git push origin main` is rejected. Size decides the review, not the PR. The three excluded CI options → [D-20260820-2](docs/decisions/D-20260820-2-excluded-ci-infrastructure-options.md).
+- **Semantic review is triggered by size, not by a PR** ([D-20260820-1](docs/decisions/D-20260820-1-review-trigger-is-change-size-not-pr.md)): M/L always get a semantic review, wherever they were produced; S (config, docs, archive, chore, a known one-liner) skips the semantic review; when the size is unclear, treat it as M. Every size still reaches main through a squash-merged PR: the server protects `main` and requires `hosted-full` ([D-20261113-1](docs/decisions/D-20261113-1-hosted-windows-full-is-merge-evidence.md)), so a direct `git push origin main` is rejected. Size decides the review, not the PR. A self-hosted runner on the dev machine stays excluded ([D-20260820-2](docs/decisions/D-20260820-2-excluded-ci-infrastructure-options.md), option 3; its other two options are superseded by D-20261113-1).
 - **Squash merge only** ([D-20260812-1](docs/decisions/D-20260812-1-keep-squash-only-merge.md); the squash message requirements are in `## Pull request delivery contract`): the global L-size `--no-ff` is impossible here, and `gh pr merge --merge` is rejected by GraphQL. This is a deliberate repo setting: keep it, and keep merges on GitHub rather than routing around it with a local merge. `--ff-only` is used only to sync local main to `origin/main`.
 
 ### Keeping docs in sync
@@ -94,7 +94,7 @@ Two semantics fail silently when misused, returning a plausible-looking wrong an
 
 ## Behaviour contracts (行為契約)
 
-**This is the project's current behavioural canon** (replacing the retired Spectra capability specs). Each entry = one business-semantics sentence + one anchor test as a mechanical tripwire: breaking it turns something red instead of relying on someone's memory. Background and this repo's ruling: [D-20260820-3](docs/decisions/D-20260820-3-migrate-to-contract-anchored-flowback.md) / issue `#165`.
+**This is the project's current behavioural canon**. Each entry = one business-semantics sentence + one anchor test as a mechanical tripwire: breaking it turns something red instead of relying on someone's memory. Background and this repo's ruling: [D-20260820-3](docs/decisions/D-20260820-3-migrate-to-contract-anchored-flowback.md) / issue `#165`.
 
 **Gate**: a change that touches a contract entry or its anchor test node is gated by **`/closeout`'s contract gate** (lists every touch and its authorizing ticket sentence; unauthorized touches wait for Sean's ruling; other changes follow the size rule of [D-20260820-1](docs/decisions/D-20260820-1-review-trigger-is-change-size-not-pr.md)). Constraints:
 
@@ -124,8 +124,6 @@ Two semantics fail silently when misused, returning a plausible-looking wrong an
 2. **`/implement`**: built-in TDD and code review; implementation converges here.
 3. **Touches a contract entry or anchor test → run `/closeout` (contract gate)**; whether a PR is needed follows this repo's rules.
 4. **Squash merge**.
-
-The Spectra-era capability specs and change archive predate 2026-08-20 and were not carried into this repo ([D-20261010-1](docs/decisions/D-20261010-1-showcase-ships-ahead-of-remoteization-in-a-fresh-repo.md) point 5); Spectra commands have nothing to act on here.
 
 ## Pull request delivery contract
 

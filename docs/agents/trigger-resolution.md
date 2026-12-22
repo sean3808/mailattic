@@ -19,7 +19,7 @@
 | `git merge-base --is-ancestor <branch> origin/main` 對每支分支都非零 | 本 repo（squash-only）判斷分支併了沒 | 看 upstream 是否 `[gone]`；或三點 diff 取檔名、再雙點比那些檔的內容 → PC-167 | 內容相同不等於可以刪 |
 | 守門類改動的跨模型審查每輪都答得出「還能怎麼繞過」 | 送審的是守門類改動，審查沒拿到威脅模型 | 第 1 輪就附 [D-20260908-1](../decisions/D-20260908-1-guards-defend-confused-deputy-not-deliberate-collision.md)、該票的 principal／deputy 劃線、已接受的殘留風險、不在審查範圍的設計 → PC-204 | 判準內側找到的問題照修 |
 | 請 Sean 以 `!` 代跑的指令報 `command not found` 或語法錯誤 | 交給使用者在輸入框打 `! <cmd>` 的指令 | `!` 現在走 PowerShell（2026-10-13 Sean 確認）：`$env:VAR = 'x'; cmd`、雙引號包路徑；`!` 的輸出會標示實際的 shell，對不上就換語法 → PC-177 | 自己用工具跑的命令 |
-| 正式 DB 寫入、寄信、`release.ps1`、`gh pr merge` 被 auto mode 擋下 | auto mode；動作屬 real-world transaction | 直接把完整 bash 指令交給 Sean 以 `!` 跑，或請他加 permission rule → PC-210 | 唯讀 probe、dry-run |
+| 正式 DB 寫入、寄信、`release.ps1`、`gh pr merge` 被 auto mode 擋下 | auto mode；動作屬 real-world transaction | 直接把完整指令（語法照上一列 PC-177）交給 Sean 以 `!` 跑，或請他加 permission rule → PC-210 | 唯讀 probe、dry-run |
 | 測試一次冒出一整批與改動無關的 error，或以 `PermissionError [WinError 32]` 收場 | 同一個工作目錄同時有兩個 pytest（常見：背景在跑完整測試，前景又跑一次） | 背景有測試在跑時前景只做唯讀的事；等它結束再跑，並行的那兩次結果都不算數 → PC-227 | 不同工作目錄各跑各的 |
 | 證明「只讀正式信庫」時，旁邊多出或改了 `-wal`／`-shm` | WAL 模式資料庫，含 `mode=ro` 唯讀開啟 | 唯讀開啟也會建出這兩個檔：看主檔大小與修改時間，`-wal` 非空才算寫入，`-shm` 不當證據；不要去刪它們 → PC-169 | 非 WAL 模式 |
 | 修解碼、清洗、切分類缺陷後，原本正確的輸入被改壞 | 新增修復路徑或丟內容的邏輯 | 新路徑掛在舊路徑失敗之後；丟內容要有「判斷不出來就保留」的出口；base 與分支跑同一批形狀再 diff → PC-230 | 純新增功能 |

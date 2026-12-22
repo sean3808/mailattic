@@ -5,7 +5,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 This is a **single-context** repo: one glossary, decisions under `docs/decisions/`. There is no `GLOSSARY-MAP.md` and no per-package context.
 
-**The glossary lives at the repo root: `GLOSSARY.md`.** That is exactly the file the engineering skills (`/domain-modeling`, `/grilling`, `/grill-with-docs`, `/wait-what`) read and maintain natively. It was `openspec/LANGUAGE.md` until 2026-08-20, when the Spectra chain was retired and the file moved ([D-20260820-3](../decisions/D-20260820-3-migrate-to-contract-anchored-flowback.md)). There is exactly one glossary — never create a second one.
+**The glossary lives at the repo root: `GLOSSARY.md`.** That is exactly the file the engineering skills (`/domain-modeling`, `/grilling`, `/grill-with-docs`, `/wait-what`) read and maintain natively. There is exactly one glossary — never create a second one.
 
 ## Before exploring, read these
 
@@ -28,7 +28,7 @@ Index freshness is maintained by a harness hook (session start + after any write
 
 ## Where behavior questions go
 
-The current behavioral canon is **AGENTS.md `## Behaviour contracts`** (each entry bound to an anchor test) plus the code itself. The pre-2026-08-20 Spectra capability contracts are not carried in this repo ([D-20261010-1](../decisions/D-20261010-1-showcase-ships-ahead-of-remoteization-in-a-fresh-repo.md)). `docs/decisions/` holds *why a path was chosen over alternatives*.
+The current behavioral canon is **AGENTS.md `## Behaviour contracts`** (each entry bound to an anchor test) plus the code itself. `docs/decisions/` holds *why a path was chosen over alternatives*.
 
 - A behavior question → read `## Behaviour contracts`, then the code.
 - A "why is it built this way / can I change it" question → read the ADR.

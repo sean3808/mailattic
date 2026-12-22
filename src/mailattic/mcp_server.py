@@ -146,7 +146,14 @@ _MAIL_SEARCH_DESCRIPTION = (
     "show, such as recipients or attachment names) and match_in (new or "
     "quoted -- whether the hit the snippet shows is in the message's own new "
     "content or in its quoted history). snippet is centred on the hit when "
-    "there is one, on the position covering the most of what was asked for."
+    "there is one, on the position covering the most of what was asked for. "
+    "At least one filter is required. from_date and to_date are whole Asia/Taipei "
+    "days, inclusive at both ends; an ISO-8601 timestamp without an offset is "
+    "read as Taipei time. "
+    f"limit defaults to {_MAIL_SEARCH_LIMIT_DEFAULT} (at most "
+    f"{_MAIL_SEARCH_LIMIT_RANGE[1]}), and the list does not "
+    "say when more messages matched: a result of exactly limit items may be cut "
+    "off, so raise limit or narrow the filters before reporting it as complete."
 )
 _MAIL_SHOW_DESCRIPTION = (
     "Return one stored message object by integer stored id, including bounded "
@@ -172,12 +179,24 @@ _THREAD_IDENTIFIER_ERROR_TEMPLATE = (
 _MAIL_CONTACT_HISTORY_DESCRIPTION = (
     "Return one aggregated correspondence-summary object for exactly one contact "
     "address or one domain. This is not a message search or thread tool; use "
-    "mail_search, mail_show, or mail_thread for individual messages."
+    "mail_search, mail_show, or mail_thread for individual messages. date_from and "
+    "date_to are whole Asia/Taipei days, inclusive at both ends; an ISO-8601 "
+    "timestamp without an offset is read as Taipei time. Counts cover every "
+    "match, but the lists are capped: contacts_limit defaults to "
+    f"{_MAIL_CONTACT_HISTORY_CONTACTS_LIMIT_DEFAULT} (at most "
+    f"{_MAIL_CONTACT_HISTORY_CONTACTS_LIMIT_RANGE[1]}) and attachments_limit to "
+    f"{_MAIL_CONTACT_HISTORY_ATTACHMENTS_LIMIT_DEFAULT} (at most "
+    f"{_MAIL_CONTACT_HISTORY_ATTACHMENTS_LIMIT_RANGE[1]}); contacts_truncated and "
+    "attachments_truncated say when a list was cut."
 )
 _MAIL_ATTACHMENTS_DESCRIPTION = (
     "Return one attachment-metadata result object with attachment rows, totals, "
     "and bounded carrying-message summaries. This tool never returns attachment "
-    "content bytes; use mail_search or mail_show for message content."
+    "content bytes; use mail_search or mail_show for message content. from_date "
+    "and to_date are whole Asia/Taipei days, inclusive at both ends; an ISO-8601 "
+    "timestamp without an offset is read as Taipei time. truncated is true when "
+    "total_matched exceeds the rows returned (limit defaults to "
+    f"{_MAIL_ATTACHMENTS_LIMIT_DEFAULT}, at most {_MAIL_ATTACHMENTS_LIMIT_RANGE[1]})."
 )
 _MAIL_SYNC_STATUS_DESCRIPTION = (
     "Report the state of the most recent synchronization run together with "

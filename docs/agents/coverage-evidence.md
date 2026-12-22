@@ -15,10 +15,9 @@ Coverage is **report-only** today. No threshold, no `fail_under`, no configured
 exclusion. This ledger exists so that a future decision about whether any
 threshold is justified can be made from real observations instead of intuition.
 
-**Three later completed Spectra changes must each contribute a valid row before
+**Three later completed changes must each contribute a valid row before
 that decision may be proposed.** The third qualifying row authorizes a separate,
-reviewed Spectra proposal to *evaluate* the question under
-#40 — it does
+reviewed proposal to *evaluate* the question — it does
 not automatically set a threshold, alter closeout status, or pre-authorize any
 outcome.
 
@@ -41,7 +40,7 @@ Every field is required. A row missing any field is not a qualifying row.
 
 | Field | Meaning |
 |---|---|
-| `change` | Spectra change name |
+| `change` | Change name |
 | `tracker` | GitHub issue for the change |
 | `R` / `B` / `T` | Full commit SHAs: local `origin/main` ref at measurement start; reviewed commit immediately before the change; immutable committed target |
 | `merge_base_RT` / `merge_base_BT` | Full SHAs |
