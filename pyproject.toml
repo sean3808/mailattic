@@ -73,6 +73,12 @@ markers = [
     "release: release, installation, or Git-hook end-to-end tests",
 ]
 
+# GitHub Actions is primary; Windows test lanes are backup only.
+[tool.test-executor]
+project = "mailattic"
+platform = "windows"
+local_fallback = false
+
 # /closeout runs the canonical launcher instead of a raw pytest (ai-agent-setting-backup#85).
 # 17 = another pytest holds the project lock, 18 = runtime root volume not established:
 # the suite did not run, which is not a test failure.

@@ -53,6 +53,28 @@ probe-fixture.manifest.json
 attachments/
 session-continuity.md
 
+# 本機郵件、設定與憑證不得隨快照上傳；已追蹤的測試樣本與設定範本保留。
+*.db*
+config.toml
+.imap_watermarks.json
+*.pst
+*.ost
+*.eml
+*.msg
+*.mbox
+*.sqlite*
+*.key
+*.pem
+*.pfx
+*token*.json
+*credential*.json
+!config.example.toml
+!.dev/codex-mcp-dev.config.toml
+!tests/fixtures/bounce-base64/bounce-html-dsn-base64.eml
+!tests/fixtures/bounce-base64/bounce-plain-dsn-base64.eml
+!tests/fixtures/readpst-eml/Inbox/message-000001.eml
+!tests/fixtures/readpst-eml/Inbox/message-000002.eml
+
 # Runtime logs (regenerable; archive-scraper 等 runtime 產物)
 .archive-scrape-logs/
 
