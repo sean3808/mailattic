@@ -68,13 +68,13 @@ Every entry is the canonical location; globbing around them usually finds a stal
 
 ### Tests and one-off artefacts
 
-- **pytest runs only through the four routes of `scripts\invoke-pytest.ps1`**, with no environment variables needed (the system-drive guard is retired, [D-20260821-1](docs/decisions/D-20260821-1-retire-system-drive-hardware-guard.md)). Exit 18 only means the volume could not be established (dangling junction, UNC).
+- **pytest runs only through the four routes of `scripts\invoke-pytest.ps1`**, with no environment variables needed. Exit 18 only means the volume could not be established (dangling junction, UNC).
 - **One-off artefacts stay under `.project-runtime/`**: fixtures, scratch DBs, and test output use `tmp_path` (the launcher points it there). Other tool output goes to an existing managed leaf; before adding a new ignored path, read the runtime contract in `scripts/project-tool-environment.ps1`.
 
 ### git, review, and merge
 
 - **main has several writers**: check `git status --short` before starting, and leave every pre-existing change unrelated to the task exactly as it is (unreverted, unoverwritten, unstaged). Stage by explicit path (`git add -A` / `git add .` sweep in other writers' files), confirm each file with `git diff --cached --name-only` before committing, trust the `[<branch> <sha>]` that `git commit` prints as the landing point, and re-check `git branch --show-current` before pushing. The offending session sees no symptom at all; only a later `--stat` reveals it (PC-088 / PC-133).
-- **Everything reaches `main` through a squash-merged PR.** The server protects `main` and requires `hosted-full` ([D-20261113-1](docs/decisions/D-20261113-1-hosted-windows-full-is-merge-evidence.md)). Squash-only is deliberate ([D-20260812-1](docs/decisions/D-20260812-1-keep-squash-only-merge.md)): merge on GitHub, and use `--ff-only` only to sync local main to `origin/main`. Who merges, and when Sean is asked first → [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md#squash-merging-a-pr).
+- **Everything reaches `main` through a squash-merged PR.** The server protects `main` and requires `hosted-full` ([D-20261113-1](docs/decisions/D-20261113-1-hosted-windows-full-is-merge-evidence.md)). Squash-only is deliberate ([D-20260812-1](docs/decisions/D-20260812-1-keep-squash-only-merge.md)): merge on GitHub, and use `--ff-only` only to sync local main to `origin/main`. Only the coordinator (the session Sean is talking to) merges; a dispatched Lead or Worker reports `blocked: ready-to-merge`. When Sean is asked first → [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md#squash-merging-a-pr).
 - **Size decides the semantic review** ([D-20260820-1](docs/decisions/D-20260820-1-review-trigger-is-change-size-not-pr.md)): M/L always get one, wherever they were produced; S (config, docs, archive, chore, a known one-liner) skips it; unclear counts as M.
 
 ### Docs and reports
