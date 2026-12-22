@@ -134,7 +134,11 @@ One row per attachment. Cite the source mail by `rfc_message_id` or `dedup_key`.
 - Only `failed` makes the export exit non-zero. Read the per-row outcome: `skipped-non-exportable` rows (attachments known by name only, common in scraped mail) and `skipped-existing` rows were not copied.
 - `exportable=false` means no stored payload; `exportable=true` can still fail when the stored file is missing or damaged.
 - A mail forwarded as an attachment is one `.eml` row; its text is not searchable through the outer mail. Export it and read the `.eml`.
-**An inline image** means what the text beside it says; size tells nothing (logos and quoted images sit in the same list). For "the image in that mail": `bes show <db_id> --format text --new-only` shows a `[cid:<name>@<suffix>]` marker where the sender placed each image; match `<name>` to `attachment_name`, export it with `bes attachments --message <db_id> --name-contains <name> --copy-to <dir>` (Outlook reuses `image001` across mails, so `--message` is what isolates it), and view the file. A marker with no matching name: show Sean the marker and the list.
+**An inline image** means what the text beside it says; size tells nothing (logos and quoted images sit in the same list). For "the image in that mail": `bes show <db_id> --format text --new-only` lists the new content's images after the body, each with the text before it; `bes attachments --message <db_id> --new-inline-images --copy-to <dir>` exports them; view the files. Reading the result:
+
+- "重複出現" is a likely signature image and is not exported. If Sean expects a picture that was skipped, export it by name (`--name-contains`).
+- "分不出新舊界線": some listed images may be quoted history; judge each by its sentence and tell Sean it is uncertain.
+- "沒有內嵌圖片資訊" (PST mail, mail stored before this was recorded) is not "no images": match the body's `[cid:<name>@<suffix>]` markers to `attachment_name` and export with `bes attachments --message <db_id> --name-contains <name> --copy-to <dir>` (Outlook reuses `image001` across mails, so `--message` is what isolates it). No marker, or none that matches: show Sean the attachment list.
 
 ## Originals and headers
 

@@ -123,6 +123,28 @@ class NormalizedAttachment:
     storage_path: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class InlineImageRef:
+    """One image the HTML body references by ``cid:`` (#187)."""
+
+    ref_order: int
+    attachment_index: int | None  # position in ``attachments``; None = no part
+    cid: str
+    in_new: bool
+    preceding_text: str | None = None
+    follows_ref_order: int | None = None
+    dot_collapsed: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class InlineImageRecord:
+    """The inline-image facts of one parsed mail; refs may be empty."""
+
+    is_reply: bool
+    boundary_found: bool
+    refs: tuple[InlineImageRef, ...] = ()
+
+
 @dataclass(frozen=True)
 class NormalizedMessage:
     subject: str
@@ -143,6 +165,8 @@ class NormalizedMessage:
     source_input_mode: str
     source_requested_from: str
     raw_headers: str | None = None
+    # None = not recorded (only the .eml / maildir path records).
+    inline_images: InlineImageRecord | None = None
 
     @property
     def all_recipients(self) -> tuple[MailboxParticipant, ...]:
@@ -342,7 +366,12 @@ def build_normalized_message(
         source_input_mode=source.input_mode,
         source_requested_from=source.requested_from_path,
         raw_headers=_coerce_optional_raw_headers(raw_message.get("raw_headers")),
+        inline_images=_coerce_inline_images(raw_message.get("inline_images")),
     )
+
+
+def _coerce_inline_images(raw_value: object) -> InlineImageRecord | None:
+    return raw_value if isinstance(raw_value, InlineImageRecord) else None
 
 
 def _coerce_participant(raw_value: object) -> MailboxParticipant:

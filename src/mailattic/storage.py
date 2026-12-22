@@ -11,7 +11,7 @@ from urllib.parse import quote
 from .cjk_segmentation import segment_cjk
 from .config import path_for
 from .identity import extract_address
-from .models import IngestFailure, NormalizedMessage
+from .models import IngestFailure, InlineImageRecord, NormalizedMessage
 from .schema import SCHEMA_SQL
 
 ENV_VAR_DB = "MAILATTIC_DB"
@@ -312,6 +312,47 @@ def persist_message(
     )
 
     return PersistResult(inserted=True, stored_message_id=stored_message_id)
+
+
+def persist_inline_images(
+    connection: sqlite3.Connection,
+    stored_message_id: int,
+    record: InlineImageRecord,
+) -> None:
+    """Write the inline-image record of a newly inserted message (#187).
+
+    The caller owns the SAVEPOINT: a failure must leave no partial record.
+    """
+    attachment_ids = [
+        row[0]
+        for row in connection.execute(
+            "SELECT id FROM message_attachments WHERE message_id = ? ORDER BY id",
+            [stored_message_id],
+        )
+    ]
+    connection.execute(
+        "INSERT INTO inline_image_messages (message_id, is_reply, boundary_found)"
+        " VALUES (?, ?, ?)",
+        [stored_message_id, record.is_reply, record.boundary_found],
+    )
+    for ref in record.refs:
+        connection.execute(
+            "INSERT INTO inline_image_refs (message_id, ref_order, attachment_id,"
+            " cid, in_new, preceding_text, follows_ref_order, dot_collapsed)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                stored_message_id,
+                ref.ref_order,
+                None
+                if ref.attachment_index is None
+                else attachment_ids[ref.attachment_index],
+                ref.cid,
+                ref.in_new,
+                ref.preceding_text,
+                ref.follows_ref_order,
+                ref.dot_collapsed,
+            ],
+        )
 
 
 def record_ingest_failure(

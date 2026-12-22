@@ -52,6 +52,29 @@ CREATE TABLE IF NOT EXISTS message_attachments (
     FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
 );
 
+-- Inline-image facts recorded at import (#187). A row in inline_image_messages
+-- means "recorded", with or without references; no row means "not recorded".
+CREATE TABLE IF NOT EXISTS inline_image_messages (
+    message_id INTEGER PRIMARY KEY,
+    is_reply INTEGER NOT NULL,
+    boundary_found INTEGER NOT NULL,
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS inline_image_refs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL,
+    ref_order INTEGER NOT NULL,
+    attachment_id INTEGER,
+    cid TEXT NOT NULL,
+    in_new INTEGER NOT NULL,
+    preceding_text TEXT,
+    follows_ref_order INTEGER,
+    dot_collapsed INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY (message_id) REFERENCES messages(id) ON DELETE CASCADE,
+    FOREIGN KEY (attachment_id) REFERENCES message_attachments(id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS ingest_failures (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     pst_source TEXT NOT NULL,
@@ -122,4 +145,10 @@ CREATE INDEX IF NOT EXISTS idx_message_recipients_message_id
 
 CREATE INDEX IF NOT EXISTS idx_message_attachments_message_id
     ON message_attachments(message_id);
+
+CREATE INDEX IF NOT EXISTS idx_inline_image_refs_message_id
+    ON inline_image_refs(message_id);
+
+CREATE INDEX IF NOT EXISTS idx_inline_image_refs_attachment_id
+    ON inline_image_refs(attachment_id);
 """

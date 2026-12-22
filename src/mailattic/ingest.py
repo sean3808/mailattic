@@ -12,6 +12,7 @@ from .discovery import discover_pst_sources
 from .models import (
     ImportSummary,
     IngestFailure,
+    InlineImageRecord,
     MaildirSource,
     PstSource,
     build_normalized_message,
@@ -29,6 +30,7 @@ from .quarantine import release_quarantined_mail
 from .storage import (
     close_self_healed_failures,
     connect_database,
+    persist_inline_images,
     persist_message,
     record_ingest_failure,
     stored_dedup_keys_at_locator,
@@ -376,12 +378,69 @@ def _persist_extraction_results(
             )
             summary.failure_count += 1
             continue
+        if persist_result.inserted:
+            # Inside the message's savepoint, so the two commit together.
+            _record_inline_images(
+                connection=connection,
+                summary=summary,
+                source=source,
+                extraction_result=extraction_result,
+                stored_message_id=persist_result.stored_message_id,
+                record=normalized_message.inline_images,
+            )
         connection.execute("RELEASE SAVEPOINT persist_message")
         if persist_result.inserted:
             summary.imported_messages += 1
         else:
             summary.duplicate_messages += 1
             summary.recovered_attachments += persist_result.recovered_attachments
+
+
+def _record_inline_images(
+    *,
+    connection,
+    summary: ImportSummary,
+    source,
+    extraction_result,
+    stored_message_id: int,
+    record: InlineImageRecord | None,
+) -> None:
+    """Store a new message's inline-image facts; a failure never loses the mail.
+
+    The ledger stage keeps the ``attachment-`` prefix so the message-stage
+    auto-close leaves it open, and the message carries no mail content.
+    """
+    error_type = extraction_result.message.raw_message.get("inline_images_error")
+    if record is not None:
+        connection.execute("SAVEPOINT inline_images")
+        try:
+            persist_inline_images(connection, stored_message_id, record)
+        except Exception as exc:
+            connection.execute("ROLLBACK TO SAVEPOINT inline_images")
+            error_type = type(exc).__name__
+        connection.execute("RELEASE SAVEPOINT inline_images")
+    if not error_type:
+        return
+    record_ingest_failure(
+        connection,
+        IngestFailure.from_source(
+            source,
+            folder_path=extraction_result.message.folder_path,
+            logical_locator=extraction_result.message.logical_locator,
+            error_stage="attachment-inline-record",
+            error_type=str(error_type),
+            error_message="Inline image facts were not recorded",
+        ),
+    )
+    summary.failure_count += 1
+    # IMAP sync drops the per-message failure count: the log line is what shows.
+    # No mail content here.
+    print(
+        "warning: inline-image facts were not recorded for stored message "
+        f"{stored_message_id} ({error_type}); see ingest_failures, "
+        "error_stage=attachment-inline-record",
+        file=sys.stderr,
+    )
 
 
 def _record_attachment_failures(

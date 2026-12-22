@@ -15,6 +15,7 @@ import json
 import os
 import sqlite3
 import sys
+from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
@@ -31,14 +32,33 @@ from .contact_history import (
 from .imap_sync import archive_freshness_line
 from .original_export import export_original_message
 from .query import (
+    InlineImage,
+    MessageInlineImages,
     SearchFilters,
     ThreadIdentifierError,
+    get_inline_attachment_flags,
+    get_inline_images,
     get_message,
     render_text,
     search_attachments,
     search_messages,
     strip_quote_tail,
     walk_thread,
+)
+
+_CANNOT_SPLIT_NOTE = "這封信分不出新舊界線，下列圖片可能包含引用的舊圖。"
+_NO_INLINE_IMAGES_NOTE = "這封信沒有內嵌圖片。"
+_IMAGE_EXTENSIONS = (
+    ".bmp",
+    ".gif",
+    ".heic",
+    ".jpeg",
+    ".jpg",
+    ".png",
+    ".svg",
+    ".tif",
+    ".tiff",
+    ".webp",
 )
 
 
@@ -279,6 +299,19 @@ def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  
             "Defaults to <db-dir>/attachments."
         ),
     )
+    attachments_parser.add_argument(
+        "--new-inline-images",
+        dest="new_inline_images",
+        action="store_true",
+        help=(
+            "Only the inline images of the new content, in order of appearance, "
+            "without repeated (likely signature) ones, which are named as "
+            "skipped. Includes quoted images when the new/quoted boundary cannot "
+            "be determined, and says so. Requires --message; not combinable with "
+            "--dedupe. Exits 2 when the message has no inline-image information. "
+            "With --json the output is one object."
+        ),
+    )
     attachments_parser.set_defaults(handler=_handle_attachments)
 
     show_parser = subparsers.add_parser(
@@ -499,7 +532,15 @@ def _handle_attachments(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    if args.new_inline_images and (args.message_db_id is None or args.dedupe):
+        print(
+            "error: --new-inline-images requires --message and cannot be "
+            "combined with --dedupe",
+            file=sys.stderr,
+        )
+        return 2
 
+    inline: MessageInlineImages | None = None
     try:
         filters = SearchFilters(
             sender_domain=args.sender_domain,
@@ -516,15 +557,36 @@ def _handle_attachments(args: argparse.Namespace) -> int:
             filters=filters,
             dedupe=args.dedupe,
         )
+        if args.new_inline_images:
+            try:
+                inline = get_inline_images(args.database, args.message_db_id)
+            except KeyError as exc:  # no such message
+                print(_format_exception_message(exc), file=sys.stderr)
+                return 2
+            if inline.status == "not_recorded":
+                print(
+                    f"error: 訊息 {args.message_db_id} 沒有內嵌圖片資訊，"
+                    "無法分辨哪些是新內容的圖（不代表信裡沒有圖）。",
+                    file=sys.stderr,
+                )
+                return 2
+            results = _new_inline_image_rows(results, inline)
+        _add_inline_flags(args.database, results)
+        report = None
+        if inline is not None:
+            report = _new_inline_image_report(args.database, args.message_db_id, inline)
     except (FileNotFoundError, ValueError, sqlite3.Error) as exc:
         print(_format_exception_message(exc), file=sys.stderr)
         return 2
 
+    if args.copy_to is None and args.json:
+        payload = results if report is None else {"attachments": results, **report}
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+    if report is not None:
+        _print_new_inline_image_report(report)
     if args.copy_to is None:
-        if args.json:
-            print(json.dumps(results, ensure_ascii=False, indent=2))
-        else:
-            _print_attachment_rows_table(results)
+        _print_attachment_rows_table(results)
         return 0
 
     attachment_root = resolve_store_root(
@@ -641,6 +703,208 @@ def _print_message_text(message: dict[str, object], *, new_only: bool = False) -
     print(rendered)
 
 
+def _attachment_entries(message: dict[str, object]) -> list[dict[str, object]]:
+    entries = message["attachments"]
+    return entries if isinstance(entries, list) else []
+
+
+def _with_inline_facts(
+    message: dict[str, object], inline: MessageInlineImages
+) -> dict[str, object]:
+    """*message* plus the inline-image fields of ``show --format json``."""
+    by_attachment = {
+        image.attachment_id: image
+        for image in inline.images
+        if image.attachment_id is not None
+    }
+    id_of_order = {image.ref_order: image.attachment_id for image in inline.images}
+    entries = []
+    for entry in _attachment_entries(message):
+        image = by_attachment.get(entry["id"])
+        follows = None if image is None else image.follows_ref_order
+        entries.append(
+            {
+                **entry,
+                "inline": None
+                if inline.status == "not_recorded"
+                else image is not None,
+                "in_new_content": None if image is None else image.in_new,
+                "inline_order": None if image is None else image.ref_order,
+                "preceding_text": None if image is None else image.preceding_text,
+                "follows_attachment_id": None
+                if follows is None
+                else id_of_order[follows],
+                "repeated": None if image is None else image.repeated,
+            }
+        )
+    return {
+        **message,
+        "attachments": entries,
+        "inline_image_status": inline.status,
+        "inline_boundary_found": inline.boundary_found,
+        "unmatched_inline_refs": _unmatched_refs(inline.images),
+    }
+
+
+def _unmatched_refs(
+    images: tuple[InlineImage, ...] | list[InlineImage],
+) -> list[dict[str, object]]:
+    return [
+        {
+            "cid": image.cid,
+            "in_new_content": image.in_new,
+            "preceding_text": image.preceding_text,
+        }
+        for image in images
+        if image.attachment_id is None
+    ]
+
+
+def _looks_like_image(attachment: dict[str, object]) -> bool:
+    mime_type = str(attachment.get("mime_type") or "").lower()
+    if mime_type.startswith("image/"):
+        return True
+    name = str(attachment.get("attachment_name") or "").lower()
+    untyped = mime_type in ("", "application/octet-stream")
+    return untyped and name.endswith(_IMAGE_EXTENSIONS)
+
+
+def _print_inline_image_block(
+    message: dict[str, object], inline: MessageInlineImages
+) -> None:
+    """What ``show --format text`` adds after the body."""
+    if inline.status == "not_recorded":
+        if any(_looks_like_image(entry) for entry in _attachment_entries(message)):
+            print(
+                "[這封信沒有內嵌圖片資訊，不代表信裡沒有圖；圖片附件請用 "
+                f"bes attachments --message {message['id']} 查看]"
+            )
+        return
+    if inline.status != "recorded_with_images":
+        return
+
+    print("[新內容內嵌圖片，依出現順序]")
+    if inline.cannot_split:
+        print(_CANNOT_SPLIT_NOTE)
+
+    names = {
+        entry["id"]: str(entry["attachment_name"])
+        for entry in _attachment_entries(message)
+    }
+    listed = inline.listed
+    numbers = {image.ref_order: number for number, image in enumerate(listed, 1)}
+    by_order = {image.ref_order: image for image in inline.images}
+    name_counts = Counter(
+        names[image.attachment_id]
+        for image in listed
+        if image.attachment_id is not None
+    )
+
+    def followed(order: int) -> str:
+        attachment_id = by_order[order].attachment_id
+        if attachment_id is None:
+            return f"清單第 {numbers[order]} 項"
+        name = names[attachment_id]
+        if name_counts[name] > 1:
+            return f" {name}（第 {numbers[order]} 張）"
+        return f" {name} "
+
+    def position(image: InlineImage) -> str:
+        if image.follows_ref_order is not None:
+            return f"緊接在{followed(image.follows_ref_order)}之後"
+        if image.preceding_text is not None:
+            return f"接在「{image.preceding_text}」之後"
+        return "位於開頭"
+
+    for number, image in enumerate(listed, 1):
+        if image.attachment_id is None:
+            print(
+                f"{number}. 找不到圖片（cid:{image.cid}）\u3000"
+                f"內文引用了這張圖，信裡沒有對應的部分；{position(image)}"
+            )
+            continue
+        detail = "重複出現，多半是簽名圖" if image.repeated else position(image)
+        print(f"{number}. {names[image.attachment_id]}\u3000{detail}")
+
+    quoted = [image for image in inline.images if image.ref_order not in numbers]
+    missing = sum(image.attachment_id is None for image in quoted)
+    if len(quoted) > missing:
+        print(f"引用的舊內容另有 {len(quoted) - missing} 張內嵌圖片（未列出）")
+    if missing:
+        print(f"引用的舊內容另有 {missing} 處圖片引用在信裡沒有對應的部分")
+
+
+def _new_inline_image_rows(
+    rows: list[dict[str, object]], inline: MessageInlineImages
+) -> list[dict[str, object]]:
+    """The rows of the listed, non-repeated images, in order of appearance."""
+    by_id = {row["attachment_id"]: row for row in rows}
+    return [
+        by_id[image.attachment_id]
+        for image in inline.listed
+        if not image.repeated and image.attachment_id in by_id
+    ]
+
+
+def _new_inline_image_report(
+    database_path: Path, message_id: int, inline: MessageInlineImages
+) -> dict[str, object]:
+    """What ``--new-inline-images`` must say besides the rows."""
+    names = {
+        entry["id"]: entry["attachment_name"]
+        for entry in _attachment_entries(get_message(database_path, message_id))
+    }
+    note = None
+    if inline.status == "recorded_none":
+        note = _NO_INLINE_IMAGES_NOTE
+    elif inline.cannot_split:
+        note = _CANNOT_SPLIT_NOTE
+    return {
+        "skipped_repeated": [
+            {
+                "attachment_id": image.attachment_id,
+                "attachment_name": names[image.attachment_id],
+            }
+            for image in inline.listed
+            if image.repeated
+        ],
+        "unmatched": _unmatched_refs(inline.listed),
+        "note": note,
+    }
+
+
+def _print_new_inline_image_report(report: dict[str, object]) -> None:
+    if report["note"]:
+        print(report["note"])
+    skipped = report["skipped_repeated"]
+    if isinstance(skipped, list) and skipped:
+        names = "、".join(str(item["attachment_name"]) for item in skipped)
+        print(f"略過重複出現的圖（多半是簽名圖）：{names}")
+    unmatched = report["unmatched"]
+    if isinstance(unmatched, list) and unmatched:
+        cids = "、".join(f"cid:{item['cid']}" for item in unmatched)
+        print(f"內文引用了圖、信裡沒有對應的部分：{cids}")
+
+
+def _add_inline_flags(database_path: Path, rows: list[dict[str, object]]) -> None:
+    """Add ``inline`` / ``in_new_content`` to rows of messages that recorded images."""
+    if not rows:
+        return
+    flags = get_inline_attachment_flags(
+        database_path, sorted({int(str(row["message_db_id"])) for row in rows})
+    )
+    for row in rows:
+        found = flags.get(int(str(row["attachment_id"])))
+        if found is not None:
+            row["inline"], row["in_new_content"] = found
+
+
+def _yes_no(value: object) -> str:
+    if value is None:
+        return ""
+    return "yes" if value else "no"
+
+
 def _print_attachment_rows_table(rows: list[dict[str, object]]) -> None:
     if not rows:
         print("No attachments found.")
@@ -669,6 +933,10 @@ def _print_attachment_rows_table(rows: list[dict[str, object]]) -> None:
         ]
         for row in rows
     ]
+    if any("inline" in row for row in rows):
+        headers += ["inline", "in_new_content"]
+        for cells, row in zip(table_rows, rows, strict=True):
+            cells += [_yes_no(row.get("inline")), _yes_no(row.get("in_new_content"))]
     widths = [
         max(len(header), *(len(data_row[index]) for data_row in table_rows))
         for index, header in enumerate(headers)
@@ -741,16 +1009,24 @@ def _handle_show(args: argparse.Namespace) -> int:
 
     try:
         message = get_message(args.database, args.message_id)
+        inline = (
+            None if fmt == "raw" else get_inline_images(args.database, args.message_id)
+        )
     except (FileNotFoundError, KeyError, sqlite3.Error) as exc:
         print(_format_exception_message(exc), file=sys.stderr)
         return 2
 
-    if fmt == "json":
-        print(json.dumps(message, ensure_ascii=False, indent=2))
-    elif fmt == "text":
-        _print_message_text(message, new_only=args.new_only)
-    else:
+    if inline is None:
         _print_message_raw(message)
+    elif fmt == "json":
+        print(
+            json.dumps(
+                _with_inline_facts(message, inline), ensure_ascii=False, indent=2
+            )
+        )
+    else:
+        _print_message_text(message, new_only=args.new_only)
+        _print_inline_image_block(message, inline)
     return 0
 
 
