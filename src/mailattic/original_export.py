@@ -17,6 +17,7 @@ import sqlite3
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from email.errors import MessageError
 from email.parser import BytesHeaderParser
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
@@ -1163,6 +1164,21 @@ _IMAP_CONNECTION_ERRORS = (
     TimeoutError,
 )
 
+# What an IMAP client call can raise: a broken connection, a protocol error, a
+# non-OK response (NativeImapClient raises RuntimeError) and a name or response
+# that cannot be quoted or decoded (ValueError). Anything else is a programming
+# error and propagates (#177).
+_IMAP_CLIENT_ERRORS = (
+    *_IMAP_CONNECTION_ERRORS,
+    imaplib.IMAP4.error,
+    RuntimeError,
+    ValueError,
+)
+
+# What invalid mail data makes the header parser raise: IndexError (a
+# LookupError) and RecursionError have been reproduced with malformed headers.
+_IMAP_MAIL_DATA_ERRORS = (ValueError, LookupError, MessageError, RecursionError)
+
 
 @dataclass(frozen=True)
 class _FolderSearchResult:
@@ -1186,7 +1202,7 @@ def _search_folder_by_message_id(
         )
     except imaplib.IMAP4.error as exc:
         return _FolderSearchResult([], 0, f"IMAP SEARCH protocol error: {exc}")
-    except Exception as exc:
+    except (RuntimeError, ValueError) as exc:
         return _FolderSearchResult([], 0, f"IMAP SEARCH failed: {exc}")
 
     candidates: list[bytes] = []
@@ -1198,8 +1214,6 @@ def _search_folder_by_message_id(
                 # A hit whose body could not be read leaves the scope unread.
                 unreadable_count += 1
                 continue
-            if _verify_imap_rfc822(candidate_bytes, message):
-                candidates.append(candidate_bytes)
         except _IMAP_CONNECTION_ERRORS as exc:
             return _FolderSearchResult(
                 [],
@@ -1207,9 +1221,14 @@ def _search_folder_by_message_id(
                 f"IMAP abort or connection failure fetching UID {uid}: {exc}",
                 is_connection_abort=True,
             )
-        except Exception:
+        except (imaplib.IMAP4.error, RuntimeError, ValueError):
             unreadable_count += 1
             continue
+        try:
+            if _verify_imap_rfc822(candidate_bytes, message):
+                candidates.append(candidate_bytes)
+        except _IMAP_MAIL_DATA_ERRORS:
+            unreadable_count += 1
     return _FolderSearchResult(candidates, unreadable_count)
 
 
@@ -1228,7 +1247,7 @@ def _search_other_imap_folders(
     """Search all other IMAP folders by Message-ID when recorded folder missed."""
     try:
         folders = client.list_folders()
-    except Exception as exc:
+    except _IMAP_CLIENT_ERRORS as exc:
         return None, f"Failed to list IMAP folders: {exc}"
 
     skipped = list(getattr(client, "skipped_listings", []) or [])
@@ -1250,7 +1269,7 @@ def _search_other_imap_folders(
                 "IMAP abort or connection failure selecting folder "
                 f"{folder_display!r}: {exc}",
             )
-        except Exception as exc:
+        except (imaplib.IMAP4.error, RuntimeError, ValueError) as exc:
             folder_errors.append(
                 f"Failed to SELECT folder {folder_display!r} on IMAP server: {exc}"
             )
@@ -1303,7 +1322,7 @@ def _find_imap_rfc822(
     try:
         wire_name = encode_mutf7(folder_path)
         client.select_folder(wire_name)
-    except Exception as exc:
+    except _IMAP_CLIENT_ERRORS as exc:
         return None, f"Failed to SELECT folder {folder_path!r} on IMAP server: {exc}"
 
     unreadable_count = 0
@@ -1320,7 +1339,7 @@ def _find_imap_rfc822(
             rfc822 = client.fetch_rfc822(uid)
         except (*_IMAP_CONNECTION_ERRORS, imaplib.IMAP4.error) as exc:
             return None, f"IMAP error fetching UID {uid}: {exc}"
-        except Exception:
+        except (RuntimeError, ValueError):
             # A stale UID (moved/deleted) is resolved by Message-ID search below;
             # only count it unreadable when there is no Message-ID fallback.
             if not db_msg_id:
@@ -1329,7 +1348,7 @@ def _find_imap_rfc822(
             try:
                 if _verify_imap_rfc822(rfc822, message):
                     return rfc822, None
-            except Exception:
+            except _IMAP_MAIL_DATA_ERRORS:
                 unreadable_count += 1
         # An empty recorded-UID body is left to the Message-ID search below,
         # as before #67; it is not counted unreadable here.

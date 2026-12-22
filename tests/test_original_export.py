@@ -31,7 +31,9 @@ from mailattic.models import (
 )
 from mailattic.mutf7 import encode_mutf7
 from mailattic.original_export import (
+    export_from_imap,
     export_original_message,
+    imap_original_fetcher,
 )
 from mailattic.outbound import SENT_FOLDER_DISPLAY_NAME
 from mailattic.outlook_pst import PR_INTERNET_MESSAGE_ID
@@ -3155,3 +3157,264 @@ def test_imap_all_folders_searched_zero_hits_returns_not_found(
 
     assert result.status == "not_found"
     assert result.dest_path is None
+
+
+# --- programming errors inside the IMAP lookup propagate (#177) ---------------
+
+_LOOKUP_EML = (
+    b"Message-ID: <lookup@example.com>\r\n"
+    b"From: charlie@example.com\r\n"
+    b"Subject: Lookup\r\n"
+    b"\r\n"
+    b"Body\r\n"
+)
+
+_LOOKUP_ENV = {
+    "IMAP_HOST": "imap.example.com",
+    "IMAP_PORT": "993",
+    "IMAP_USER": "me@example.com",
+    "IMAP_PASSWORD": "placeholder",
+}
+
+# route -> (failing client call, folder selected or being selected, has a recorded
+# UID, folder that holds the Message-ID hit)
+_LOOKUP_ROUTES: dict[str, tuple[str, str | None, bool, str | None]] = {
+    "select-recorded": ("select_folder", "INBOX", False, None),
+    "select-other": ("select_folder", "Archive", False, None),
+    "search-recorded": ("search_uids_by_message_id", "INBOX", False, None),
+    "search-other": ("search_uids_by_message_id", "Archive", False, None),
+    "list": ("list_folders", None, False, None),
+    "fetch-recorded-uid": ("fetch_rfc822", "INBOX", True, None),
+    "fetch-recorded-hit": ("fetch_rfc822", "INBOX", False, "INBOX"),
+    "fetch-other-hit": ("fetch_rfc822", "Archive", False, "Archive"),
+}
+
+
+class _FailingImapClient(FakeImapClient):
+    """Raises *error* from one client call, optionally in one folder only."""
+
+    def __init__(
+        self,
+        connection: FakeImapConnection,
+        call: str,
+        folder: str | None,
+        error: Exception,
+    ) -> None:
+        super().__init__(connection)
+        self._failing = (call, folder)
+        self._error = error
+
+    def _fail_on(self, call: str, folder: str | None) -> None:
+        failing_call, failing_folder = self._failing
+        if call == failing_call and failing_folder in (None, folder):
+            raise self._error
+
+    def select_folder(self, folder_name: str) -> None:
+        self._fail_on("select_folder", folder_name)
+        super().select_folder(folder_name)
+
+    def search_uids_by_message_id(self, term: str) -> list[int]:
+        self._fail_on("search_uids_by_message_id", self._conn.selected_folder)
+        return super().search_uids_by_message_id(term)
+
+    def fetch_rfc822(self, uid: int) -> bytes:
+        self._fail_on("fetch_rfc822", self._conn.selected_folder)
+        return super().fetch_rfc822(uid)
+
+    def list_folders(self) -> list[Any]:
+        self._fail_on("list_folders", None)
+        return super().list_folders()
+
+
+def _lookup_case(
+    route: str,
+    error: Exception | None = None,
+    *,
+    eml: bytes = _LOOKUP_EML,
+    message_id: str | None = "<lookup@example.com>",
+) -> tuple[dict[str, object], FakeImapClient]:
+    """A stored IMAP message and a client whose lookup reaches *route*."""
+    call, folder, has_uid, hit_folder = _LOOKUP_ROUTES[route]
+    hits = {hit_folder: {"lookup@example.com": [7]}} if hit_folder else {}
+    connection = FakeImapConnection(
+        rfc822_by_uid={7: eml},
+        folders=[
+            ImapFolder("INBOX", "INBOX", "/"),
+            ImapFolder("Archive", "Archive", "/"),
+        ],
+        folder_uids_by_header={"INBOX": {}, "Archive": {}, **hits},
+    )
+    client = (
+        FakeImapClient(connection)
+        if error is None
+        else _FailingImapClient(connection, call, folder, error)
+    )
+    message: dict[str, object] = {
+        "id": 1,
+        "message_id": message_id,
+        "subject": "Lookup",
+        "sender_email": "charlie@example.com",
+        "sent_at": "2026-06-15T09:00:00+08:00",
+        "source_input_mode": "maildir",
+        "folder_path": "INBOX",
+        "logical_locator": "INBOX/uid-7" if has_uid else "",
+    }
+    return message, client
+
+
+def _assert_lookup_propagates(
+    entry_point: str,
+    message: dict[str, object],
+    client: FakeImapClient,
+    error: Exception,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    destination = tmp_path / "original.eml"
+    monkeypatch.setattr(
+        original_export, "_load_default_imap_client", lambda *a, **k: client
+    )
+    with pytest.raises(type(error)) as raised:
+        if entry_point == "fetcher":
+            imap_original_fetcher(_LOOKUP_ENV, client_factory=lambda _env: client)(
+                message
+            )
+        elif entry_point == "export-injected":
+            export_from_imap(message, destination, imap_client=client)
+        else:
+            export_from_imap(message, destination)
+
+    assert raised.value is error
+    assert not list(tmp_path.iterdir())
+    assert client.close_calls == (0 if entry_point == "export-injected" else 1)
+
+
+_ENTRY_POINTS = ["fetcher", "export-injected", "export-default"]
+
+
+@pytest.mark.parametrize("entry_point", _ENTRY_POINTS)
+@pytest.mark.parametrize("error_type", [TypeError, AttributeError])
+@pytest.mark.parametrize("route", list(_LOOKUP_ROUTES))
+def test_imap_client_programming_error_propagates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    error_type: type[Exception],
+    entry_point: str,
+) -> None:
+    error = error_type("programming bug")
+    message, client = _lookup_case(route, error)
+
+    _assert_lookup_propagates(
+        entry_point, message, client, error, tmp_path, monkeypatch
+    )
+
+
+@pytest.mark.parametrize("entry_point", _ENTRY_POINTS)
+@pytest.mark.parametrize("error_type", [TypeError, AttributeError])
+@pytest.mark.parametrize(
+    "route", ["fetch-recorded-uid", "fetch-recorded-hit", "fetch-other-hit"]
+)
+def test_imap_verification_programming_error_propagates(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    route: str,
+    error_type: type[Exception],
+    entry_point: str,
+) -> None:
+    error = error_type("programming bug")
+    message, client = _lookup_case(route)
+
+    def broken(_rfc822: bytes, _message: object) -> bool:
+        raise error
+
+    monkeypatch.setattr(original_export, "_verify_imap_rfc822", broken)
+
+    _assert_lookup_propagates(
+        entry_point, message, client, error, tmp_path, monkeypatch
+    )
+
+
+@pytest.mark.parametrize("error_type", [RuntimeError, ValueError])
+@pytest.mark.parametrize(
+    ("route", "status", "detail"),
+    [
+        ("select-recorded", "failed", "Failed to SELECT folder 'INBOX'"),
+        ("select-other", "failed", "Failed to SELECT folder 'Archive'"),
+        ("search-recorded", "failed", "IMAP SEARCH failed"),
+        ("search-other", "failed", "Folder 'Archive': IMAP SEARCH failed"),
+        ("list", "failed", "Failed to list IMAP folders"),
+        ("fetch-recorded-uid", "not_found", "not found"),
+        ("fetch-recorded-hit", "failed", "could not be read"),
+        ("fetch-other-hit", "failed", "could not be read"),
+    ],
+)
+def test_imap_client_refusal_keeps_its_outcome(
+    tmp_path: Path,
+    route: str,
+    status: str,
+    detail: str,
+    error_type: type[Exception],
+) -> None:
+    message, client = _lookup_case(route, error_type("refused"))
+
+    result = export_from_imap(message, tmp_path / "original.eml", imap_client=client)
+
+    assert result.status == status
+    assert detail in (result.detail or "")
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("reset"), EOFError("closed"), imaplib.IMAP4.abort("gone")]
+)
+@pytest.mark.parametrize(
+    ("route", "detail"),
+    [
+        ("select-recorded", "Failed to SELECT folder 'INBOX'"),
+        ("list", "Failed to list IMAP folders"),
+    ],
+)
+def test_imap_connection_error_at_select_or_list_is_a_failure(
+    tmp_path: Path, route: str, detail: str, error: Exception
+) -> None:
+    message, client = _lookup_case(route, error)
+
+    result = export_from_imap(message, tmp_path / "original.eml", imap_client=client)
+
+    assert result.status == "failed"
+    assert detail in (result.detail or "")
+
+
+# Header values the stdlib parser raises on: IndexError and RecursionError.
+_UNPARSABLE_HEADERS = {
+    "index-error": b"From: a,\t\r\n :*ks_c_5601-1987]\r\n\r\n",
+    "recursion-error": b"From: " + b"(" * 5000 + b"\r\n\r\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("route", "eml", "message_id"),
+    [
+        # Without a Message-ID the From header is parsed (recorded UID only).
+        ("fetch-recorded-uid", _UNPARSABLE_HEADERS["index-error"], None),
+        ("fetch-recorded-uid", _UNPARSABLE_HEADERS["recursion-error"], None),
+        # A search hit is verified by its Message-ID header.
+        (
+            "fetch-other-hit",
+            b"Message-ID: " + b"(" * 5000 + b"\r\n\r\n",
+            "<lookup@example.com>",
+        ),
+    ],
+    ids=["from-index-error", "from-recursion-error", "hit-recursion-error"],
+)
+def test_imap_invalid_header_data_is_unreadable(
+    tmp_path: Path, route: str, eml: bytes, message_id: str | None
+) -> None:
+    message, client = _lookup_case(route, eml=eml, message_id=message_id)
+
+    result = export_from_imap(message, tmp_path / "original.eml", imap_client=client)
+
+    assert result.status == "failed"
+    assert "could not be read" in (result.detail or "")
+    assert not list(tmp_path.iterdir())
