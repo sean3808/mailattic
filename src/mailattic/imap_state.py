@@ -1,14 +1,143 @@
 from __future__ import annotations
 
+import contextlib
+import errno
 import json
 import os
 import sqlite3
+import sys
+from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .mutf7 import decode_mutf7
 from .storage import connect_database, get_imap_progress, set_imap_progress
 
+if sys.platform == "win32":
+    import msvcrt
+else:
+    import fcntl
+
 _DATABASE_KEY = "__database__"
+
+# Windows forbids reading a locked byte range, so the locked byte sits far past
+# the start time written at offset 0, which a second sync has to read.
+_LOCK_BYTE = 1 << 30
+_CONTENDED = (
+    (errno.EACCES,) if sys.platform == "win32" else (errno.EAGAIN, errno.EWOULDBLOCK)
+)
+
+
+class SyncInProgressError(RuntimeError):
+    """Another writing sync holds the database or the progress mirror (#191)."""
+
+    def __init__(self, started_at: str | None) -> None:
+        since = f", started {started_at}" if started_at else ""
+        super().__init__(f"another sync is running{since}; archive may not be current")
+
+
+class SyncLockError(OSError):
+    """The lock file cannot be created, opened or locked: never sync unlocked."""
+
+
+def database_lock_path(database_path: Path) -> Path:
+    path = Path(database_path).expanduser().resolve()
+    return path.with_name(path.name + ".sync-lock")
+
+
+def mirror_lock_path(state_path: Path) -> Path:
+    path = Path(state_path).expanduser().resolve()
+    return path.with_name(path.name + ".lock")
+
+
+def _lock(descriptor: int) -> None:
+    if sys.platform == "win32":
+        os.lseek(descriptor, _LOCK_BYTE, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+    else:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock(descriptor: int) -> None:
+    if sys.platform == "win32":
+        os.lseek(descriptor, _LOCK_BYTE, os.SEEK_SET)
+        msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
+    else:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+
+
+def _started_at(descriptor: int) -> str | None:
+    """The holder's start time, or None when it cannot be read."""
+    try:
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        text = os.read(descriptor, 64).decode("ascii").strip()
+        datetime.fromisoformat(text)
+    except (OSError, ValueError):
+        return None
+    return text
+
+
+def _acquire(lock_path: Path, *, create: bool) -> int | None:
+    """Lock *lock_path* without waiting and return its descriptor.
+
+    ``create=False`` writes nothing: a missing file has no holder (None).
+    """
+    flags = os.O_RDWR | getattr(os, "O_BINARY", 0)
+    try:
+        if create:
+            lock_path.parent.mkdir(parents=True, exist_ok=True)
+            flags |= os.O_CREAT
+        descriptor = os.open(lock_path, flags)
+    except OSError as exc:
+        if not create and isinstance(exc, FileNotFoundError):
+            return None
+        raise SyncLockError(f"cannot open sync lock file {lock_path}: {exc}") from exc
+    try:
+        _lock(descriptor)
+    except OSError as exc:
+        started_at = _started_at(descriptor)
+        os.close(descriptor)
+        if exc.errno in _CONTENDED:
+            raise SyncInProgressError(started_at) from exc
+        raise SyncLockError(f"cannot lock sync lock file {lock_path}: {exc}") from exc
+    return descriptor
+
+
+def _release(descriptor: int) -> None:
+    try:
+        _unlock(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+@contextlib.contextmanager
+def hold_sync_locks(*lock_paths: Path) -> Iterator[None]:
+    """Hold every lock for the block; the OS frees them if the process dies.
+
+    The files stay behind on purpose: a leftover one never blocks, and
+    unlinking a lock file lets two processes lock two different files.
+    """
+    started_at = datetime.now(UTC).isoformat().encode("ascii")
+    held: list[int] = []
+    try:
+        for lock_path in lock_paths:
+            descriptor = _acquire(lock_path, create=True)
+            assert descriptor is not None
+            held.append(descriptor)
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            os.ftruncate(descriptor, 0)
+            os.write(descriptor, started_at)
+        yield
+    finally:
+        for descriptor in reversed(held):
+            _release(descriptor)
+
+
+def check_sync_lock(lock_path: Path) -> None:
+    """Raise :class:`SyncInProgressError` when a sync holds *lock_path*."""
+    descriptor = _acquire(lock_path, create=False)
+    if descriptor is not None:
+        _release(descriptor)
 
 
 def _held_uid(

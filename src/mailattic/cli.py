@@ -29,6 +29,7 @@ from .identity import (
     resolve_self_addresses,
 )
 from .imap_native import bulk_release_command
+from .imap_state import SyncInProgressError, SyncLockError
 from .imap_sync import (
     count_full_resync,
     estimate_sync_run,
@@ -154,6 +155,13 @@ def build_parser() -> argparse.ArgumentParser:
     sync_parser = subparsers.add_parser(
         "sync-imap",
         help="Run IMAP synchronization.",
+        description=(
+            "Run IMAP synchronization. One writing sync at a time per database "
+            "and per progress mirror: while another one runs, this one exits 0 "
+            "at once, saying so, and writes nothing (--full-resync exits "
+            "non-zero instead). It does not wait; do not retry. --dry-run is "
+            "not affected."
+        ),
     )
     add_database_argument(sync_parser)
     sync_parser.add_argument(
@@ -195,7 +203,8 @@ def build_parser() -> argparse.ArgumentParser:
             "then run a full resync. Re-walks the whole mailbox, which takes "
             "hours on a large one: not the way out for a bulk-guarded folder "
             "(use --folder with --allow-bulk-fetch). With --folder, the progress "
-            "of ALL folders is still cleared."
+            "of ALL folders is still cleared. Refused, before the prompt, while "
+            "another sync is running."
         ),
     )
     sync_parser.add_argument(
@@ -205,7 +214,9 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Pre-task mode: skip if last completed sync was within 15 minutes "
             "(the skip line says so when that sync failed or did not complete); "
-            "otherwise run the normal sync. "
+            "otherwise run the normal sync. While another sync is running it "
+            "reports that instead, however recent the last one is (--json: "
+            "stage in_progress). "
             "Intended for caller agents that want fresh mailbox state "
             "without redundant sync invocations."
         ),
@@ -1175,7 +1186,9 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
             return int(outcome.get("exit_code", 0))
 
         if outcome["status"] == "skipped":
-            if outcome.get("last_sync_failed"):
+            if outcome.get("last_sync_failure_stage") == "in_progress":
+                print(f"sync-imap: skipped ({outcome['last_sync_failure_message']})")
+            elif outcome.get("last_sync_failed"):
                 # unfinished: a later run never recorded completion (failed
                 # before logging, or still running) -- "failed" would be false.
                 marker = sync_failure_wording(
@@ -1197,31 +1210,11 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
         # status == "synced" — print the standard summary
         return _print_sync_summary(outcome)
 
-    if args.full_resync:
-        try:
-            folders, messages = count_full_resync(
-                env_file=args.env_file, folder=args.folder
-            )
-        except (OSError, RuntimeError, ValueError, imaplib.IMAP4.error) as exc:
-            print(
-                "sync-imap: full resync not started, cannot count messages; "
-                f"nothing cleared: {_format_exception_message(exc)}",
-                file=sys.stderr,
-            )
-            return 1
-        print(f"full resync will re-walk {folders} folders, {messages} messages")
-        if args.folder is not None:
-            print("note: --folder limits this run; progress of ALL folders is cleared")
-        response = input(
-            "This will delete local watermark state and force a full resync. "
-            "Continue? [y/N]: "
-        ).strip()
-        if response.lower() not in {"y", "yes"}:
-            print("full resync cancelled")
-            return 0
-
+    resync = None
     try:
         if args.dry_run:
+            if args.full_resync:
+                _FullResyncPrompt(args)()
             summary = estimate_sync_run(
                 env_file=args.env_file,
                 maildir_root=args.maildir_root,
@@ -1252,6 +1245,7 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
             cli_override=args.attachment_root,
             env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
         )
+        resync = _FullResyncPrompt(args) if args.full_resync else None
         result = run_sync_imap(
             database_path=args.database,
             env_file=args.env_file,
@@ -1261,11 +1255,72 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
             folder=args.folder,
             full_resync=args.full_resync,
             release_folder=args.folder if args.allow_bulk_fetch else None,
+            confirm_full_resync=resync,
         )
+    except SyncInProgressError as exc:
+        if args.full_resync:
+            print(
+                f"sync-imap: full resync not started, {exc}; nothing cleared",
+                file=sys.stderr,
+            )
+            return 1
+        print(f"sync-imap: skipped ({exc})")
+        print("exit code: 0")
+        return 0
+    except _FullResyncAborted as exc:
+        return exc.exit_code
     except (OSError, RuntimeError, ValueError) as exc:
+        if (
+            resync is not None
+            and not resync.asked
+            and not isinstance(exc, SyncLockError)
+        ):
+            return _print_resync_count_error(exc)
         return _print_sync_config_error(exc)
 
     return _print_sync_summary(result.to_dict())
+
+
+class _FullResyncAborted(Exception):
+    def __init__(self, exit_code: int) -> None:
+        super().__init__(exit_code)
+        self.exit_code = exit_code
+
+
+def _print_resync_count_error(exc: Exception) -> int:
+    print(
+        "sync-imap: full resync not started, cannot count messages; "
+        f"nothing cleared: {_format_exception_message(exc)}",
+        file=sys.stderr,
+    )
+    return 1
+
+
+class _FullResyncPrompt:
+    """Count, then ask; ``run_sync_imap`` calls this while it holds the lock."""
+
+    def __init__(self, args: argparse.Namespace) -> None:
+        self._args = args
+        self.asked = False
+
+    def __call__(self) -> None:
+        self.asked = True
+        try:
+            folders, messages = count_full_resync(
+                env_file=self._args.env_file, folder=self._args.folder
+            )
+        except (OSError, RuntimeError, ValueError, imaplib.IMAP4.error) as exc:
+            raise _FullResyncAborted(_print_resync_count_error(exc)) from exc
+        print(f"full resync will re-walk {folders} folders, {messages} messages")
+        if self._args.folder is not None:
+            print("note: --folder limits this run; progress of ALL folders is cleared")
+        response = input(
+            "This will delete local watermark state and force a full resync. "
+            "Continue? [y/N]: "
+        ).strip()
+        if response.lower() not in {"y", "yes"}:
+            print("full resync cancelled")
+            raise _FullResyncAborted(0)
 
 
 def _attachment_retry_line(outcome: Mapping[str, object]) -> str:

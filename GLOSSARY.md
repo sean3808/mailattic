@@ -128,7 +128,7 @@
 
 ### pre-task sync
 
-- **Definition**: An incremental IMAP sync the caller triggers up front before starting a task (`bes sync-imap --pre-task`), with a 15-minute minimum-interval gate: if the last sync was under 15 minutes ago, it skips.
+- **Definition**: An incremental IMAP sync the caller triggers up front before starting a task (`bes sync-imap --pre-task`), with a 15-minute minimum-interval gate: if the last sync was under 15 minutes ago, it skips. While another sync is running it also skips, however recent the last one is, and reports that sync as in progress.
 - **Avoid**: 手動 sync, 強制同步, refresh, force-sync
 - **Why**: An agent needs "fresh enough" data before querying mail, but back-to-back tasks would turn that into burst syncs (measured 2m43s–22m56s per run, not proportional to the number of new messages). The gate lets the caller invoke it every time without tracking the last sync time. The meaning is "ensure fresh enough", not "force a pull", so a skip is not a failure; but when the previous sync failed or did not finish, the skip output says so (`last sync failed` and similar), and the data must not then be treated as fresh. Owner: Sean; SoT: `bes sync-imap --pre-task`; source: §2 of the 2026-05-28 outbound-capability design notes (a local working file, not shipped in the public version).
 
