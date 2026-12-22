@@ -164,7 +164,7 @@ for fallback and equivalence proof, and full-coverage only through
 route reproduces a raw canonical pytest command by hand outside the
 launcher. Release invokes the same launcher with `-Route Full`; there is no
 hidden sixth pytest variant. A new worker count requires a new immutable
-benchmark and decision under the #37 contract.
+benchmark and decision.
 
 Every route creates the seven managed leaves below one ignored
 `.project-runtime/` parent (`python-temp`, `pytest`, `ledger-collection`,
@@ -224,7 +224,7 @@ global percentage chase and it does not replace a spec's acceptance tests.
 ```powershell
 pwsh -NoProfile -File scripts\report-diff-coverage.ps1 `
   -RepositoryRoot . `
-  -ChangeName <spectra-change-name> `
+  -ChangeName <change-name> `
   -R <full sha of local origin/main> `
   -B <full sha immediately before the change> `
   -T <full sha of the committed change> `

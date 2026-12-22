@@ -36,7 +36,7 @@
   reimplement their path-safety or pytest-invocation logic.
 
 .PARAMETER ChangeName
-  The Spectra change name this run's evidence is being produced for. Part of
+  The change name this run's evidence is being produced for. Part of
   the run directory's identity key (see Decisions > "Make Windows artifacts
   reproducible and status-clean" in design.md).
 
@@ -45,7 +45,7 @@
 
 .PARAMETER B
   Full commit SHA of the reviewed boundary commit immediately before the
-  Spectra change being assessed.
+  change being assessed.
 
 .PARAMETER T
   Full commit SHA of the immutable target commit containing the completed
@@ -549,7 +549,7 @@ try {
         $declaredSetSource = 'parameter:DeclaredCommitSet'
     }
     if ($rawDeclaredSet.Count -eq 0) {
-        throw 'The declared commit set is empty; a Spectra change with no commits cannot be attributed.'
+        throw 'The declared commit set is empty; a change with no commits cannot be attributed.'
     }
     foreach ($sha in $rawDeclaredSet) {
         if ($sha -notmatch '^[0-9a-fA-F]{40}$') {

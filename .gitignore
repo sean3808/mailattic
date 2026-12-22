@@ -16,8 +16,6 @@ docs/cowork-mcp-bridge-validation.md
 docs/mail-archive-search-performance-diagnosis.md
 docs/FUTURE_LEVERAGE_IDEAS.md
 docs/ssot-eol-governance.md
-# 專案起步期的 Copilot 說明，內容已過時（說「還沒有程式碼」），不帶出去（#331）
-.github/copilot-instructions.md
 # 已執行完的一次性救援工具：常數綁本機語料，留本機（#331）
 scripts/reingest_retained_maildir.py
 scripts/prune_first_run_validate.py
@@ -28,7 +26,6 @@ tests/test_recipient_rebuild_apply.py
 # 本 repo 自己寫的 governance hook 要進版控（treaty gate 的一部分，換機不能掉）。
 # `__pycache__/` 在下面另有規則，仍然被排除。
 !.claude/hooks/
-openspec/.vector-search.db*
 
 # bes db backup staging snapshots (consistency snapshots, copy to external storage)
 backups/
@@ -80,9 +77,6 @@ outbound/markers/
 !.env.example
 !*.env.example
 !*.example
-
-# Copilot CLI ephemeral dispatch artifacts
-.copilot-tasks/
 
 # Regenerable verify / copy artifacts
 cas-bad-files.txt

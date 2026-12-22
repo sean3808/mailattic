@@ -21,7 +21,6 @@ RELEASE_SCRIPT = REPO_ROOT / "scripts" / "release.ps1"
 LAUNCHER_SCRIPT = REPO_ROOT / "scripts" / "invoke-pytest.ps1"
 PROJECT_TOOL_ENVIRONMENT_SCRIPT = REPO_ROOT / "scripts" / "project-tool-environment.ps1"
 QUALITY_GATES = REPO_ROOT / "docs" / "agents" / "quality-gates.md"
-EXTERNAL_SKILL_ROUTING = REPO_ROOT / "docs" / "agents" / "external-skill-routing.md"
 MARKER_LEDGER = REPO_ROOT / "docs" / "agents" / "pytest-marker-ledger.md"
 GITIGNORE = REPO_ROOT / ".gitignore"
 CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "ci.yml"
@@ -314,39 +313,6 @@ def test_quality_gate_document_publishes_four_routes() -> None:
     assert "full for medium/high closeout" in normalized_document
     assert "full-sequential for fallback and equivalence proof" in normalized_document
     assert RAW_PYTEST_COMMAND not in document
-
-
-def test_external_skill_routing_scopes_spectra_changes_to_current_worktree() -> None:
-    document = EXTERNAL_SKILL_ROUTING.read_text(encoding="utf-8")
-    normalized_document = _normalize_whitespace(document)
-
-    required_contract = (
-        "Before every mutation targeting an existing active change, use "
-        "`git worktree list --porcelain` to enumerate every registered worktree "
-        "root and test each `<worktree-root>/openspec/changes/<change>` path, "
-        "including the current root from `git rev-parse --show-toplevel`. "
-        "Exactly one match is required. If that match is the current root, run "
-        "the mutation there; if it is another root, switch there and rerun the "
-        "command. Zero matches (parked or misspelled change) or multiple matches "
-        "are ambiguous: stop without running the mutation."
-    )
-    assert required_contract in document
-    assert (
-        "This owner gate does not apply to commands whose purpose is to create or "
-        "restore the active directory, such as `spectra new` or `spectra unpark`."
-    ) in document
-    assert (
-        "Spectra 2.3.1 discovers active change directories and task counts from "
-        "registered sibling worktrees through the common Git directory."
-    ) in normalized_document
-    assert (
-        "`spectra list --json` returned that sibling change with its exact task count."
-    ) in normalized_document
-    assert (
-        "Running `spectra archive <change> --yes` from the calling tree then "
-        "returned exit 0 while it deleted the active change, applied the delta to "
-        "canonical specs, and created the archive **in the sibling worktree**."
-    ) in normalized_document
 
 
 def test_release_script_invokes_the_documented_full_route() -> None:
