@@ -149,7 +149,7 @@ The machine-readable block below is the only body of this contract; its field na
 }
 ```
 
-This repo allows only squash merges, so the squash message is the design rationale that survives once the per-round commits disappear; ready for review means the PR can be merged once its checks pass (who merges, and when Sean is asked first → [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md#squash-merging-a-pr)), and it triggers the CI that runs only on ready PRs.
+This repo allows only squash merges, so the squash message is the design rationale that survives once the per-round commits disappear; ready for review means the PR can be merged once `/closeout` and its checks pass (who merges, and when Sean is asked first → [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md#squash-merging-a-pr)), and it triggers the CI that runs only on ready PRs.
 
 ## Role markers in issue and PR comments
 

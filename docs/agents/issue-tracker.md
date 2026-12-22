@@ -37,7 +37,7 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## Squash-merging a PR
 
-Once `/closeout` passes and `hosted-full` is green on the PR, squash-merge it without asking Sean, and report the squash message and the PR link afterwards. Ask Sean first, showing the final squash message, in three cases: the PR touches a behaviour contract entry or an anchor test; `/closeout` reports something that needs his ruling (`contract-unruled` included); or it is a Dependabot PR (below).
+Once `/closeout` passes and every check on the PR is green (`hosted-full` and `PR Contract` included), the coordinator squash-merges it without asking Sean, then reports the squash message and the PR link. The coordinator is the session Sean is talking to; a dispatched Lead or Worker never merges and reports `blocked: ready-to-merge` instead. Ask Sean first, showing the final squash message, in three cases: the PR touches a behaviour contract entry or an anchor test; `/closeout` reports something that needs his ruling (`contract-unruled` included); or it is a Dependabot PR (below).
 
 Supply the intended squash message explicitly: use `gh pr merge --squash --subject <subject> --body-file <file>`, with the file containing only the body of the `## Squash message` section (per `AGENTS.md > Pull request delivery contract`). Without `--body`, GitHub uses the PR title and entire PR body for the squash commit, including sections outside that message.
 
