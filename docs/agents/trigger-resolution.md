@@ -2,7 +2,7 @@
 
 > **本檔每個 session 都會載入**。每格一句；成因、補救步驟、實測細節在 [`trigger-resolution-detail.md`](trigger-resolution-detail.md) 的同一個 `PC-NNN`，一句話不夠用時才讀。
 > **寫入方**：session-park 的 promote 流程。`hit_count >= 2` 的候選過 dedup gate 後，完整四欄 append 到 detail 檔，本檔只加精簡的一列。只在改某一類檔案時才會踩到的，寫到那一類的召回點，不佔本檔。
-> **已移到召回點，不再升回本檔**：PC-079、PC-096、PC-230、PC-231（`CODING_STANDARDS.md`），PC-074、PC-104（`docs/mcp-server-contract.md`），PC-077、PC-088、PC-133（`AGENTS.md` 的常用指令與 git 規則），PC-091（只留 detail：新腳本一律用 Python），PC-270（只留 detail：全域 hook 已擋）。
+> **已移到召回點，不再升回本檔**：PC-079、PC-096、PC-230、PC-231（`CODING_STANDARDS.md`），PC-074、PC-104（`docs/mcp-server-contract.md`），PC-077、PC-088、PC-133（`AGENTS.md` 的常用指令與 git 規則），PC-091（`AGENTS.md` 的 Environment 指到 detail），PC-270（只留 detail：全域 hook 已擋）。
 
 | Trigger 症狀 | 適用 | 做法 | 不適用 |
 |---|---|---|---|

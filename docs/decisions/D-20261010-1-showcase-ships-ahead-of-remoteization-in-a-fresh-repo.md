@@ -86,4 +86,4 @@ Sean 2026-10-14 表示沒有硬性期限，而這套系統是他最重要的基�
 - 把關段與七個標題留在 `AGENTS.md`，理由見 [D-20260820-3](D-20260820-3-migrate-to-contract-anchored-flowback.md)：不在每次載入的位置時曾兩次沒送達。
 - 原本的「Delivery flow」四步拿掉，內容已由把關段、[`issue-tracker.md`](../agents/issue-tracker.md) 與 PR 交付段涵蓋。
 
-原因是 `AGENTS.md` 離 Codex 的 32 KiB 上限只剩約 1.2 KB，而契約全文只有改到相關行為時才用得到。
+原因是 `AGENTS.md` 離 Codex 的 32 KiB 上限只剩約 1.2 KB，而契約全文只有改到相關行為時才用得到。這一條與方案 A 的抵觸是裁決之後審查才發現的，請 Sean 裁決時沒有列出。
