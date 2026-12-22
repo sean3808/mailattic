@@ -41,7 +41,7 @@
   <Actions Context="Author">
     <Exec>
       <Command>__BES_PATH__</Command>
-      <Arguments>sync-imap --database "__DB_PATH__"</Arguments>
+      <Arguments>__BES_ARGUMENTS__</Arguments>
     </Exec>
   </Actions>
 </Task>

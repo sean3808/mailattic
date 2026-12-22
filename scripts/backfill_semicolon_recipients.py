@@ -24,6 +24,9 @@ Usage:
     uv run python scripts/backfill_semicolon_recipients.py --confirm
         [--database <path>] [--backup-path <path>]
 
+Without ``--database`` the target is ``MAILATTIC_DB``, else the ``database``
+key of the config file (the same resolution as ``bes``).
+
 Default mode is ``--dry-run`` (no writes). ``--confirm`` is required to
 write; the confirmed path automatically creates a database backup via
 ``backup_database`` before any write and aborts without writing if that
@@ -32,13 +35,14 @@ backup raises (design.md Decision 5, fail-closed).
 Exit codes:
     0 — dry-run report printed, or confirmed run completed (including a
         no-op "nothing to do" run)
-    1 — confirmed run refused because the pre-write backup failed
+    1 — database file not found, or confirmed run refused because the
+        pre-write backup failed
+    2 — no database named and the config cannot provide one
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import sqlite3
 import sys
 from dataclasses import dataclass, field
@@ -55,31 +59,21 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from mailattic.cjk_segmentation import segment_cjk  # noqa: E402
+from mailattic.config import ConfigError  # noqa: E402
 from mailattic.db_maintenance import backup_database  # noqa: E402
 from mailattic.models import build_participant_search_text  # noqa: E402
 from mailattic.parser import (  # noqa: E402
     _parse_address_list,
     _recover_truncated_recipients,
 )
-from mailattic.storage import connect_database  # noqa: E402
-
-# ---------------------------------------------------------------------------
-# Defaults (mirror cli.py conventions —
-# absolute, cwd-invariant)
-# ---------------------------------------------------------------------------
-_ENV_VAR_DB = "MAILATTIC_DB"
-_DEFAULT_DB_NAME = r"C:\IT_Projects\mailattic\mailattic.db"
+from mailattic.storage import (  # noqa: E402
+    ENV_VAR_DB,
+    connect_database,
+    resolve_database_default,
+)
 
 _HEADER_NAMES: dict[str, str] = {"to": "To", "cc": "Cc", "bcc": "Bcc"}
 _RECIPIENT_TYPES: tuple[str, ...] = tuple(_HEADER_NAMES)
-
-
-def _resolve_database_default() -> Path:
-    """Return the default database path (env var > hardcoded absolute default)."""
-    env_val = os.environ.get(_ENV_VAR_DB, "")
-    if env_val.strip():
-        return Path(env_val)
-    return Path(_DEFAULT_DB_NAME)
 
 
 @dataclass(frozen=True, slots=True)
@@ -332,8 +326,8 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help=(
-            f"SQLite database path (default: ${_ENV_VAR_DB} env var, else "
-            f"{_DEFAULT_DB_NAME})."
+            f"SQLite database path (default: ${ENV_VAR_DB} env var, else "
+            "the `database` key of the config file)."
         ),
     )
     parser.add_argument(
@@ -360,9 +354,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    database_path = (
-        (args.database or _resolve_database_default()).expanduser().resolve()
-    )
+    try:
+        database_path = resolve_database_default(args.database).expanduser().resolve()
+    except ConfigError as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 2
 
     if not database_path.exists():
         print(f"[error] Database not found: {database_path}", file=sys.stderr)

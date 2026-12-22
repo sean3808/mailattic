@@ -38,6 +38,8 @@ Start-ScheduledTask   -TaskPath '\MyTasks\' -TaskName 'mailattic mbsync daily'  
 # 觸發後檢查 .mailattic-work/logs/mbsync-<今日>.log 應出現新一行五欄位
 ```
 
+**排程寫哪個信庫**：安裝時不帶 `-DbPath`（預設），工作只執行 `bes.exe sync-imap`，每次執行才依[路徑解析](#路徑解析)的順序取得 DB，改 config 的 `database` 下次執行就生效；`MAILATTIC_DB` 有設時以它為準，改 config 不會換掉目標。帶 `-DbPath <path>` 則把該路徑以 `--database` 寫進工作，優先於 env var 與 config。**已安裝、寫死了路徑的工作不會自己改**：要套用新預設，以系統管理員身分重跑一次安裝器。
+
 不走 container 內 cron 的理由：WSL2 distro idle shutdown 會 SIGTERM 所有 long-running container（出處是 Spectra 時期 `add-mbsync-imap-sync` change 的 design Decision 5，不隨本 repo 帶出）。日常 sync 已不需 Docker（[D-20260602-1](decisions/D-20260602-1-native-windows-daily-sync.md)），Docker/mbsync 路徑僅保留給 PST backfill。
 
 ## 發行流程
