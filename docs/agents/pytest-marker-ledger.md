@@ -1,4 +1,3 @@
-<!-- mattpocock-skills template: v1.3.2 -->
 # Pytest marker ledger
 
 This ledger is the review record for the deliberately marked nodes. Durations
