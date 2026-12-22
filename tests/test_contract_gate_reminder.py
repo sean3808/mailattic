@@ -82,15 +82,28 @@ def test_edit_of_contract_table_reminds(tmp_path):
     _assert_reminder(_run(payload, tmp_path))
 
 
-def test_bash_command_mentioning_anchor_test_reminds(tmp_path):
-    """Bash 通道：命令字串提到 anchor test 檔名就響（刻意寧可多響）。"""
-    payload = {
+def _post_bash(command: str) -> dict:
+    return {
         "hook_event_name": "PostToolUse",
         "session_id": "sess-1",
         "tool_name": "Bash",
-        "tool_input": {"command": "sed -i s/x/y/ tests/test_outbound_send.py"},
+        "tool_input": {"command": command},
     }
-    _assert_reminder(_run(payload, tmp_path))
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["tests/test_outbound_send.py", "docs/behaviour-contracts.md", "AGENTS.md"],
+)
+def test_bash_command_mentioning_a_contract_file_reminds(tmp_path, path):
+    """Bash 通道：命令字串提到契約相關檔名就響（刻意寧可多響）。"""
+    _assert_reminder(_run(_post_bash(f"sed -i s/x/y/ {path}"), tmp_path))
+
+
+def test_reading_the_module_map_keeps_the_reminder_for_a_real_edit(tmp_path):
+    """讀 src/AGENTS.md 不響，本 session 那一次提醒留給真的改契約。"""
+    assert _run(_post_bash("cat src/AGENTS.md"), tmp_path).stdout == ""
+    _assert_reminder(_run(_post_edit("docs/behaviour-contracts.md"), tmp_path))
 
 
 def test_agents_md_outside_cwd_still_reminds(tmp_path):

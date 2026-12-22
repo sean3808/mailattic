@@ -30,6 +30,8 @@ ANCHOR_TESTS = {
 }
 GATE_DOC = "AGENTS.md"  # 把關段所在的檔
 CONTRACT_TABLE = "behaviour-contracts.md"  # docs/ 下的契約表
+# src/AGENTS.md 是架構地圖，開工就會讀；讓它響會用掉本 session 唯一一次提醒。
+MODULE_MAP = re.compile(r"src[/\\]+AGENTS\.md")
 MSG = (
     "本操作觸及行為契約領域（非強制提醒）。本專案規則："
     "動到行為契約條目或其 anchor test 節點"
@@ -51,7 +53,7 @@ def detect_channel(data: dict, event: str) -> str | None:
         fp = tool_input.get("file_path", "")
         if not fp:
             # Bash 通道：Edit/Write 以外的改檔管道（heredoc、sed -i、腳本）走這裡
-            cmd = str(tool_input.get("command", ""))
+            cmd = MODULE_MAP.sub("", str(tool_input.get("command", "")))
             watched = (*ANCHOR_TESTS, CONTRACT_TABLE, GATE_DOC)
             return "file" if any(n in cmd for n in watched) else None
         p = Path(fp)

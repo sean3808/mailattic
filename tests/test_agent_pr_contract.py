@@ -15,7 +15,6 @@ MARKDOWN_HEADING = re.compile(
 
 # What every session pays for. Codex stops reading project instructions at 32 KiB and
 # Claude follows a shorter file better, so growth has to be a decision, not drift.
-ALWAYS_LOADED = ("AGENTS.md", "docs/agents/trigger-resolution.md")
 ALWAYS_LOADED_BUDGET = 19_000
 
 
@@ -73,14 +72,27 @@ def test_ready_for_agent_brief_is_declared_to_be_the_review_baseline():
     assert "reading only the diff" in section
 
 
+def _always_loaded() -> list[Path]:
+    """AGENTS.md plus everything it pulls in through `@path` lines."""
+    files, queue = [], [AGENTS]
+    while queue:
+        path = queue.pop()
+        if path in files:
+            continue
+        files.append(path)
+        text = path.read_text(encoding="utf-8")
+        queue += [path.parent / m for m in re.findall(r"^@(\S+)\s*$", text, re.M)]
+    return files
+
+
 def test_always_loaded_documents_stay_within_budget():
+    files = _always_loaded()
+    assert len(files) > 1, "the `@docs/agents/trigger-resolution.md` import is gone"
     # Count LF bytes: a CRLF checkout must not decide the verdict.
-    size = sum(
-        len((REPO_ROOT / name).read_bytes().replace(b"\r\n", b"\n"))
-        for name in ALWAYS_LOADED
-    )
+    size = sum(len(f.read_bytes().replace(b"\r\n", b"\n")) for f in files)
+    names = " + ".join(f.relative_to(REPO_ROOT).as_posix() for f in files)
     assert size <= ALWAYS_LOADED_BUDGET, (
-        f"{' + '.join(ALWAYS_LOADED)} = {size} bytes, budget {ALWAYS_LOADED_BUDGET}. "
+        f"{names} = {size} bytes, budget {ALWAYS_LOADED_BUDGET}. "
         "Every session loads these: move what only some tasks need to src/AGENTS.md, "
         "CODING_STANDARDS.md, or a docs/ file with a pointer."
     )
@@ -99,9 +111,9 @@ def test_agents_md_indexes_every_contract_title():
     )
     assert titles
     assert index.keys() == titles.keys()
+    form = re.compile(r" \((?:CLI|MCP) form.*$")
     for number, title in index.items():
-        wording = re.sub(r" \((?:CLI|MCP) form\)$", "", title)
-        assert titles[number].startswith(wording), (
+        assert form.sub("", title) == form.sub("", titles[number]), (
             f"AGENTS.md index #{number} does not match docs/behaviour-contracts.md"
         )
 
