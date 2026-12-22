@@ -799,6 +799,8 @@ def sync_native(
     total_failures = 0
     first_failure_stage: str | None = None
     first_failure_message: str | None = None
+    # #189: every refused folder is reported, not only the first failure.
+    bulk_refusals: list[str] = []
     folder_count = 0
 
     # #223: a failed adoption is a recorded failed run (no folder is synced),
@@ -891,9 +893,9 @@ def sync_native(
                 folder_count += 1
             except _BulkGuardRefusedError as exc:
                 total_failures += 1
+                bulk_refusals.append(str(exc))
                 if first_failure_stage is None:
                     first_failure_stage = "bulk_guard"
-                    first_failure_message = str(exc)
             except _PartialFolderSyncError as exc:
                 total_pulled += exc.pulled_messages
                 total_inserted += exc.inserted_messages
@@ -910,6 +912,10 @@ def sync_native(
     finally:
         if client is not None:
             client.close()
+
+    if bulk_refusals:
+        earlier = [first_failure_message] if first_failure_message else []
+        first_failure_message = "; ".join(earlier + bulk_refusals)
 
     # Close open message-stage ingest failures whose retry has succeeded (#31).
     # Must never affect watermarks or exit code (contract #5).

@@ -179,6 +179,52 @@ def test_refusal_names_folder_count_and_release_command(
     assert "bulk_guard" in log
 
 
+def test_every_blocked_folder_is_named_in_output_and_log(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    _use_client(monkeypatch, _Client({"First": 501, "Second": 502}))
+
+    assert main(_cli_args(tmp_path)) == 1
+
+    log = next((tmp_path / "logs").glob("mbsync-*.log")).read_text(encoding="utf-8")
+    for text in (capsys.readouterr().out, log):
+        for folder, count in (("First", 501), ("Second", 502)):
+            assert f"'{folder}': {count} UIDs" in text
+            assert f'--folder "{folder}" --allow-bulk-fetch' in text
+
+
+class _BrokenFirstFolder(_Client):
+    def select_folder(self, folder):
+        if folder == "Broken":
+            raise RuntimeError("SELECT rejected")
+        super().select_folder(folder)
+
+
+def test_blocked_folders_are_named_after_an_earlier_other_failure(
+    tmp_path: Path,
+) -> None:
+    client = _BrokenFirstFolder({"Broken": 1, "First": 3, "Second": 4})
+
+    result = _sync(tmp_path, client, bulk_threshold=2)
+
+    assert result.exit_code == 1
+    assert result.failure_stage == "sync"
+    message = result.failure_message or ""
+    assert "SELECT rejected" in message
+    assert '--folder "First" --allow-bulk-fetch' in message
+    assert '--folder "Second" --allow-bulk-fetch' in message
+    assert "\n" not in message
+
+
+def test_folder_without_the_flag_stays_blocked(tmp_path: Path, monkeypatch) -> None:
+    _use_client(monkeypatch, _Client({"New": 501}))
+
+    assert main(_cli_args(tmp_path, "--folder", "New")) == 1
+
+    assert _message_count(tmp_path) == 0
+    assert _db_progress(tmp_path) == {}
+
+
 def test_dry_run_warning_points_to_release_command(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
@@ -289,7 +335,9 @@ def test_full_resync_count_failure_clears_nothing(
     assert main(_cli_args(tmp_path, "--full-resync")) != 0
 
     captured = capsys.readouterr()
-    assert reason in captured.out + captured.err
+    assert reason in captured.err
+    assert "nothing cleared" in captured.err
+    assert "config" not in captured.out + captured.err
     assert state_path.read_bytes() == before
 
 

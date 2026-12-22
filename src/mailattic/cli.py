@@ -166,8 +166,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "With --folder: fetch that folder even though the bulk guard refused "
-            "it (first sync over the threshold). Changes no other folder's "
-            "progress. Report the message count to the mailbox owner first."
+            "it (it would be fetched from the start and holds more messages than "
+            "the threshold). Changes no other folder's progress. Report the "
+            "message count to the mailbox owner first."
         ),
     )
     sync_parser.add_argument(
@@ -1202,8 +1203,12 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
                 env_file=args.env_file, folder=args.folder
             )
         except (OSError, RuntimeError, ValueError, imaplib.IMAP4.error) as exc:
-            print("full resync not started: cannot count messages; nothing cleared")
-            return _print_sync_config_error(exc)
+            print(
+                "sync-imap: full resync not started, cannot count messages; "
+                f"nothing cleared: {_format_exception_message(exc)}",
+                file=sys.stderr,
+            )
+            return 1
         print(f"full resync will re-walk {folders} folders, {messages} messages")
         if args.folder is not None:
             print("note: --folder limits this run; progress of ALL folders is cleared")
