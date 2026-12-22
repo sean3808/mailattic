@@ -89,9 +89,9 @@ _Source: `[mailattic-dev 2026-10]`._
 
 ### C6 — A new repair path runs only after the old path fails; logic that drops content keeps it when it cannot tell
 
-Placed in front, a repair reroutes input that was already correct; a cleaner that treats an unclosed tag as noise swallows the rest of the body. In a fix to decoding, cleaning, or quote splitting, the old path must still run first, and the dropping branch needs an explicit "cannot tell, keep it" exit. When a shared traversal or parse function changes, compare the output of every caller, not only the one that was broken. Not applicable to new features that reroute no existing input.
+Placed in front, a repair reroutes input that was already correct; a cleaner that treats an unclosed tag as noise swallows the rest of the body. In a fix to decoding, cleaning, or quote splitting, the old path must still run first, and the dropping branch needs an explicit "cannot tell, keep it" exit. When a shared traversal or parse function changes, compare the output of every caller, not only the one that was broken. Not applicable to new features that reroute no existing input, nor to an allowlist sanitiser, whose job is to drop what it does not recognise (D-20261118-2).
 
-_Source: `docs/agents/trigger-resolution-detail.md` PC-230 (#92)._
+_Source: `docs/agents/trigger-resolution-detail.md` PC-230; #92 (every-caller comparison)._
 
 ### C7 — Tightening a match needs a near-miss length test and a grammar-derived list of what stops matching
 
@@ -163,13 +163,13 @@ _Source: `[mailattic-dev 2026-11]`._
 
 ### E7 — An equivalence, parity, or golden test compares two independent sources
 
-Once one side delegates to the other, or both share one serialisation setting, the test passes at 100% and detects nothing. When a change makes the two sides share code, replace the test with one on the interface shape this repo owns, with the expected value derived independently from upstream behaviour.
+Once one side delegates to the other, or both share one serialisation setting, the test passes at 100% and detects nothing. When a change makes the two sides share code, replace the test with one on the interface shape this repo owns, with the expected value worked out separately, from how upstream actually behaves.
 
 _Source: `docs/agents/trigger-resolution-detail.md` PC-079._
 
 ### E8 — A guard's regression test violates only that guard and names which one refused
 
-Checks that share one failure form (same exit code, same exception type) cover for each other, so the test stays green with the new guard removed. Build the input to break only the rule under test, assert on the message that identifies it, and confirm the test goes red with the guard commented out. Not applicable to pure transformation or calculation tests.
+Checks that share one failure form (same exit code, same exception type) cover for each other, so the test stays green with the new guard removed. Build the input to break only the rule under test, assert on the message that identifies it, and show in the PR that the test goes red with the guard commented out. Not applicable to pure transformation or calculation tests.
 
 _Source: `docs/agents/trigger-resolution-detail.md` PC-096._
 
