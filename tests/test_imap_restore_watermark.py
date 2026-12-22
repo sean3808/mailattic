@@ -104,7 +104,7 @@ def test_second_database_large_backlog_refuses_instead_of_skipping(
 
     assert result.exit_code != 0
     assert result.failure_stage == "bulk_guard"
-    assert "--full-resync" in (result.failure_message or "")
+    assert "--allow-bulk-fetch" in (result.failure_message or "")
 
 
 STATE = "maildir/audit/.imap_watermarks.json"

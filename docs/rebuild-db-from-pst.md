@@ -222,7 +222,7 @@ if (Test-Path "$bak-shm") { Move-Item "$bak-shm" "$db-shm" }
 
 回滾後舊 DB 開檔時 SQLite 會重放它自己的 `-wal`，換檔前最後一刻的資料就回來了。
 
-**還原 / 回滾後的 IMAP 水位線（#223）**：同步進度存在 DB 內（`imap_sync_progress`，與信件同一個 commit），隨 DB 檔一起回到舊值；maildir 旁的 `.imap_watermarks.json` 只是鏡像，比 DB 新時 sync 不信任它。因此**還原後不需要手動刪或改 `.imap_watermarks.json`**，直接跑 `bes sync-imap` 會從 DB 的進度補回缺信；DB 內有進度、JSON 鏡像也在時，缺口再大也直接補抓；只有從 UID 1 重掃（該資料夾在 DB 內沒有進度，或 JSON 鏡像遺失）且超過 bulk threshold（500）時才會 `bulk_guard` 非零退出，這時再依訊息用 `--full-resync`（dedup gate 保證不重複入庫）。把 DB 換成**另一顆** `--database` 沿用同一個 maildir 也是同理，不會承襲前一顆的進度；舊版遺留的、尚未綁定任何 DB 的 JSON，只採用到該 DB 自己實際持有的最大 UID 為止（該資料夾在 DB 內一封都沒有就從 UID 1 重掃，dedup 吸收重複）。**刪掉或弄丟 JSON 鏡像**也一樣：sync 會從 UID 1 重掃，超過 500 時 `bulk_guard` 非零退出，這時改用 `--full-resync`。
+**還原 / 回滾後的 IMAP 水位線（#223）**：同步進度存在 DB 內（`imap_sync_progress`，與信件同一個 commit），隨 DB 檔一起回到舊值；maildir 旁的 `.imap_watermarks.json` 只是鏡像，比 DB 新時 sync 不信任它。因此**還原後不需要手動刪或改 `.imap_watermarks.json`**，直接跑 `bes sync-imap` 會從 DB 的進度補回缺信；DB 內有進度、JSON 鏡像也在時，缺口再大也直接補抓；只有從 UID 1 重掃（該資料夾在 DB 內沒有進度，或 JSON 鏡像遺失）且超過 bulk threshold（500）時才會 `bulk_guard` 非零退出，這時依訊息用 `--folder <name> --allow-bulk-fetch` 只放行該資料夾（dedup gate 保證不重複入庫）。把 DB 換成**另一顆** `--database` 沿用同一個 maildir 也是同理，不會承襲前一顆的進度；舊版遺留的、尚未綁定任何 DB 的 JSON，只採用到該 DB 自己實際持有的最大 UID 為止（該資料夾在 DB 內一封都沒有就從 UID 1 重掃，dedup 吸收重複）。**刪掉或弄丟 JSON 鏡像**也一樣：sync 會從 UID 1 重掃，超過 500 時 `bulk_guard` 非零退出，這時同樣逐一用 `--folder <name> --allow-bulk-fetch` 放行。
 
 **rollback 素材**：`.bak`、`.bak-wal`、`.bak-shm` 是一組，至少留 7 天再刪，不要只留 `.bak`。要**讀**這組備份時，先把整組複製到別的目錄再開 —— 直接開原檔，SQLite 會做 checkpoint 而改動 rollback 素材本身。
 
