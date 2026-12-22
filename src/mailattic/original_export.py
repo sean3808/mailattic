@@ -1137,8 +1137,17 @@ def _verify_imap_rfc822(rfc822: bytes, message: Mapping[str, object]) -> bool:
     # Ingest's own policy (field-tolerant, #288) decodes RFC 2047 words and
     # unfolds headers the same way the stored subject was decoded; only the
     # headers are parsed, never the MIME body.
-    parsed = BytesHeaderParser(policy=_MAIL_POLICY).parsebytes(rfc822)
-    raw_msg_id = parsed.get("Message-ID")
+    try:
+        parsed = BytesHeaderParser(policy=_MAIL_POLICY).parsebytes(rfc822)
+        raw_msg_id = parsed.get("Message-ID")
+        if not db_msg_id:
+            raw_date = str(parsed.get("Date") or "")
+            raw_subject = str(parsed.get("Subject") or "")
+            raw_sender = str(parsed.get("From") or "")
+    except UnboundLocalError as exc:
+        # The stdlib header parser raises this on some malformed values, e.g.
+        # `Message-ID: <a@[ >`. Translated around the header reads only.
+        raise ValueError(f"unparsable mail header: {exc}") from exc
     if db_msg_id:
         if not raw_msg_id:
             return False
@@ -1146,13 +1155,13 @@ def _verify_imap_rfc822(rfc822: bytes, message: Mapping[str, object]) -> bool:
             str(db_msg_id)
         )
     try:
-        sent_at = parsedate_to_datetime(str(parsed.get("Date") or ""))
-    except (TypeError, ValueError):
+        sent_at = parsedate_to_datetime(raw_date)
+    except ValueError:
         sent_at = None
     return _matches_without_message_id(
         message,
-        subject=str(parsed.get("Subject") or ""),
-        sender=parseaddr(str(parsed.get("From") or ""))[1],
+        subject=raw_subject,
+        sender=parseaddr(raw_sender)[1],
         sent_at=sent_at,
     )
 
@@ -1166,8 +1175,9 @@ _IMAP_CONNECTION_ERRORS = (
 
 # What an IMAP client call can raise: a broken connection, a protocol error, a
 # non-OK response (NativeImapClient raises RuntimeError) and a name or response
-# that cannot be quoted or decoded (ValueError). Anything else is a programming
-# error and propagates (#177).
+# that cannot be quoted or decoded (ValueError). Other types propagate (#177).
+# RuntimeError and ValueError also cover their subclasses, so a programming error
+# raised as one of them cannot be told apart here and is still translated.
 _IMAP_CLIENT_ERRORS = (
     *_IMAP_CONNECTION_ERRORS,
     imaplib.IMAP4.error,

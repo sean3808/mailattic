@@ -3405,8 +3405,20 @@ _UNPARSABLE_HEADERS = {
             b"Message-ID: " + b"(" * 5000 + b"\r\n\r\n",
             "<lookup@example.com>",
         ),
+        # The stdlib parser raises UnboundLocalError on this Message-ID.
+        *(
+            (route, b"Message-ID: <a@[ >\r\n\r\n", "<lookup@example.com>")
+            for route in ("fetch-recorded-uid", "fetch-recorded-hit", "fetch-other-hit")
+        ),
     ],
-    ids=["from-index-error", "from-recursion-error", "hit-recursion-error"],
+    ids=[
+        "from-index-error",
+        "from-recursion-error",
+        "hit-recursion-error",
+        "recorded-uid-unbound-local",
+        "recorded-hit-unbound-local",
+        "other-hit-unbound-local",
+    ],
 )
 def test_imap_invalid_header_data_is_unreadable(
     tmp_path: Path, route: str, eml: bytes, message_id: str | None
@@ -3418,3 +3430,19 @@ def test_imap_invalid_header_data_is_unreadable(
     assert result.status == "failed"
     assert "could not be read" in (result.detail or "")
     assert not list(tmp_path.iterdir())
+
+
+def test_imap_date_parsing_type_error_propagates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = TypeError("programming bug")
+    message, client = _lookup_case("fetch-recorded-uid", message_id=None)
+
+    def broken(_value: str) -> datetime:
+        raise error
+
+    monkeypatch.setattr(original_export, "parsedate_to_datetime", broken)
+
+    _assert_lookup_propagates(
+        "export-injected", message, client, error, tmp_path, monkeypatch
+    )
