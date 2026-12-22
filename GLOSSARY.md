@@ -48,6 +48,12 @@
 
 ## Mechanisms this platform invented (scope: mechanism)
 
+### 大量保護 (bulk guard)
+
+- **Definition**: The sync's refusal to fetch a folder it would have to read from the very start when that folder holds more messages than a set limit. It happens with a folder that is new on the server, or one whose recorded sync progress is missing or no longer applies. The other folders sync as usual, the run counts as failed, and the refused folder stays refused until someone releases it.
+- **Avoid**: 同步壞掉, 上限, quota, rate limit
+- **Why**: A refusal looks like a failed sync but protects against an unexpected mass fetch, and the two call for opposite reactions: the operator releases the one folder, not the whole mailbox. Owner: Sean (2026-12-22); source: [#189](https://github.com/sean3808/mailattic/issues/189).
+
 ### launch-isolation preflight
 
 - **Definition**: The probe supervisor's fail-closed static validation, run before it creates a client process, of the config, argv, child environment, fixture identity, cwd, and record destinations it is about to use. Passing proves only that the supervisor-owned launch inputs are isolated; after launch, a canary provides the second layer, confirming probe availability and fixture provenance.

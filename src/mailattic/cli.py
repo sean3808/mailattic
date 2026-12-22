@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import imaplib
 import io
 import json
 import os
@@ -27,7 +28,9 @@ from .identity import (
     remove_self_address,
     resolve_self_addresses,
 )
+from .imap_native import bulk_release_command
 from .imap_sync import (
+    count_full_resync,
     estimate_sync_run,
     pre_task_sync_imap,
     run_sync_imap,
@@ -159,6 +162,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Limit the sync to one IMAP folder.",
     )
     sync_parser.add_argument(
+        "--allow-bulk-fetch",
+        action="store_true",
+        help=(
+            "With --folder: fetch that folder even though the bulk guard refused "
+            "it (first sync over the threshold). Changes no other folder's "
+            "progress. Report the message count to the mailbox owner first."
+        ),
+    )
+    sync_parser.add_argument(
         "--dry-run",
         action="store_true",
         help="Estimate how many IMAP messages would be fetched without side effects.",
@@ -179,7 +191,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Delete local watermark state after a confirmation prompt, "
-            "then run a full resync."
+            "then run a full resync. Re-walks the whole mailbox, which takes "
+            "hours on a large one: not the way out for a bulk-guarded folder "
+            "(use --folder with --allow-bulk-fetch). With --folder, the progress "
+            "of ALL folders is still cleared."
         ),
     )
     sync_parser.add_argument(
@@ -1124,6 +1139,18 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
     if getattr(args, "json", False) and not getattr(args, "pre_task", False):
         print("sync-imap: --json is only supported with --pre-task", file=sys.stderr)
         return 2
+    if args.allow_bulk_fetch:
+        if args.full_resync:
+            reason = "cannot be combined with --full-resync, which clears all progress"
+        elif args.pre_task:
+            reason = "cannot be combined with --pre-task, which would ignore it"
+        elif args.folder is None:
+            reason = "requires --folder: it releases one named folder"
+        else:
+            reason = None
+        if reason is not None:
+            print(f"sync-imap: --allow-bulk-fetch {reason}", file=sys.stderr)
+            return 2
     if getattr(args, "pre_task", False):
         try:
             attachment_root = resolve_store_root(
@@ -1170,6 +1197,16 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
         return _print_sync_summary(outcome)
 
     if args.full_resync:
+        try:
+            folders, messages = count_full_resync(
+                env_file=args.env_file, folder=args.folder
+            )
+        except (OSError, RuntimeError, ValueError, imaplib.IMAP4.error) as exc:
+            print("full resync not started: cannot count messages; nothing cleared")
+            return _print_sync_config_error(exc)
+        print(f"full resync will re-walk {folders} folders, {messages} messages")
+        if args.folder is not None:
+            print("note: --folder limits this run; progress of ALL folders is cleared")
         response = input(
             "This will delete local watermark state and force a full resync. "
             "Continue? [y/N]: "
@@ -1195,7 +1232,8 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
                 for folder_name, uid_count in summary.bulk_guard_folders:
                     print(
                         f"  WARNING: {folder_name} has {uid_count} UIDs "
-                        "(exceeds bulk threshold) -- use --full-resync to fetch"
+                        "(exceeds bulk threshold) -- to fetch this folder run: "
+                        f"{bulk_release_command(folder_name)}"
                     )
             for skipped in summary.skipped_folders:
                 print(f"  ERROR: skipped folder: {skipped}")
@@ -1217,6 +1255,7 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
             attachment_root=attachment_root,
             folder=args.folder,
             full_resync=args.full_resync,
+            release_folder=args.folder if args.allow_bulk_fetch else None,
         )
     except (OSError, RuntimeError, ValueError) as exc:
         return _print_sync_config_error(exc)

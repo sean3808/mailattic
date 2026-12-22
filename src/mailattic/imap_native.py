@@ -259,6 +259,11 @@ def prune_ingested_maildir(
     return counts
 
 
+def bulk_release_command(wire_name: str) -> str:
+    """The command that releases one bulk-guarded folder (#189)."""
+    return f'bes sync-imap --folder "{wire_name}" --allow-bulk-fetch'
+
+
 class _BulkGuardRefusedError(RuntimeError):
     """Raised when UIDs exceed the bulk threshold and confirm_fn does not approve."""
 
@@ -752,8 +757,12 @@ def sync_native(
     confirm_fn: Callable[[int], bool] | None = None,
     client_factory: Callable[[Mapping[str, str]], NativeImapClient] | None = None,
     quarantine_root: Path | None = None,
+    release_folder: str | None = None,
 ) -> SyncExecutionResult:
     """Run native Windows IMAP sync without Docker or WSL.
+
+    ``release_folder`` (#189) lifts the bulk guard for that one folder, named
+    by the same rules as ``folder``; it does not narrow which folders sync.
 
     Per-UID crash-safe chain (D3):
       atomic maildir write → single-message ingest → atomic watermark advance
@@ -845,6 +854,11 @@ def sync_native(
         )
         # #308: snapshot now -- a later list_folders call resets the list.
         skipped = list(skipped_listings(client, folder))
+        released_wire_name = (
+            _match_folder(folders_to_sync, release_folder).wire_name
+            if release_folder is not None and client is not None
+            else None
+        )
         total_failures += len(skipped)
         if skipped and first_failure_stage is None:
             first_failure_stage = "list"
@@ -864,7 +878,9 @@ def sync_native(
                     listed=imap_folder.listed,
                     attachment_root=attachment_root,
                     bulk_threshold=bulk_threshold,
-                    confirm_fn=confirm_fn,
+                    confirm_fn=(lambda _: True)
+                    if imap_folder.wire_name == released_wire_name
+                    else confirm_fn,
                     quarantine_root=quarantine_root
                     if quarantine_root is not None
                     else default_quarantine_root(database_path),
@@ -999,14 +1015,18 @@ def resolve_folders(
     all_folders = client.list_folders()
     if folder is None:
         return all_folders
+    return [_match_folder(all_folders, folder)]
 
-    wire_match = next((f for f in all_folders if f.wire_name == folder), None)
+
+def _match_folder(listed: list[ImapFolder], folder: str) -> ImapFolder:
+    """The one folder *folder* names, by the rules ``resolve_folders`` documents."""
+    wire_match = next((f for f in listed if f.wire_name == folder), None)
     if wire_match is not None:
-        return [wire_match]
+        return wire_match
 
-    display_matches = [f for f in all_folders if f.display_name == folder]
+    display_matches = [f for f in listed if f.display_name == folder]
     if len(display_matches) == 1:
-        return [display_matches[0]]
+        return display_matches[0]
     if len(display_matches) > 1:
         candidates = ", ".join(repr(f.wire_name) for f in display_matches)
         raise RuntimeError(
@@ -1016,14 +1036,12 @@ def resolve_folders(
             "directly to disambiguate."
         )
 
-    return [
-        ImapFolder(
-            display_name=folder,
-            wire_name=encode_mutf7(folder),
-            delimiter="/",
-            listed=False,
-        )
-    ]
+    return ImapFolder(
+        display_name=folder,
+        wire_name=encode_mutf7(folder),
+        delimiter="/",
+        listed=False,
+    )
 
 
 def _sync_one_folder(
@@ -1076,7 +1094,8 @@ def _sync_one_folder(
     ):
         raise _BulkGuardRefusedError(
             f"{wire_name!r}: {len(uids_to_fetch)} UIDs exceeds "
-            f"bulk threshold {bulk_threshold}; use --full-resync with confirmation"
+            f"bulk threshold {bulk_threshold}; to fetch this folder run: "
+            f"{bulk_release_command(wire_name)}"
         )
 
     account_root = Path(maildir_root).resolve() / account_name
