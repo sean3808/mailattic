@@ -1535,6 +1535,11 @@ def _draft_dir(database_path: Path | str) -> Path:
     return Path(database_path).resolve().parent / "outbound" / "drafts"
 
 
+def _mcp_draft_dir(database_path: Path | str) -> Path:
+    """Separate from :func:`_draft_dir` on purpose (D-20260924-1 section 2)."""
+    return Path(database_path).resolve().parent / "outbound" / "mcp-drafts"
+
+
 def _is_draft_id(draft_id: str) -> bool:
     """False for anything that could name a file outside the caller's folder."""
     return re.fullmatch(r"[0-9A-Za-z-]+", draft_id) is not None
