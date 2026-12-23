@@ -7,7 +7,7 @@
 | [D-20260527-1](decisions/D-20260527-1-global-bes-is-build-snapshot.md) | 2026-05-27 | 全域 bes 裝成 non-editable build 快照，與開發 working tree 解耦 | accepted |
 | [D-20260528-1](decisions/D-20260528-1-bes-never-generates-content.md) | 2026-05-28 | bes 不接 LLM，outbound 只做機械步驟，內文一律由 caller 提供 | accepted |
 | [D-20260528-2](decisions/D-20260528-2-outbound-visibility-via-bcc-self.md) | 2026-05-28 | bes 寄出的信靠 BCC 寄件人自己讓 Outlook 看得到，不走 IMAP APPEND *(partially superseded by `D-20260714-2`: POP3 前提已於 2026-07-14 失效（Outlook 改走 IMAP），BCC-self 機制仍在跑，待 APPEND-to-Sent 取代，見 GitHub issue #21)* | accepted |
-| [D-20260602-1](decisions/D-20260602-1-native-windows-daily-sync.md) | 2026-06-02 | 每日 IMAP 同步走 Windows-native Python，不 spawn container 或 WSL shell | accepted |
+| [D-20260602-1](decisions/D-20260602-1-native-windows-daily-sync.md) | 2026-06-02 | 每日 IMAP 同步走 Windows-native Python，不 spawn container 或 WSL shell *(partially superseded by `D-20261224-1`: 「Docker / mbsync 路徑保留，但只供 PST backfill / 歷史匯入」一句已取代)* | accepted |
 | [D-20260602-2](decisions/D-20260602-2-skill-dev-canonical-in-repo.md) | 2026-06-02 | skill 的 dev-canonical 放本 repo，SSOT 只是下游 release copy | accepted |
 | [D-20260602-3](decisions/D-20260602-3-archive-scrape-as-outbound-source.md) | 2026-06-02 | ~~用 archive-scrape 定期抓 server archive 當作 outbound 郵件來源~~ | ~~superseded~~ |
 | [D-20260603-1](decisions/D-20260603-1-no-task-or-commitment-tracking.md) | 2026-06-03 | 不做承諾偵測 / 未結案 thread 追蹤，那是任務管理工具的職責 | accepted |
@@ -54,4 +54,5 @@
 | [D-20261118-1](decisions/D-20261118-1-release-accepts-head-hosted-full.md) | 2026-11-18 | 發行改認 HEAD 的 hosted-full，不再重跑本機 Full *(partially superseded by `D-20261223-1`: Q1 的「查不到才退回跑本機 Full」與 Q3 前半的「沒跑完就退回本機 Full、不等」已取代)* | accepted |
 | [D-20261118-2](decisions/D-20261118-2-reply-quotes-fetched-original-html.md) | 2026-11-18 | 回信引用改用即時取回的原信 HTML（允許清單清洗），信庫仍不存 HTML | accepted |
 | [D-20261223-1](decisions/D-20261223-1-release-stops-without-green-hosted-full.md) | 2026-12-23 | 沒有綠的 hosted-full 就停止發行，全套測試不在本機跑 | accepted |
+| [D-20261224-1](decisions/D-20261224-1-retire-docker-mbsync-sync-path.md) | 2026-12-24 | Docker / mbsync 同步路徑退役，IMAP 同步只剩 bes sync-imap（暫定，待 Sean 確認） | accepted |
 <!-- END GENERATED ADR-INDEX -->

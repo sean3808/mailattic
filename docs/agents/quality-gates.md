@@ -267,7 +267,7 @@ declarations in `pyproject.toml`?
 and the package. A declaration-side finding names `pyproject.toml` and the
 package — a declaration nothing imports has no import site to point at.
 
-**Scope is `src/` on purpose.** `scripts/`, `docker/` and `skills/` import the
+**Scope is `src/` on purpose.** `scripts/` and `skills/` import the
 first-party package, and without configured first-party roots a wider scan
 buries the real findings under false `DEP001 mailattic` noise.
 Widening the scope means configuring those roots first, not just dropping the

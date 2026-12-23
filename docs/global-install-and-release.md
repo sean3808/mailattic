@@ -69,7 +69,7 @@ Start-ScheduledTask   -TaskPath '\MyTasks\' -TaskName 'mailattic mbsync daily'  
 
 **排程寫哪個信庫**：安裝時不帶 `-DbPath`（預設），工作只執行 `bes.exe sync-imap`，每次執行才依[路徑解析](#路徑解析)的順序取得 DB，改 config 的 `database` 下次執行就生效；`MAILATTIC_DB` 有設時以它為準，改 config 不會換掉目標。帶 `-DbPath <path>` 則把該路徑以 `--database` 寫進工作，優先於 env var 與 config。**已安裝、寫死了路徑的工作不會自己改**：要套用新預設，以系統管理員身分重跑一次安裝器。
 
-不走 container 內 cron 的理由：WSL2 distro idle shutdown 會 SIGTERM 所有 long-running container（出處是 Spectra 時期 `add-mbsync-imap-sync` change 的 design Decision 5，不隨本 repo 帶出）。日常 sync 已不需 Docker（[D-20260602-1](decisions/D-20260602-1-native-windows-daily-sync.md)），Docker/mbsync 路徑僅保留給 PST backfill。
+排程不得 spawn container 或 WSL shell（[D-20260602-1](decisions/D-20260602-1-native-windows-daily-sync.md)）；repo 內原本保留的 Docker / mbsync 同步路徑已刪除（[D-20261224-1](decisions/D-20261224-1-retire-docker-mbsync-sync-path.md)）。工作名稱與 log 檔名裡的 `mbsync` 是沿用的舊名，指的就是現行的 native 同步。
 
 ## 發行流程
 
@@ -102,5 +102,5 @@ guard（`scripts/guard-release-tag.py`，掛 pre-push）是**唯讀 fail-closed 
 
 ## 暫存 maildir 與憑證檔
 
-- **`.mailattic-work/maildir/` 是 7 天暫存跳板**：sync 後 prune mtime > 7 天且已 durable 進 DB 的 `.eml`（失敗的保留）；DR 靠 PST + DB 備份。手動 mbsync / PST backfill 用隔離的 work maildir（顯式 `--maildir-root`）（[D-20260703-1](decisions/D-20260703-1-maildir-is-7day-scratch.md)）。
+- **`.mailattic-work/maildir/` 是 7 天暫存跳板**：sync 後 prune mtime > 7 天且已 durable 進 DB 的 `.eml`（失敗的保留）；DR 靠 PST + DB 備份。手動 backfill 用隔離的 work maildir（顯式 `--maildir-root`）（[D-20260703-1](decisions/D-20260703-1-maildir-is-7day-scratch.md)）。
 - **憑證檔**：outbound 三命令（`draft-reply` / `send-draft` / `send-batch`）的寄件設定檔比照 DB 路徑解析：`--env-file` > `MAILATTIC_SMTP_ENV_FILE` > config 的 `smtp_env_file`；寄件帳號靠呈審時的 `From:` 被看見（[D-20260915-1](decisions/D-20260915-1-smtp-settings-file-resolved-by-bes-with-from-shown-at-review.md)）。`MAIL_SERVER_ENV_PATH` 只在 WSL 內手動跑 `bes scrape-archive` 時需要（排程已停用）。

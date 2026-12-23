@@ -1140,8 +1140,8 @@ def _print_sync_summary(outcome: Mapping[str, object]) -> int:
 
 def _handle_sync_imap(args: argparse.Namespace) -> int:
     # --pre-task: enforce 15-minute minimum interval before running a live sync.
-    # The scheduled daily sync path is a separate process (Windows Task Scheduler
-    # → docker compose run) and never sets --pre-task, so it is completely
+    # The scheduled daily sync is a separate process (Windows Task Scheduler
+    # → bes sync-imap) and never sets --pre-task, so it is completely
     # unaffected by this gate.
     if getattr(args, "json", False) and not getattr(args, "pre_task", False):
         print("sync-imap: --json is only supported with --pre-task", file=sys.stderr)

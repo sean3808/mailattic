@@ -100,7 +100,7 @@ pythonPlatform = "Windows"
 typeCheckingMode = "basic"
 
 # Dependency-contract gate. Canonical invocation: uv run --locked --exact deptry src
-# Scope stays at src/ deliberately: scripts/, docker/ and skills/ import the first-party
+# Scope stays at src/ deliberately: scripts/ and skills/ import the first-party
 # package, and without configured first-party roots that produces a wall of false
 # DEP001 findings. Widening the scope requires configuring those roots first.
 [tool.deptry]
