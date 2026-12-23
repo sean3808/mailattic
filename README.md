@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/sean3808/mailattic)](https://github.com/sean3808/mailattic/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/sean3808/mailattic)](LICENSE)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6)
-![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB)
+![Python 3.13.4+](https://img.shields.io/badge/python-3.13.4%2B-3776AB)
 
 [繁體中文](README.zh-TW.md)
 
@@ -24,7 +24,7 @@ uv run bes search --database .\mailattic.db --keyword '"PEN-100" AND quote' --se
 uv run bes thread 1 --database .\mailattic.db --format json
 ```
 
-You need Windows 11, Python 3.13, and [`uv`](https://docs.astral.sh/uv/). The import above reads a maildir and does not use Outlook. For PST import, read [Requirements](#requirements) first.
+You need Windows 11, Python 3.13.4 or a later 3.13 release, and [`uv`](https://docs.astral.sh/uv/). The import above reads a maildir and does not use Outlook. For PST import, read [Requirements](#requirements) first.
 
 ### Use `bes` from any directory
 
@@ -88,7 +88,7 @@ PST import reads through a running Outlook profile, and the test launcher is Pow
 
 ## Requirements
 
-- Windows 11, Python 3.13, [`uv`](https://docs.astral.sh/uv/)
+- Windows 11, Python 3.13.4 or a later 3.13 release, [`uv`](https://docs.astral.sh/uv/)
 - SQLite with FTS5
 - PST import only: a running Outlook with the target PST already mounted. The importer reads the store and never mounts, unmounts, or changes it. Run the smallest PST first; the run summary and the stop rules are in [`docs/cli-reference.md`](docs/cli-reference.md).
 
