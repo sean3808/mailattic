@@ -139,7 +139,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_sent_at
 
 -- Lookups by where a mail was found. Without it, attachment backfill scans the
 -- whole table for each already-stored mail walked again, and the self-heal sweep
--- does so on every sync.
+-- for each open message-stage failure.
 CREATE INDEX IF NOT EXISTS idx_messages_source_locator
     ON messages(pst_source, logical_locator);
 
