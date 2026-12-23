@@ -276,3 +276,58 @@ def test_multi_candidate_target_skips_bridge(tmp_path: Path) -> None:
         conn.close()
 
     assert candidates == []
+
+
+PACKED_SELF = f"Operator <{SELF.upper()}>"
+
+
+def test_orphan_sent_under_a_packed_own_address_bridges(tmp_path: Path) -> None:
+    db_path = initialize_database(tmp_path / "packed.db")
+    conn = _connect(db_path)
+    try:
+        _seed_target_thread(conn)
+        orphan_id = _insert_message(
+            conn,
+            subject="Re: Project Alpha",
+            sender_email=PACKED_SELF,
+            recipients=("customer@example.com",),
+            sent_at="2026-01-01T12:00:00",
+            dedup_key="orphan-packed",
+        )
+
+        candidates = infer_bridge_candidates(conn)
+    finally:
+        conn.close()
+
+    assert [candidate.orphan_id for candidate in candidates] == [orphan_id]
+    assert candidates[0].external_participants == ("customer@example.com",)
+
+
+def test_packed_own_address_is_not_a_shared_external_participant(
+    tmp_path: Path,
+) -> None:
+    """Two threads with different customers share nobody but the operator."""
+    db_path = initialize_database(tmp_path / "packed-shared.db")
+    conn = _connect(db_path)
+    try:
+        anchor_id = _seed_target_thread(conn)
+        for recipient, linked, dedup_key in (
+            ("customer@example.com", "<anchor-customer@example.com>", "linked-packed"),
+            ("other@example.com", None, "orphan-other-customer"),
+        ):
+            _insert_message(
+                conn,
+                subject="Re: Project Alpha",
+                sender_email=PACKED_SELF,
+                recipients=(recipient,),
+                sent_at="2026-01-01T12:00:00",
+                in_reply_to=linked,
+                thread_key=anchor_id if linked else None,
+                dedup_key=dedup_key,
+            )
+
+        candidates = infer_bridge_candidates(conn)
+    finally:
+        conn.close()
+
+    assert candidates == []

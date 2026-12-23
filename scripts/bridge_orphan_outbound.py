@@ -30,7 +30,10 @@ if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
 from mailattic.config import ConfigError  # noqa: E402
-from mailattic.identity import resolve_self_addresses  # noqa: E402
+from mailattic.identity import (  # noqa: E402
+    extract_address,
+    resolve_self_addresses,
+)
 from mailattic.query import _tokenize_references  # noqa: E402
 from mailattic.storage import (  # noqa: E402
     ENV_VAR_DB,
@@ -77,7 +80,7 @@ def normalize_base_subject(subject: str | None) -> str:
 
 
 def _is_self(email: str | None, self_addresses: frozenset[str]) -> bool:
-    return (email or "").strip().lower() in self_addresses
+    return extract_address(email or "") in self_addresses
 
 
 def _has_header_linkage(row: sqlite3.Row) -> bool:
@@ -104,9 +107,10 @@ def _message_participants(
     message_id: int,
     sender_email: str | None,
 ) -> set[str]:
-    participants = {
-        email.strip().lower() for email in [sender_email] if email and email.strip()
-    }
+    # Bare address, like _is_self: a packed ``Name<own address>`` left whole
+    # would count as an outside participant and join unrelated threads.
+    sender = extract_address(sender_email or "")
+    participants = {sender} if sender else set()
     rows = con.execute(
         "SELECT email FROM message_recipients WHERE message_id = ?",
         [message_id],

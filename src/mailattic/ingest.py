@@ -360,6 +360,11 @@ def _persist_extraction_results(
         try:
             persist_result = persist_message(connection, normalized_message)
         except Exception as exc:
+            if not connection.in_transaction:
+                # On a full disk, for one, SQLite has already rolled everything
+                # back, earlier uncommitted mails included. Stop with the original
+                # error: the savepoint is gone, and naming it would hide the error.
+                raise
             connection.execute("ROLLBACK TO SAVEPOINT persist_message")
             connection.execute("RELEASE SAVEPOINT persist_message")
             record_ingest_failure(
@@ -413,6 +418,8 @@ def _record_inline_images(
         try:
             persist_inline_images(connection, stored_message_id, record)
         except Exception as exc:
+            if not connection.in_transaction:
+                raise  # SQLite rolled the mail itself back too: nothing to keep
             connection.execute("ROLLBACK TO SAVEPOINT inline_images")
             error_type = type(exc).__name__
         connection.execute("RELEASE SAVEPOINT inline_images")

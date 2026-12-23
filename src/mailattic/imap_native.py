@@ -310,6 +310,37 @@ class _MessageIngestFailedError(_PartialFolderSyncError):
         )
 
 
+# Response codes that say why a server refused (RFC 3501, RFC 5530).
+_IMAP_RESPONSE_CODE_RE = re.compile(
+    r"\[(ALERT|AUTHENTICATIONFAILED|AUTHORIZATIONFAILED|CLIENTBUG|CONTACTADMIN"
+    r"|EXPIRED|INUSE|LIMIT|NONEXISTENT|NOPERM|OVERQUOTA|PRIVACYREQUIRED|SERVERBUG"
+    r"|TRYCREATE|UNAVAILABLE)\]"
+)
+
+
+def imap_reply_code(reply: object) -> str:
+    """The known response code in a server's *reply*, the only part safe to show.
+
+    A server may repeat any part of the command in its reply, the login or the
+    mail included, in any encoding.
+    """
+    code = _IMAP_RESPONSE_CODE_RE.search(str(reply))
+    return code.group(0) if code else "the server gave no recognised reason code"
+
+
+def describe_imap_refusal(exc: Exception) -> str:
+    """Class and response code of an error whose text holds a server's reply."""
+    return f"{type(exc).__qualname__}: {imap_reply_code(exc)}"
+
+
+def describe_unusable_setting(exc: ValueError) -> str:
+    """Why connecting failed on a setting: the class only.
+
+    The text quotes the settings value (or password character) it rejected.
+    """
+    return f"an IMAP setting has an unusable value ({type(exc).__name__})"
+
+
 class NativeImapClient:
     """Thin IMAP4 wrapper for Windows-native sync.
 
@@ -364,7 +395,7 @@ class NativeImapClient:
         """
         typ, data = self._conn.list()
         if typ != "OK":
-            raise RuntimeError("Unable to list IMAP folders")
+            raise RuntimeError(f"Unable to list IMAP folders: {imap_reply_code(data)}")
         # Listing entries skipped by the latest call; read right after it.
         self.skipped_listings.clear()
         result: list[ImapFolder] = []
@@ -441,9 +472,11 @@ class NativeImapClient:
         ``folder_name`` must be the wire name (design Decision 1).
         """
         quoted = _imap_quote(folder_name)
-        typ, _ = self._conn.select(quoted, readonly=True)
+        typ, data = self._conn.select(quoted, readonly=True)
         if typ != "OK":
-            raise RuntimeError(f"Cannot SELECT folder {folder_name!r}")
+            raise RuntimeError(
+                f"Cannot SELECT folder {folder_name!r}: {imap_reply_code(data)}"
+            )
 
     def search_uids_after(self, watermark: int | None) -> list[int]:
         """Return UIDs to fetch: all if watermark is None, else > watermark."""
@@ -491,14 +524,17 @@ class NativeImapClient:
         """Append *rfc822* to *folder_wire_name* with the ``\\Seen`` flag set.
 
         ``folder_wire_name`` must be the wire name (design Decision 1).
-        Raises ``RuntimeError`` on a non-OK server response; does not swallow
+        Raises ``RuntimeError`` on a non-OK server response, naming only its
+        response code because the reply may repeat the mail; does not swallow
         failures itself -- best-effort handling is the caller's job (design
         Decision 3, add-mutf7-folder-codec).
         """
         quoted = _imap_quote(folder_wire_name)
         typ, data = self._conn.append(quoted, "(\\Seen)", None, rfc822)
         if typ != "OK":
-            raise RuntimeError(f"APPEND failed for {folder_wire_name!r}: {data!r}")
+            raise RuntimeError(
+                f"APPEND failed for {folder_wire_name!r}: {imap_reply_code(data)}"
+            )
 
     def close(self) -> None:
         import contextlib
@@ -554,7 +590,12 @@ _UNPARSEABLE_LISTING_PREFIX_CAP = 80
 
 
 def _unparseable_listing_reason(text: str) -> str:
-    """Skip reason for a LIST line the parser rejected (raw line capped)."""
+    """Skip reason for a LIST line the parser rejected (raw line capped).
+
+    Every skip reason is ``<fixed text>: <server text>``. Reply drafts show only
+    what comes before the first colon (``original_export._RedactedErrorClient``),
+    so no server text may stand there.
+    """
     line = text.strip()
     shown = line[:_UNPARSEABLE_LISTING_PREFIX_CAP]
     suffix = "..." if len(line) > _UNPARSEABLE_LISTING_PREFIX_CAP else ""
@@ -578,6 +619,7 @@ def _list_text_from_literal(raw: tuple) -> str:
     try:
         name = bytes(raw[1]).decode("ascii")
     except UnicodeDecodeError as exc:
+        # Same format as _unparseable_listing_reason: server text after the colon.
         raise _UndecodableFolderNameError(
             f"LIST returned a folder name that is not ASCII (mUTF-7 is ASCII): "
             f"{raw[1]!r}"

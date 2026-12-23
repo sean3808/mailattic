@@ -14,8 +14,15 @@ from pathlib import Path
 
 import pytest
 
-from mailattic.models import IngestFailure, NormalizedAttachment, NormalizedMessage
+from mailattic.ingest import import_maildir_message
+from mailattic.models import (
+    IngestFailure,
+    MaildirSource,
+    NormalizedAttachment,
+    NormalizedMessage,
+)
 from mailattic.storage import (
+    connect_database,
     initialize_database,
     persist_message,
     record_ingest_failure,
@@ -218,3 +225,42 @@ def test_the_error_survives_when_sqlite_already_dropped_the_transaction(
 
     with pytest.raises(RuntimeError, match="injected failure"):
         persist_message(connection, make_message("<a@example.com>"))
+
+
+@pytest.mark.parametrize("table", ["message_recipients", "inline_image_messages"])
+def test_import_reports_the_error_that_ended_the_transaction(
+    tmp_path: Path, table: str
+) -> None:
+    """The savepoint is gone by then; undoing it must not replace the error (#249)."""
+    folder = tmp_path / "INBOX"
+    (folder / "new").mkdir(parents=True)
+    mail = folder / "new" / "uid-1.eml"
+    mail.write_bytes(
+        b"Message-ID: <a@example.com>\r\nFrom: sender@example.com\r\n"
+        b"To: buyer@example.com\r\nSubject: Placeholder\r\n"
+        b"Content-Type: text/html; charset=utf-8\r\n\r\n<p>Hello</p>\r\n"
+    )
+    source = MaildirSource(
+        path=folder,
+        account_email="operator@example.com",
+        account_name="account",
+        folder_name="INBOX",
+        requested_from=tmp_path,
+    )
+    connection = connect_database(initialize_database(tmp_path / "mail.db"))
+    try:
+        # RAISE(ROLLBACK) ends the whole transaction, as a full disk can.
+        connection.execute(
+            f"CREATE TRIGGER disk_full BEFORE INSERT ON {table}"
+            " BEGIN SELECT RAISE(ROLLBACK, 'database or disk is full'); END"
+        )
+        connection.commit()
+
+        with pytest.raises(sqlite3.Error, match="disk is full"):
+            import_maildir_message(
+                connection=connection, source=source, message_path=mail
+            )
+
+        assert connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
+    finally:
+        connection.close()
