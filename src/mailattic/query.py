@@ -1974,10 +1974,12 @@ def _sync_state_row(connection: sqlite3.Connection) -> dict[str, object] | None:
 class SyncFreshness:
     """How fresh a database is, as far as its own record can prove.
 
-    ``last_attempt_at`` is the end of the last finished run, failed ones
-    included. ``failed`` also covers a run that never recorded its end (stage
-    ``unfinished``) and a record that makes no sense (``state_unreadable``);
-    ``exit_code`` is None for those two.
+    ``last_attempt_at`` is the end of the failure in ``failure_stage`` when a
+    recorded failure is the latest known result, and ``last_success_at``
+    otherwise -- also for the two states below, whose own time is not known.
+    ``failed`` covers those too: a run that never recorded its end (stage
+    ``unfinished``) and a database or record that cannot be read
+    (``state_unreadable``). ``exit_code`` is None for both.
     """
 
     last_success_at: datetime | None = None
@@ -1995,6 +1997,19 @@ def _stored_instant(value: object) -> datetime:
     return instant if instant.tzinfo is not None else instant.replace(tzinfo=UTC)
 
 
+def _unreadable_freshness(
+    exc: Exception, success: datetime | None = None
+) -> SyncFreshness:
+    return SyncFreshness(
+        last_success_at=success,
+        last_attempt_at=success,
+        failed=True,
+        exit_code=None,
+        failure_stage="state_unreadable",
+        failure_message=f"sync state could not be read: {type(exc).__name__}: {exc}",
+    )
+
+
 def read_sync_freshness(database_path: str | Path) -> SyncFreshness:
     """Answer "how fresh is this database" from the database alone (#241).
 
@@ -2003,17 +2018,19 @@ def read_sync_freshness(database_path: str | Path) -> SyncFreshness:
     the database look older. Its failures count, with no reason: the one stored
     in ``last_failure`` belongs to another run unless the end times agree.
 
-    A missing database has no success on record. One that exists but cannot be
-    read raises ``sqlite3.Error``.
+    A missing database has no success on record; one that exists but cannot be
+    read is ``state_unreadable``, with no time.
     """
     try:
         connection = connect_database(database_path, create=False, read_only=True)
+        try:
+            row = _sync_state_row(connection)
+        finally:
+            connection.close()
     except FileNotFoundError:
         return SyncFreshness()
-    try:
-        row = _sync_state_row(connection)
-    finally:
-        connection.close()
+    except (OSError, sqlite3.Error) as exc:
+        return _unreadable_freshness(exc)
     if row is None:
         return SyncFreshness()
 
@@ -2048,15 +2065,7 @@ def read_sync_freshness(database_path: str | Path) -> SyncFreshness:
                 "completion (status: running)",
             )
     except (ValueError, KeyError, TypeError) as exc:
-        return SyncFreshness(
-            last_success_at=success,
-            last_attempt_at=success,
-            failed=True,
-            exit_code=None,
-            failure_stage="state_unreadable",
-            failure_message="sync state could not be read: "
-            f"{type(exc).__name__}: {exc}",
-        )
+        return _unreadable_freshness(exc, success)
     return SyncFreshness(last_success_at=success, last_attempt_at=success)
 
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 import ssl
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -48,6 +47,8 @@ def _build_legacy_ssl_context() -> ssl.SSLContext:
 
 # Minimum seconds between pre-task sync runs (15 minutes)
 PRE_TASK_MIN_INTERVAL_SECONDS = 15 * 60
+# A recorded time further ahead of the clock than this is not a recent one.
+CLOCK_SKEW_SECONDS = 5
 
 
 @dataclass(frozen=True, slots=True)
@@ -243,19 +244,14 @@ def sync_failure_wording(stage: str | None) -> str:
 
 def archive_freshness_line(database_path: str | Path) -> str:
     """Describe the last successful sync and any later uncertain state."""
-    try:
-        freshness = read_sync_freshness(database_path)
-    except (OSError, sqlite3.Error):
-        return (
-            "last successful sync: unknown; "
-            f"{sync_failure_wording('state_unreadable')}; archive may be incomplete"
-        )
+    freshness = read_sync_freshness(database_path)
     success = freshness.last_success_at
-    time = (
-        success.astimezone(TAIPEI).strftime("%Y-%m-%d %H:%M:%S %Z")
-        if success
-        else "never recorded"
-    )
+    if success is not None:
+        time = success.astimezone(TAIPEI).strftime("%Y-%m-%d %H:%M:%S %Z")
+    elif freshness.failure_stage == "state_unreadable":
+        time = "unknown"
+    else:
+        time = "never recorded"
     line = f"last successful sync: {time}"
     if freshness.failed:
         wording = sync_failure_wording(freshness.failure_stage)
@@ -263,6 +259,18 @@ def archive_freshness_line(database_path: str | Path) -> str:
     elif success is None:
         line += "; no successful sync recorded; archive may be incomplete"
     return line
+
+
+def _last_sync_fields(freshness: SyncFreshness) -> dict[str, object]:
+    # Fixed shape: every key always present, null when not applicable
+    # (same convention as mail_sync_status), so callers never branch
+    # on key presence.
+    return {
+        "last_sync_failed": freshness.failed,
+        "last_sync_exit_code": freshness.exit_code,
+        "last_sync_failure_stage": freshness.failure_stage,
+        "last_sync_failure_message": freshness.failure_message,
+    }
 
 
 def pre_task_sync_imap(
@@ -282,9 +290,8 @@ def pre_task_sync_imap(
     less than *min_interval_seconds* ago, skip the sync and return a skipped
     status dict.  Otherwise, run the normal sync and return the result.  While
     another sync runs, the result is ``skipped`` with stage ``in_progress``,
-    however recent the last one is.  A database that exists but cannot be read
-    is ``skipped`` with stage ``state_unreadable`` and no time: a sync could not
-    record anything in it either.
+    however recent the last one is.  A database that cannot be read gives no
+    time, and neither does a time in the future, so both run the sync.
 
     *now* is injectable so tests do not depend on the wall clock.
 
@@ -294,25 +301,15 @@ def pre_task_sync_imap(
     When ``status == "skipped"`` and the last sync failed (non-zero exit),
     ``last_sync_failed=True`` and ``last_sync_exit_code`` are also included.
     When ``status == "synced"``, all :class:`SyncExecutionResult` fields are
-    also included.
+    also included; when the record could not be read before that sync, so are the
+    ``last_sync_*`` failure keys, as they stand after it.
     """
     database_path = resolve_database_default(database_path)
     # Up front: a missing setting must not surface only on the calls that sync.
     log_dir = path_or(log_dir, "log_dir")
     effective_now = now if now is not None else datetime.now(tz=UTC)
 
-    unreadable = False
-    try:
-        freshness = read_sync_freshness(database_path)
-    except sqlite3.Error as exc:
-        unreadable = True
-        freshness = SyncFreshness(
-            failed=True,
-            exit_code=None,
-            failure_stage="state_unreadable",
-            failure_message="sync state could not be read: "
-            f"{type(exc).__name__}: {exc}",
-        )
+    freshness = read_sync_freshness(database_path)
     last_sync_at = freshness.last_attempt_at
     elapsed = (
         (effective_now - last_sync_at).total_seconds()
@@ -320,22 +317,16 @@ def pre_task_sync_imap(
         else None
     )
 
-    if unreadable or (elapsed is not None and elapsed < min_interval_seconds):
+    if elapsed is not None and -CLOCK_SKEW_SECONDS <= elapsed < min_interval_seconds:
         try:
             _check_no_running_sync(database_path, env_file, maildir_root)
         except SyncInProgressError as exc:
             return _in_progress_result(exc, last_sync_at, effective_now)
-        # Fixed shape: every key always present, null when not applicable
-        # (same convention as mail_sync_status), so callers never branch
-        # on key presence.
         return {
             "status": "skipped",
             "last_sync_at": last_sync_at.isoformat() if last_sync_at else None,
             "elapsed_seconds": elapsed,
-            "last_sync_failed": freshness.failed,
-            "last_sync_exit_code": freshness.exit_code,
-            "last_sync_failure_stage": freshness.failure_stage,
-            "last_sync_failure_message": freshness.failure_message,
+            **_last_sync_fields(freshness),
         }
 
     try:
@@ -349,8 +340,23 @@ def pre_task_sync_imap(
         )
     except SyncInProgressError as exc:
         return _in_progress_result(exc, last_sync_at, effective_now)
-    return {
+    outcome = {
         "status": "synced",
         "last_sync_at": last_sync_at.isoformat() if last_sync_at else None,
         **result.to_dict(),
     }
+    if freshness.failure_stage == "state_unreadable":
+        # A clean exit does not prove the record is readable again; a failed one
+        # may not have reached the database at all, so its own result counts.
+        after = (
+            read_sync_freshness(database_path)
+            if result.exit_code == 0
+            else SyncFreshness(
+                failed=True,
+                exit_code=result.exit_code,
+                failure_stage=result.failure_stage,
+                failure_message=result.failure_message,
+            )
+        )
+        outcome.update(_last_sync_fields(after))
+    return outcome
