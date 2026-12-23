@@ -10,7 +10,7 @@ flags are part of the gate, not decoration.
 ## Where the full suite runs
 
 - **A few targeted tests** may run on this computer (`-Route Targeted`).
-- **The full suite goes to CI first**: push and let `hosted-full` run. Do not run it on this computer without a special reason.
+- **The full suite goes to CI first**: open a ready PR (or mark the draft ready), or run `gh workflow run ci.yml --ref <branch>` after pushing; pushing a feature branch alone does not run `hosted-full`. Do not run the full suite on this computer without a special reason.
 - **When CI is full, use the Test Runner**: commit first, then run this in the worktree:
 
 ```powershell
@@ -172,8 +172,8 @@ contract — it would invalidate the numbers.
 ## Choosing a route
 
 An agent uses targeted for current-task regression, quick for ordinary
-implementation feedback, full for medium/high closeout (run by CI or the
-Test Runner, not on this computer), full-sequential
+implementation feedback, full for medium/high closeout (from CI's
+`hosted-full`, not this computer), full-sequential
 for fallback and equivalence proof, and full-coverage only through
 `scripts\report-diff-coverage.ps1` (or the `measure-test-metrics` CI job). `quick` is not release evidence, and no
 route reproduces a raw canonical pytest command by hand outside the

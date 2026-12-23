@@ -3,9 +3,13 @@ id: D-20261113-1
 date: 2026-11-13
 status: accepted
 title: GitHub hosted Windows Full 作為合併證據
+superseded_by: D-20261223-1
+supersede_note: 「本機 Full 仍是開發檢查及備援」與發行退回本機 Full 已取代
 ---
 
 > **2026-11-18 更新**：本文中「release 證據不變」一句已由 [D-20261118-1](D-20261118-1-release-accepts-head-hosted-full.md) 取代（發行改認 `HEAD` 的 `hosted-full`，僅在未完成或查無紀錄時退回本機 `-Route Full`）。
+>
+> **2026-12-23 更新**：依 [D-20261223-1](D-20261223-1-release-stops-without-green-hosted-full.md)，發行不再退回本機 Full，本機 Full 也不再是備援。
 
 ## Context
 
