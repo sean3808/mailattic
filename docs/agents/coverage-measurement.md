@@ -73,13 +73,14 @@ Every uncovered changed line or partial branch gets exactly one of:
 
 - a test was added;
 - a reviewed, reasonable exclusion — recorded with its rationale in the
-  evidence ledger, never suppressed in configuration; or
+  change's PR, never suppressed in configuration; or
 - an explicit follow-up risk with a named owner.
 
 Do not write low-value tests purely to cover defensive or unreachable
-branches. Results are appended to
-[`docs/agents/coverage-evidence.md`](coverage-evidence.md); no threshold
-decision happens until that ledger holds three qualifying rows.
+branches. Report the results in the change's PR. Coverage is report-only and has
+no threshold; the earlier ledger,
+[`docs/agents/coverage-evidence.md`](coverage-evidence.md), is retired and kept
+as history.
 
 ## Test duration and coverage measurement
 
