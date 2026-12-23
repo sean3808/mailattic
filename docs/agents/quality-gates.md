@@ -7,9 +7,23 @@ code plus output you have to read.
 This document is the canonical list. Run the command exactly as written — the
 flags are part of the gate, not decoration.
 
+## Where the full suite runs
+
+- **A few targeted tests** may run on this computer (`-Route Targeted`).
+- **The full suite goes to CI first**: push and let `hosted-full` run. Do not run it on this computer without a special reason.
+- **When CI is full, use the Test Runner**: commit first, then run this in the worktree:
+
+```powershell
+test-executor -Lane 214-windows -NoWait
+```
+
+  On exit 75 (the lane is busy, unreachable or disabled) try `215-windows`, `91-windows` and `211-windows` in turn (`211-windows` takes work off-hours only). Always name `-Lane`: without it `accept_green_lanes` filters out every Windows lane. Do not use `-Snapshot`: it tests the working tree, not the commit.
+
+A Test Runner green only gives an early result: `/closeout`, merge and release still accept only `hosted-full`.
+
 ## Reusing a hosted Full at closeout
 
-Before `/closeout`, run `uv run python scripts/record_ci_green_tree.py` to record a matching successful GitHub-hosted Full run. The script only reads existing CI results; it neither waits for nor triggers CI, so run it after the branch is pushed and its `hosted-full` job has finished. If no record matches, closeout runs local Full as usual. A reused green tree does not run the gitignored local-only tests `tests/test_recipient_rebuild_audit.py` and `tests/test_recipient_rebuild_apply.py`; run them with `-Route Targeted` when a change touches recipient rebuild.
+Before `/closeout`, run `uv run python scripts/record_ci_green_tree.py` to record a matching successful GitHub-hosted Full run. The script only reads existing CI results; it neither waits for nor triggers CI, so run it after the branch is pushed and its `hosted-full` job has finished. If no record matches, closeout does not run the full suite on this computer: it calls `test-executor` without `-Lane`, which `accept_green_lanes` leaves with no Windows lane, so the full-suite cell cannot pass that way. Wait for a green `hosted-full`, record it with the command above, and rerun closeout. A reused green tree does not run the gitignored local-only tests `tests/test_recipient_rebuild_audit.py` and `tests/test_recipient_rebuild_apply.py`; run them with `-Route Targeted` when a change touches recipient rebuild.
 
 ## Commit-time preconditions
 
@@ -95,8 +109,9 @@ a change to `scripts/report-diff-coverage.ps1` runs
 
 ### full
 
-Run for medium/high closeout, and for release when no green `hosted-full`
-exists for `HEAD`. It is authoritative and keeps all marked nodes:
+The full suite, run by `hosted-full` and by the Test Runner (see
+[Where the full suite runs](#where-the-full-suite-runs)). It is authoritative
+and keeps all marked nodes:
 
 ```powershell
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Full
@@ -157,12 +172,13 @@ contract — it would invalidate the numbers.
 ## Choosing a route
 
 An agent uses targeted for current-task regression, quick for ordinary
-implementation feedback, full for medium/high closeout, full-sequential
+implementation feedback, full for medium/high closeout (run by CI or the
+Test Runner, not on this computer), full-sequential
 for fallback and equivalence proof, and full-coverage only through
 `scripts\report-diff-coverage.ps1` (or the `measure-test-metrics` CI job). `quick` is not release evidence, and no
 route reproduces a raw canonical pytest command by hand outside the
-launcher. Release accepts a green `hosted-full` for `HEAD` and otherwise invokes
-the same launcher with `-Route Full`; there is no hidden sixth pytest variant. A new worker count requires a new immutable
+launcher. Release accepts a green `hosted-full` for `HEAD` and otherwise stops;
+there is no hidden sixth pytest variant. A new worker count requires a new immutable
 benchmark and decision.
 
 Every route creates the seven managed leaves below one ignored
@@ -506,9 +522,9 @@ Asia/Taipei) and manual dispatch, and calls the canonical launcher with
 `-Route Full`. A scheduled run executes `hosted-full` and the measurement job
 `measure-test-metrics` (see [Test duration and coverage measurement](coverage-measurement.md#test-duration-and-coverage-measurement)); a
 manual dispatch runs all four jobs for the selected ref. To check a draft before marking it
-ready, manually dispatch its head ref. Local Full remains a development check
-and fallback. `scripts/release.ps1` accepts a green `hosted-full` for `HEAD` and
-runs local Full only when it finds none; a failed `hosted-full` stops the release.
+ready, manually dispatch its head ref. `scripts/release.ps1` accepts a green
+`hosted-full` for `HEAD` and stops in every other case (queued, in progress, not
+found, lookup error or failed); it never runs the full suite on this computer.
 
 The two green signals have different meanings:
 
@@ -537,7 +553,7 @@ The `hosted-full` status check is required on main for merge (#70). A self-hoste
 
 ## Work returned from a non-Windows environment
 
-**Work returned from a non-Windows environment (Linux cloud agent / WSL / container) is always a draft**: the canonical launcher and `pyright` commands run only on Windows; elsewhere only `ruff check` / `ruff format --check` / `deptry src` / `pip-audit` run. Open a **draft PR**; it becomes ready for review only after the hosted Windows Full passes (manually dispatch it for the draft's head). The `hosted-full` run on the PR is merge evidence; local Windows `-Route Full` remains a development check and fallback. A raw pytest pass outside the launcher is not evidence (host-difference bugs do not reproduce on Linux). Before dispatching, ask: does what this ticket must verify touch pwsh / the launcher / the registry / `.tools/`? If so, dispatch to a Windows environment.
+**Work returned from a non-Windows environment (Linux cloud agent / WSL / container) is always a draft**: the canonical launcher and `pyright` commands run only on Windows; elsewhere only `ruff check` / `ruff format --check` / `deptry src` / `pip-audit` run. Open a **draft PR**; it becomes ready for review only after the hosted Windows Full passes (manually dispatch it for the draft's head). The `hosted-full` run on the PR is merge evidence. A raw pytest pass outside the launcher is not evidence (host-difference bugs do not reproduce on Linux). Before dispatching, ask: does what this ticket must verify touch pwsh / the launcher / the registry / `.tools/`? If so, dispatch to a Windows environment.
 
 ## Artefacts a contract places outside the working tree
 

@@ -317,32 +317,30 @@ def test_quality_gate_document_publishes_four_routes() -> None:
     assert RAW_PYTEST_COMMAND not in document
 
 
-def test_release_script_invokes_the_documented_full_route() -> None:
+def test_release_script_never_invokes_the_full_route() -> None:
     script = RELEASE_SCRIPT.read_text(encoding="utf-8")
     assert "scripts\\invoke-pytest.ps1" in script
-    assert "-Route Full" in script
-    assert "full pytest gate" in script.lower()
+    assert "-Route Full" not in script
+    assert "'Full'" not in script
     release_tests_body = script[script.index("function Invoke-ReleaseTests") :]
     assert RAW_PYTEST_COMMAND not in release_tests_body
 
 
-def test_documented_full_route_matches_release_invocation() -> None:
-    """The doc and release must invoke the exact same launcher/route form --
-    a divergence here (e.g. release quietly switching routes, or referencing
-    a different launcher path) must fail this test, not just look consistent
-    by eye.
+def test_documented_launcher_matches_release_invocation() -> None:
+    """The doc and release must go through the same launcher -- release
+    referencing a different launcher path must fail this test, not just look
+    consistent by eye. The full route stays documented (CI and the Test Runner
+    use it) although release no longer runs it.
     """
     document = QUALITY_GATES.read_text(encoding="utf-8")
     script = RELEASE_SCRIPT.read_text(encoding="utf-8")
     release_tests_body = script[script.index("function Invoke-ReleaseTests") :]
 
     launcher_reference = "scripts\\invoke-pytest.ps1"
-    full_route_flag = "-Route Full"
 
     assert launcher_reference in document
     assert launcher_reference in release_tests_body
-    assert full_route_flag in document
-    assert full_route_flag in release_tests_body
+    assert "-Route Full" in document
 
 
 def test_project_runtime_defaults_avoid_the_system_drive() -> None:
