@@ -14,6 +14,7 @@ import pytest
 
 from mailattic.imap_native import NativeImapClient, sync_native
 from mailattic.imap_state import ImapSyncState
+from mailattic.original_export import export_from_imap
 from mailattic.storage import initialize_database
 from tests.test_imap_native import _TEST_ENV, _make_eml, _MockImapConn
 
@@ -146,6 +147,63 @@ def test_refetching_a_malformed_message_id_adds_no_row(tmp_path: Path) -> None:
         "<a@[ >",
         "<test-2@example.com>",
     ]
+
+
+@pytest.mark.parametrize(
+    ("header", "column"),
+    [
+        ("Message-ID", "message_id"),
+        ("In-Reply-To", "in_reply_to"),
+        ("References", "references_header"),
+    ],
+)
+def test_non_ascii_bytes_keep_malformed_ids_distinct(
+    tmp_path: Path, header: str, column: str
+) -> None:
+    initialize_database(tmp_path / "test.db")
+    first = _malformed_eml(header, "<a@[ 中>".encode())
+    second = _malformed_eml(header, "<a@[ 文>".encode())
+    if header != "Message-ID":
+        second = second.replace(b"<malformed-case@", b"<second-case@")
+
+    _sync(tmp_path, {1: first, 2: second})
+
+    rows = _rows(tmp_path, f"SELECT {column} FROM messages ORDER BY id")
+    assert [row[column] for row in rows] == ["<a@[ 中>", "<a@[ 文>"]
+
+
+def test_export_rejects_a_candidate_with_another_non_ascii_message_id(
+    tmp_path: Path,
+) -> None:
+    initialize_database(tmp_path / "test.db")
+    _sync(tmp_path, {1: _malformed_eml("Message-ID", "<a@[ 中>".encode())})
+    (stored,) = _rows(tmp_path, "SELECT * FROM messages")
+    other = _malformed_eml("Message-ID", "<a@[ 文>".encode())
+    connection = _MockImapConn(
+        list_data=[b'(\\HasNoChildren) "/" INBOX'], fetch_map={1: other}
+    )
+
+    result = export_from_imap(
+        dict(stored),
+        tmp_path / "original.eml",
+        imap_client=NativeImapClient(_TEST_ENV, _connection=connection),
+    )
+
+    assert result.status == "not_found"
+    assert not (tmp_path / "original.eml").exists()
+
+
+def test_a_degraded_to_header_still_gets_semicolon_recovery(tmp_path: Path) -> None:
+    initialize_database(tmp_path / "test.db")
+    eml = _malformed_eml("To", b"(0):x, a@example.com; b@example.com")
+
+    _sync(tmp_path, {1: eml})
+
+    rows = _rows(
+        tmp_path,
+        "SELECT email FROM message_recipients WHERE recipient_type = 'to'",
+    )
+    assert {"a@example.com", "b@example.com"} <= {row["email"] for row in rows}
 
 
 def test_a_second_to_header_keeps_its_address(tmp_path: Path) -> None:

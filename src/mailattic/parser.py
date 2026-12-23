@@ -13,9 +13,10 @@ import tempfile
 import unicodedata
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from email import policy
 from email.errors import InvalidHeaderDefect
+from email.header import Header
 from email.parser import BytesParser, HeaderParser
 from email.utils import getaddresses, parsedate_to_datetime
 from functools import partial
@@ -252,6 +253,10 @@ _SURROGATE = re.compile("[\ud800-\udfff]")
 _NON_BYTE_SURROGATE = re.compile("[\ud800-\udc7f\udd00-\udfff]")
 
 
+# Headers whose value identifies a mail: stored and compared as text.
+_ID_HEADERS = frozenset({"message-id", "in-reply-to", "references"})
+
+
 class _FieldTolerantPolicy(policy.EmailPolicy):
     """``policy.default``, but one unparsable header no longer fails the mail (#288).
 
@@ -265,6 +270,12 @@ class _FieldTolerantPolicy(policy.EmailPolicy):
     (a ``Header`` object when it holds non-ASCII bytes), which has none of the
     ``policy.default`` header attributes. Headers that parse never reach the
     fallback.
+
+    The id headers are the exception to the ``Header`` object: ``str()`` of one
+    turns every non-ASCII byte into U+FFFD, so two different Message-IDs would
+    compare equal and the second mail be dropped as a duplicate. They come back
+    as a ``str`` that keeps distinct bytes distinct (UTF-8, ``\\xNN`` for bytes
+    that are not).
     """
 
     def header_fetch_parse(self, name: str, value: str) -> Any:
@@ -274,6 +285,9 @@ class _FieldTolerantPolicy(policy.EmailPolicy):
             # Any type, not a list: a missed one stops that folder's sync for
             # good. The try covers the single stdlib call, so no error of this
             # repo's own code is hidden.
+            if name.casefold() in _ID_HEADERS and _SURROGATE.search(value):
+                raw = value.encode("utf-8", errors="surrogateescape")
+                return raw.decode("utf-8", errors="backslashreplace")
             return policy.compat32.header_fetch_parse(name, value)
 
 
@@ -739,7 +753,8 @@ def _recover_truncated_recipients(
 
     Semicolon recovery is considered for a given instance ONLY when THAT
     SAME instance both (a) carries the address-list invalidity defect
-    (``InvalidHeaderDefect``) on the default-policy parse, and (b) its
+    (``InvalidHeaderDefect``) on the default-policy parse, or was degraded by
+    the parse policy and so has no ``defects`` to inspect (#209), and (b) its
     compat32 legacy value contains a semicolon. Instances that don't meet
     both conditions on the same instance keep their default-policy parse.
     The per-instance results are combined in header order, and the combined
@@ -759,11 +774,11 @@ def _recover_truncated_recipients(
         for index, header_value in enumerate(header_values):
             if index >= len(legacy_values):
                 break
-            instance_has_defect = any(
+            instance_is_suspect = not hasattr(header_value, "defects") or any(
                 isinstance(defect, InvalidHeaderDefect)
-                for defect in getattr(header_value, "defects", ())
+                for defect in header_value.defects
             )
-            if instance_has_defect and ";" in legacy_values[index]:
+            if instance_is_suspect and ";" in legacy_values[index]:
                 qualifies[index] = True
 
         if not any(qualifies):
@@ -957,7 +972,9 @@ def _parse_eml_file(
     )
 
 
-def _parse_single_address(raw_header: str | None) -> tuple[str | None, str | None]:
+def _parse_single_address(
+    raw_header: str | Header | None,
+) -> tuple[str | None, str | None]:
     addresses = _getaddresses([raw_header] if raw_header else [])
     if not addresses:
         return (None, None)
@@ -965,7 +982,7 @@ def _parse_single_address(raw_header: str | None) -> tuple[str | None, str | Non
     return (name or None, email_address or None)
 
 
-def _getaddresses(values: list[str]) -> list[tuple[str, str]]:
+def _getaddresses(values: Sequence[str | Header]) -> list[tuple[str, str]]:
     """``getaddresses``, giving nothing for a value it raises on (#209).
 
     It recurses into nested comments, so a header the policy degraded to its
@@ -979,7 +996,9 @@ def _getaddresses(values: list[str]) -> list[tuple[str, str]]:
         return [pair for value in values for pair in _getaddresses([value])]
 
 
-def _parse_address_list(raw_headers: list[str]) -> list[dict[str, str | None]]:
+def _parse_address_list(
+    raw_headers: Sequence[str | Header],
+) -> list[dict[str, str | None]]:
     return [
         {"name": name or None, "email": email_address or None}
         for name, email_address in _getaddresses(raw_headers)
@@ -987,7 +1006,7 @@ def _parse_address_list(raw_headers: list[str]) -> list[dict[str, str | None]]:
 
 
 def _parse_datetime_candidates(
-    raw_headers: Iterable[str | None],
+    raw_headers: Iterable[str | Header | None],
     *,
     extract_trace_timestamp: bool = False,
 ) -> object:

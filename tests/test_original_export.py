@@ -3471,6 +3471,30 @@ def test_imap_unparsable_message_id_equal_to_the_stored_one_exports(
     assert (tmp_path / "original.eml").read_bytes() == eml
 
 
+def test_imap_non_ascii_malformed_message_id_matches_its_own_mail(
+    tmp_path: Path,
+) -> None:
+    eml = "Message-ID: <a@[ 中>\r\nSubject: Lookup\r\n\r\nBody\r\n".encode()
+    message, client = _lookup_case("fetch-recorded-uid", eml=eml, message_id="<a@[ 中>")
+
+    result = export_from_imap(message, tmp_path / "original.eml", imap_client=client)
+
+    assert result.status == "exported"
+    assert (tmp_path / "original.eml").read_bytes() == eml
+
+
+def test_imap_from_that_parseaddr_raises_on_is_unreadable(tmp_path: Path) -> None:
+    # The policy degrades this From; `parseaddr` then recurses into it again.
+    eml = b"From: " + b"(" * 5000 + b")" * 5000 + b"\r\n\r\n"
+    message, client = _lookup_case("fetch-recorded-uid", eml=eml, message_id=None)
+
+    result = export_from_imap(message, tmp_path / "original.eml", imap_client=client)
+
+    assert result.status == "failed"
+    assert "could not be read" in (result.detail or "")
+    assert not list(tmp_path.iterdir())
+
+
 def test_imap_date_parsing_type_error_propagates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
