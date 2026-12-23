@@ -2,39 +2,44 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from mailattic.cli import main
-from mailattic.storage import initialize_database, record_sync_run_start
+from mailattic.storage import (
+    initialize_database,
+    record_sync_run_end,
+    record_sync_run_start,
+)
 from tests.test_query import _seed_single_message
 
 
 @pytest.fixture
-def archive(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
-    database = initialize_database(tmp_path / "mail.db")
-    logs = tmp_path / "logs"
-    logs.mkdir()
-    config = tmp_path / "config.toml"
-    config.write_text(f"log_dir = {json.dumps(str(logs))}\n", encoding="utf-8")
-    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
-    return database, logs
+def database(tmp_path: Path) -> Path:
+    return initialize_database(tmp_path / "mail.db")
 
 
-def write_log(logs: Path, *lines: str) -> None:
-    (logs / "mbsync-20261014.log").write_text("\n".join(lines), encoding="utf-8")
+def record_runs(database: Path, *runs: tuple[str, datetime]) -> None:
+    connection = sqlite3.connect(database)
+    try:
+        for outcome, ended_at in runs:
+            record_sync_run_start(
+                connection, started_at=ended_at - timedelta(minutes=1)
+            )
+            record_sync_run_end(connection, ended_at=ended_at, outcome=outcome)
+    finally:
+        connection.close()
 
 
-SUCCESS = "start=2026-10-14T14:00:00+00:00 end=2026-10-14T15:00:00+00:00 exit=0"
-FAILURE = "start=2026-10-14T15:01:00+00:00 end=2026-10-14T15:02:00+00:00 exit=1"
+SUCCESS = ("completed", datetime(2026, 10, 14, 15, 0, tzinfo=UTC))
+FAILURE = ("failed", datetime(2026, 10, 14, 15, 2, tzinfo=UTC))
 
 
 @pytest.mark.parametrize("flags", [[], ["--json"], ["--json", "--full-body"]])
-def test_zero_hits_reports_success_time(archive, capsys, flags) -> None:
-    database, logs = archive
-    write_log(logs, SUCCESS)
+def test_zero_hits_reports_success_time(database, capsys, flags) -> None:
+    record_runs(database, SUCCESS)
     assert main(["search", "--database", str(database), *flags]) == 0
     captured = capsys.readouterr()
     assert len(captured.err.splitlines()) == 1
@@ -46,9 +51,8 @@ def test_zero_hits_reports_success_time(archive, capsys, flags) -> None:
         assert captured.out == ""
 
 
-def test_results_at_limit_zero_report_cut(archive, capsys) -> None:
-    database, logs = archive
-    write_log(logs, SUCCESS)
+def test_results_at_limit_zero_report_cut(database, capsys) -> None:
+    record_runs(database, SUCCESS)
     _seed_single_message(
         database,
         label="Example",
@@ -71,10 +75,9 @@ def test_results_at_limit_zero_report_cut(archive, capsys) -> None:
         ("never", "no successful sync recorded"),
     ],
 )
-def test_uncertain_sync_warns(archive, capsys, state, expected) -> None:
-    database, logs = archive
+def test_uncertain_sync_warns(database, capsys, state, expected) -> None:
     if state != "never":
-        write_log(logs, SUCCESS, *([FAILURE] if state == "failed" else []))
+        record_runs(database, SUCCESS, *([FAILURE] if state == "failed" else []))
     if state in {"unfinished", "unreadable"}:
         with sqlite3.connect(database) as connection:
             record_sync_run_start(
@@ -92,17 +95,15 @@ def test_uncertain_sync_warns(archive, capsys, state, expected) -> None:
         assert "2026-10-14 23:00:00" in captured.err
 
 
-def test_search_error_has_no_freshness_line(archive, capsys) -> None:
-    database, _ = archive
+def test_search_error_has_no_freshness_line(database, capsys) -> None:
     assert main(["search", "--database", str(database), "--full-body"]) == 2
     assert "last successful sync" not in capsys.readouterr().err
 
 
 def test_failed_record_takes_precedence_over_later_unfinished_run(
-    archive, capsys
+    database, capsys
 ) -> None:
-    database, logs = archive
-    write_log(logs, SUCCESS, FAILURE)
+    record_runs(database, SUCCESS, FAILURE)
     with sqlite3.connect(database) as connection:
         record_sync_run_start(
             connection, started_at=datetime(2026, 10, 14, 16, tzinfo=UTC)
@@ -112,12 +113,3 @@ def test_failed_record_takes_precedence_over_later_unfinished_run(
     assert "last sync failed" in stderr
     assert "last sync did not complete" not in stderr
     assert "archive may be incomplete" in stderr
-
-
-def test_log_without_exit_is_a_success(archive, capsys) -> None:
-    database, logs = archive
-    write_log(logs, "start=2026-10-14T14:00:00+00:00 end=2026-10-14T15:00:00+00:00")
-    assert main(["search", "--database", str(database)]) == 0
-    stderr = capsys.readouterr().err
-    assert "2026-10-14 23:00:00" in stderr
-    assert "archive may be incomplete" not in stderr

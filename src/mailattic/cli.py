@@ -211,11 +211,12 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         dest="pre_task",
         help=(
-            "Pre-task mode: skip if last completed sync was within 15 minutes "
-            "(the skip line says so when that sync failed or did not complete); "
-            "otherwise run the normal sync. While another sync is running it "
-            "reports that instead, however recent the last one is (--json: "
-            "stage in_progress). "
+            "Pre-task mode: skip if the last sync recorded in the database, "
+            "successful or failed, ended within 15 minutes (the skip line says "
+            "so when it failed or a later one did not complete); otherwise, and "
+            "when the database cannot be read, run the normal sync. "
+            "While another sync is running it reports that instead, "
+            "however recent the last one is (--json: stage in_progress). "
             "Intended for caller agents that want fresh mailbox state "
             "without redundant sync invocations."
         ),
@@ -1184,8 +1185,8 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
             if outcome.get("last_sync_failure_stage") == "in_progress":
                 print(f"sync-imap: skipped ({outcome['last_sync_failure_message']})")
             elif outcome.get("last_sync_failed"):
-                # unfinished: a later run never recorded completion (failed
-                # before logging, or still running) -- "failed" would be false.
+                # unfinished: a later run never recorded completion (killed, or
+                # still running) -- "failed" would be false.
                 marker = sync_failure_wording(
                     str(outcome.get("last_sync_failure_stage"))
                 )

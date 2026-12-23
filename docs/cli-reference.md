@@ -73,6 +73,17 @@ JSON 結果（`--pre-task` 與 log 之外的程式介面）對應欄位 `attachm
 - Python API：`run_sync_imap` 丟 `mailattic.imap_state.SyncInProgressError`。
 - 舊版 `bes`（沒有這把鎖）與新版同時跑仍會互撞。
 
+## 信庫有多新：只看信庫自己的紀錄（`#241`）
+
+- `--pre-task` 的 15 分鐘閘門與 `search` 0 筆時的 stderr 那一行，都由 `query.read_sync_freshness` 回答，依據只有這個信庫的 `sync_state`（欄位見 [db-schema.md](db-schema.md)）。還原備份或換掉信庫檔，答案就跟著那個檔走。同步 log 只給人看，程式不解析。
+- **算成功**：exit 0 的同步，包含只同步一個資料夾的 `--folder`；所以 `--folder` 成功一次，也會蓋掉先前全信箱同步的失敗標示。**不算成功**：任何資料夾失敗（停在某封 UID、被大量保護擋下、資料夾名讀不出來）、連不上伺服器、中斷、還在跑。
+- 閘門從「最近一次有結束的同步」起算，失敗的也算，並以 `last_sync_failed: true` 標示；0 筆那一行的時間只取最近一次成功。
+- 沒有成功紀錄就說沒有，不拿別的時間代替。**升級到有 `#241` 的版本後**，既有信庫的新欄位是空的：0 筆搜尋的時間顯示 `never recorded`，後面接的話看舊紀錄——上次成功接 `no successful sync recorded`，失敗接 `last sync failed`，沒結束接 `last sync did not complete`；第一次 `--pre-task` 會多同步一次（15 分鐘內剛失敗過的除外，照樣跳過並標示失敗），成功後恢復正常。
+- 舊版 `bes` 同步同一個信庫時不會寫新欄位，所以它的成功不算數，新版只會把信庫判得更舊，也清不掉新版先前記下的失敗，要等新版自己同步成功一次；它的失敗與中斷照樣看得到，但沒有失敗原因。
+- 信庫檔存在但讀不出來時，當成不知道時間：`--pre-task` 直接去同步，同步不了就以 exit 1 結束。這時 JSON 除了同步結果，還帶 `last_sync_failed` 等四個欄位，說明同步之後的狀態：同步失敗就是那次失敗的階段與訊息，沒失敗但紀錄仍讀不出來就是 `state_unreadable`。
+- 紀錄的時間比現在晚超過 5 秒（時鐘調過）不算新鮮，`--pre-task` 會再同步一次。
+- **限制**：同步開始時信庫被別的程式鎖住，紀錄會在結束時補寫；如果到結束還是鎖著，這次同步就不會留在信庫裡，下一次 `--pre-task` 與 0 筆搜尋看到的仍是更早的狀態。這時只有 stderr 的警告與同步 log 有這次的紀錄。另一種情況：開始時紀錄寫不進去，接著連資料夾清單都取不到，這次會以非零結束，但信庫與同步 log 都不會有紀錄。
+
 ## `sync-imap` transport security
 
 Windows-native IMAP sync 從這次指定的 `--env-file` 讀取 `IMAP_SECURITY`：省略或設為 `tls` 時走 implicit TLS（`IMAP4_SSL`，既有預設）；只有明示 `plain` 時才走未加密 IMAP（`IMAP4`，通常搭配 `IMAP_PORT=143`）。未知值會在連線前直接報設定錯誤。這是 mailbox env-file scope 的 sync 設定，不讀取 process-global fallback，也不改變 outbound 寄件備份 APPEND 的既有 TLS 行為。

@@ -20,6 +20,11 @@ from mailattic.imap_native import ImapFolder
 from mailattic.imap_runtime import SyncExecutionResult
 from mailattic.imap_state import database_lock_path, hold_sync_locks
 from mailattic.imap_sync import pre_task_sync_imap, run_sync_imap
+from mailattic.storage import (
+    initialize_database,
+    record_sync_run_end,
+    record_sync_run_start,
+)
 
 _MESSAGES = 3
 _IN_PROGRESS = "another sync is running"
@@ -161,6 +166,16 @@ def _rows(database: Path, sql: str) -> list[tuple]:
         connection.close()
 
 
+def _record_recent_success(mailbox: _Mailbox) -> None:
+    ended_at = datetime.now(UTC) - timedelta(minutes=2)
+    connection = sqlite3.connect(initialize_database(mailbox.database))
+    try:
+        record_sync_run_start(connection, started_at=ended_at)
+        record_sync_run_end(connection, ended_at=ended_at, outcome="completed")
+    finally:
+        connection.close()
+
+
 def _trace(mailbox: _Mailbox) -> tuple:
     """Everything a skipped run must leave untouched."""
     files = {
@@ -279,11 +294,7 @@ def test_full_resync_holds_the_lock_while_asking(
 def test_pre_task_json_reports_in_progress(tmp_path: Path, recent: bool) -> None:
     mailbox = _Mailbox(tmp_path)
     if recent:
-        mailbox.log_dir.mkdir()
-        end = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
-        (mailbox.log_dir / "mbsync-2026-12-01.log").write_text(
-            f"start={end} end={end} new=0 deduped=0 exit=0\n", encoding="utf-8"
-        )
+        _record_recent_success(mailbox)
     with _running_sync(mailbox):
         before = _trace(mailbox)
         code, output = _finish(
@@ -331,12 +342,11 @@ def test_python_api_sees_the_running_sync(tmp_path: Path) -> None:
         "maildir_root": mailbox.maildir,
         "log_dir": mailbox.log_dir,
     }
+    _record_recent_success(mailbox)
     with _running_sync(mailbox):
         with pytest.raises(RuntimeError, match=_IN_PROGRESS):
             run_sync_imap(**paths)
-        outcome = pre_task_sync_imap(
-            **paths, last_sync=datetime.now(UTC) - timedelta(minutes=2)
-        )
+        outcome = pre_task_sync_imap(**paths)
 
     assert outcome["last_sync_failure_stage"] == "in_progress"
 
@@ -451,11 +461,7 @@ def test_unopenable_lock_file_fails_the_pre_task_gate(
     tmp_path: Path, capsys, side: str
 ) -> None:
     mailbox = _Mailbox(tmp_path)
-    mailbox.log_dir.mkdir()
-    end = (datetime.now(UTC) - timedelta(minutes=2)).isoformat()
-    (mailbox.log_dir / "mbsync-2026-12-01.log").write_text(
-        f"start={end} end={end} new=0 deduped=0 exit=0\n", encoding="utf-8"
-    )
+    _record_recent_success(mailbox)
     mailbox.mirror.parent.mkdir(parents=True)
     blocked = (
         mailbox.database.with_name(mailbox.database.name + ".sync-lock")

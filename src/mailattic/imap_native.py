@@ -671,26 +671,15 @@ def write_rfc822_to_maildir(
     return final_path
 
 
-def _write_sync_state_start(database_path: Path, started_at: datetime) -> bool:
-    """Ensure the schema and open the sync_state row before folder resolution.
-
-    Returns whether the row now belongs to this run. The caller MUST NOT
-    stamp an end on a row it never opened: the end write is a bare UPDATE, so
-    running it after a failed start would pair the *previous* run's start
-    timestamp with this run's end and outcome, fabricating a run that never
-    happened. A missing record is honest; an invented one is not.
+def _ensure_sync_schema(database_path: Path) -> bool:
+    """Create or upgrade the schema; False, and a warning, when it fails.
 
     Per design.md "Ensure the schema at the sync entry point": uses the same
     idempotent, additive initializer the other entry points already call, so
     the scheduled machine -- which never otherwise ensures the schema -- gets
     the sync_state table too.
 
-    Recording sync state is bookkeeping (imap-sync spec: "A failure to record
-    sync state SHALL NOT alter the outcome of the sync"), so any failure here
-    is caught and logged rather than propagated -- same treatment, and the
-    same ``logger.warning`` channel, as the maildir prune failure below.
-
-    The two failures are reported separately on purpose: a schema-ensure
+    Reported apart from the sync-state writes on purpose: a schema-ensure
     failure is a whole-database problem, not a sync-state one, and labelling
     it as the latter would send the next person debugging it to the wrong
     place.
@@ -703,6 +692,25 @@ def _write_sync_state_start(database_path: Path, started_at: datetime) -> bool:
             type(exc).__name__,
             exc,
         )
+        return False
+    return True
+
+
+def _write_sync_state_start(database_path: Path, started_at: datetime) -> bool:
+    """Ensure the schema and open the sync_state row before folder resolution.
+
+    Returns whether the row now belongs to this run. The caller MUST NOT
+    stamp only an end on a row it never opened: the end write is a bare UPDATE,
+    so running it after a failed start would pair the *previous* run's start
+    timestamp with this run's end and outcome, fabricating a run that never
+    happened. Such a run records its own start together with its end instead.
+
+    Recording sync state is bookkeeping (imap-sync spec: "A failure to record
+    sync state SHALL NOT alter the outcome of the sync"), so any failure here
+    is caught and logged rather than propagated -- same treatment, and the
+    same ``logger.warning`` channel, as the maildir prune failure below.
+    """
+    if not _ensure_sync_schema(database_path):
         return False
 
     try:
@@ -723,9 +731,16 @@ def _write_sync_state_start(database_path: Path, started_at: datetime) -> bool:
 
 
 def _write_sync_state_end(
-    database_path: Path, ended_at: datetime, outcome: str
+    database_path: Path,
+    ended_at: datetime,
+    result: SyncExecutionResult,
+    unrecorded_start: datetime | None = None,
 ) -> None:
     """Stamp the sync_state row's end timestamp and terminal outcome.
+
+    ``unrecorded_start`` is this run's own start when
+    ``_write_sync_state_start`` could not write it; it is written first, so the
+    end never lands on another run's row.
 
     Bookkeeping only: swallowed on failure and logged, see
     ``_write_sync_state_start``.
@@ -733,7 +748,15 @@ def _write_sync_state_end(
     try:
         connection = connect_database(database_path)
         try:
-            _storage_record_sync_run_end(connection, ended_at=ended_at, outcome=outcome)
+            if unrecorded_start is not None:
+                _storage_record_sync_run_start(connection, started_at=unrecorded_start)
+            _storage_record_sync_run_end(
+                connection,
+                ended_at=ended_at,
+                outcome="failed" if result.failure_count > 0 else "completed",
+                failure_stage=result.failure_stage,
+                failure_message=result.failure_message,
+            )
         finally:
             connection.close()
     except Exception as exc:  # noqa: BLE001 -- bookkeeping must never fail the sync
@@ -978,13 +1001,14 @@ def sync_native(
         attachments_still_failing=retry.still_failing,
         attachments_source_missing=retry.source_missing,
     )
-    # Only stamp an end on a row this run actually opened -- see
-    # _write_sync_state_start's docstring for why a bare UPDATE after a failed
-    # start would invent a run that never happened.
+    # Never a bare end on a row this run did not open -- see
+    # _write_sync_state_start's docstring. The database was most likely locked
+    # then, so try once more to record the whole run: a failed one that leaves
+    # no trace would let the previous success pass for the latest state (#241).
     if sync_state_opened:
-        _write_sync_state_end(
-            database_path, end_at, "failed" if total_failures > 0 else "completed"
-        )
+        _write_sync_state_end(database_path, end_at, result)
+    elif _ensure_sync_schema(database_path):
+        _write_sync_state_end(database_path, end_at, result, start_at)
     _append_sync_log(log_dir=log_dir, start_at=start_at, end_at=end_at, result=result)
     return result
 

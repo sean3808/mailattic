@@ -8,7 +8,7 @@ import sys
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import lru_cache
 from html import unescape
 from pathlib import Path
@@ -1952,6 +1952,123 @@ def get_inline_attachment_flags(
     }
 
 
+def _sync_state_row(connection: sqlite3.Connection) -> dict[str, object] | None:
+    """The one ``sync_state`` row, or None when no run was ever recorded.
+
+    A database only an older ``bes`` has written may lack the table, which means
+    the same as an empty one, or lack the two columns of #241: they are then
+    absent from the dict. A read-only open cannot add either.
+    """
+    has_table = connection.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sync_state'"
+    ).fetchone()
+    if has_table is None:
+        return None
+    row = connection.execute(
+        "SELECT * FROM sync_state WHERE sync_key = ?", [SYNC_STATE_KEY]
+    ).fetchone()
+    return None if row is None else dict(row)
+
+
+@dataclass(frozen=True, slots=True)
+class SyncFreshness:
+    """How fresh a database is, as far as its own record can prove.
+
+    ``last_attempt_at`` is the end of the failure in ``failure_stage`` when a
+    recorded failure is the latest known result, and ``last_success_at``
+    otherwise -- also for the two states below, whose own time is not known.
+    ``failed`` covers those too: a run that never recorded its end (stage
+    ``unfinished``) and a database or record that cannot be read
+    (``state_unreadable``). ``exit_code`` is None for both.
+    """
+
+    last_success_at: datetime | None = None
+    last_attempt_at: datetime | None = None
+    failed: bool = False
+    exit_code: int | None = 0
+    failure_stage: str | None = None
+    failure_message: str | None = None
+
+
+def _stored_instant(value: object) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError(f"not a timestamp: {value!r}")
+    instant = datetime.fromisoformat(value)
+    return instant if instant.tzinfo is not None else instant.replace(tzinfo=UTC)
+
+
+def _unreadable_freshness(
+    exc: Exception, success: datetime | None = None
+) -> SyncFreshness:
+    return SyncFreshness(
+        last_success_at=success,
+        last_attempt_at=success,
+        failed=True,
+        exit_code=None,
+        failure_stage="state_unreadable",
+        failure_message=f"sync state could not be read: {type(exc).__name__}: {exc}",
+    )
+
+
+def read_sync_freshness(database_path: str | Path) -> SyncFreshness:
+    """Answer "how fresh is this database" from the database alone (#241).
+
+    Only ``last_success_ended_at`` proves a success. An older ``bes`` stamps
+    ``outcome`` without it, so its successes are ignored, which can only make
+    the database look older. Its failures count, with no reason: the one stored
+    in ``last_failure`` belongs to another run unless the end times agree.
+
+    A missing database has no success on record; one that exists but cannot be
+    read is ``state_unreadable``, with no time.
+    """
+    try:
+        connection = connect_database(database_path, create=False, read_only=True)
+        try:
+            row = _sync_state_row(connection)
+        finally:
+            connection.close()
+    except FileNotFoundError:
+        return SyncFreshness()
+    except (OSError, sqlite3.Error) as exc:
+        return _unreadable_freshness(exc)
+    if row is None:
+        return SyncFreshness()
+
+    success: datetime | None = None
+    try:
+        if row.get("last_success_ended_at") is not None:
+            success = _stored_instant(row["last_success_ended_at"])
+        stored = row.get("last_failure")
+        failure = None if stored is None else json.loads(str(stored))
+        if row["outcome"] == "failed" and (
+            failure is None or failure["ended_at"] != row["ended_at"]
+        ):
+            failure = {"ended_at": row["ended_at"], "stage": None, "message": None}
+        if failure is not None:
+            return SyncFreshness(
+                last_success_at=success,
+                last_attempt_at=_stored_instant(failure["ended_at"]),
+                failed=True,
+                exit_code=1,
+                failure_stage=failure["stage"],
+                failure_message=failure["message"],
+            )
+        if row["outcome"] == "running":
+            started_at = _stored_instant(row["started_at"]).isoformat()
+            return SyncFreshness(
+                last_success_at=success,
+                last_attempt_at=success,
+                failed=True,
+                exit_code=None,
+                failure_stage="unfinished",
+                failure_message=f"sync started at {started_at} has no recorded "
+                "completion (status: running)",
+            )
+    except (ValueError, KeyError, TypeError) as exc:
+        return _unreadable_freshness(exc, success)
+    return SyncFreshness(last_success_at=success, last_attempt_at=success)
+
+
 def get_sync_status(
     database_path: str | Path,
     *,
@@ -1980,22 +2097,7 @@ def get_sync_status(
     """
     connection = connect_database(database_path, create=False, read_only=read_only)
     try:
-        has_sync_state = (
-            connection.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-                ["sync_state"],
-            ).fetchone()
-            is not None
-        )
-        row = (
-            connection.execute(
-                "SELECT started_at, ended_at, outcome FROM sync_state "
-                "WHERE sync_key = ?",
-                [SYNC_STATE_KEY],
-            ).fetchone()
-            if has_sync_state
-            else None
-        )
+        row = _sync_state_row(connection)
         # Ordered the same way every other sent_at ordering in this module is:
         # unixepoch() parses the offset, lexical comparison does not. The
         # stored sent_at values carry mixed offsets (not just +08:00),
