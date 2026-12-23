@@ -382,3 +382,16 @@ def test_database_given_as_scratch_is_refused(tmp_path: Path) -> None:
     assert _confirm(scratch, scratch, tmp_path, expect=1) == 1
 
     assert _state(production)[1]["resolved_at"] is None
+
+
+def test_scratch_store_ignores_the_production_store_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The variable names production's store; a scratch keeps its own (#235)."""
+    _production, scratch = _setup(tmp_path)
+    monkeypatch.setenv("MAILATTIC_ATTACHMENT_ROOT", str(tmp_path / "production-store"))
+
+    _pst, opened = script_module.open_scratch(scratch)
+    opened.connection.close()
+
+    assert opened.store_root == scratch.parent.resolve() / "attachments"

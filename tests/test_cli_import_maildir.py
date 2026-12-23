@@ -168,9 +168,7 @@ def test_maildir_import_lands_messages_recipients_and_attachments(
     assert len(attachments) == 1
     attachment_name, storage_path = attachments[0]
     assert attachment_name == "quote.txt"
-    store_root = resolve_store_root(
-        database.resolve(), cli_override=None, env_override=None
-    )
+    store_root = resolve_store_root(database.resolve(), cli_override=None)
     assert read_attachment(str(storage_path), store_root) == b"quote body"
 
 

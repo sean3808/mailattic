@@ -155,7 +155,7 @@ def _make_rebuild_context(
     return rebuild.RebuildContext(
         work_dir=prepared_work_dir,
         stage_db=resolved_stage_db,
-        attachment_root=rebuild.resolve_store_root(resolved_stage_db),
+        attachment_root=resolved_stage_db.parent / "attachments",
         pst_paths=tuple(path.expanduser().resolve() for path in pst_paths),
         readpst_path=None,
         env_file=prepared_work_dir / "fake.env",
@@ -1188,3 +1188,23 @@ def test_import_phase_refuses_a_pst_the_checkpoint_never_accepted(
 
     with pytest.raises(RuntimeError, match="fresh stage database"):
         rebuild.run_import_phase(context, rebuild.load_checkpoint(work_dir))
+
+
+def test_rebuild_attachment_root_ignores_the_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stage DB's attachments stay beside it, apart from production's (#235)."""
+    rebuild = _load_rebuild_module()
+    monkeypatch.setenv("MAILATTIC_ATTACHMENT_ROOT", str(tmp_path / "production-store"))
+    seen: list[Path] = []
+    monkeypatch.setattr(
+        rebuild,
+        "run_preflight_phase",
+        lambda context, _checkpoint: seen.append(context.attachment_root),
+    )
+
+    exit_code = rebuild.run_rebuild(phase="preflight", work_dir=tmp_path / "work")
+
+    assert exit_code == 0
+    assert seen == [(tmp_path / "work").resolve() / "attachments"]

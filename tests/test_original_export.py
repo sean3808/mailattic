@@ -11,6 +11,8 @@ Retrieves one stored message's original from its source:
 from __future__ import annotations
 
 import imaplib
+import json
+import ssl
 from collections.abc import Callable
 from contextlib import suppress
 from datetime import datetime
@@ -3509,3 +3511,210 @@ def test_imap_date_parsing_type_error_propagates(
     _assert_lookup_propagates(
         "export-injected", message, client, error, tmp_path, monkeypatch
     )
+
+
+# --- #240: a failed IMAP connection says why, without the settings' contents ---
+
+_CONNECT_ACCOUNT = "mailbox.owner@example.com"
+_CONNECT_PASSWORD = 'Pa\\ss"w0rd'
+_CONNECT_HOST = "imap.example.test"
+
+
+def _configure_imap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: bytes | None
+) -> None:
+    """Point the config at a settings file; ``None`` leaves the file missing."""
+    env_file = tmp_path / "imap-settings"
+    if settings is not None:
+        env_file.write_bytes(settings)
+    config = tmp_path / "config.toml"
+    config.write_text(
+        f"imap_env_file = {json.dumps(str(env_file))}\n", encoding="utf-8"
+    )
+    monkeypatch.setenv("MAILATTIC_CONFIG", str(config))
+
+
+def _imap_settings(**overrides: str) -> bytes:
+    values = {
+        "IMAP_HOST": _CONNECT_HOST,
+        "IMAP_PORT": "993",
+        "IMAP_USER": _CONNECT_ACCOUNT,
+        "IMAP_PASSWORD": _CONNECT_PASSWORD,
+        **overrides,
+    }
+    return "".join(f"{key}={value}\n" for key, value in values.items()).encode()
+
+
+def _fake_imap_server(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    connect_error: Exception | None = None,
+    login_error: Exception | None = None,
+) -> None:
+    class FakeServer:
+        def __init__(self, **_kwargs: object) -> None:
+            if connect_error is not None:
+                raise connect_error
+
+        def login(self, _user: str, _password: str) -> None:
+            assert login_error is not None
+            raise login_error
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", FakeServer)
+
+
+def _export_failure(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> str:
+    from mailattic.cli import main
+
+    db_path, db_id = _seed_imap_message(tmp_path)
+    exit_code = main(
+        [
+            "export-original",
+            str(db_id),
+            "--database",
+            str(db_path),
+            "--copy-to",
+            str(tmp_path / "exports"),
+        ]
+    )
+    assert exit_code == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    return captured.err
+
+
+def test_export_names_the_reason_the_server_was_unreachable(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _configure_imap(tmp_path, monkeypatch, _imap_settings())
+    _fake_imap_server(
+        monkeypatch, connect_error=ConnectionRefusedError(10061, "refused by peer")
+    )
+
+    err = _export_failure(tmp_path, capsys)
+
+    assert "ConnectionRefusedError" in err
+    assert "refused by peer" in err
+
+
+@pytest.mark.parametrize(
+    ("server", "reason"),
+    [
+        pytest.param(
+            {
+                "login_error": imaplib.IMAP4.error(
+                    b"[AUTHENTICATIONFAILED] Mailbox.Owner@example.com rejected"
+                )
+            },
+            "AUTHENTICATIONFAILED",
+            id="login-refused-naming-the-account",
+        ),
+        pytest.param(
+            {
+                "login_error": imaplib.IMAP4.error(
+                    "LOGIN command error: BAD "
+                    + str([b'unexpected mailbox.owner "Pa\\\\ss\\"w0rd"'])
+                )
+            },
+            "LOGIN command error",
+            id="login-command-echoed-back",
+        ),
+        pytest.param(
+            {
+                "login_error": UnicodeEncodeError(
+                    "ascii", "\u5bc6", 0, 1, "ordinal not in range(128)"
+                )
+            },
+            "UnicodeEncodeError",
+            id="password-not-ascii",
+        ),
+        pytest.param(
+            {
+                "connect_error": ssl.SSLCertVerificationError(
+                    1, f"certificate is not valid for '{_CONNECT_HOST}'"
+                )
+            },
+            "SSLCertVerificationError",
+            id="certificate-names-the-host",
+        ),
+    ],
+)
+def test_connection_failure_never_shows_account_password_or_host(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    server: dict[str, Exception],
+    reason: str,
+) -> None:
+    _configure_imap(tmp_path, monkeypatch, _imap_settings())
+    _fake_imap_server(monkeypatch, **server)
+
+    err = _export_failure(tmp_path, capsys)
+
+    assert reason in err
+    shown = err.casefold()
+    for secret in ("mailbox.owner", "w0rd", "5bc6", "\u5bc6", _CONNECT_HOST):
+        assert secret not in shown
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason", "content"),
+    [
+        (_imap_settings(IMAP_PORT="99x3"), "ValueError", "99x3"),
+        (_imap_settings(IMAP_SECURITY="pl41n"), "ValueError", "pl41n"),
+        (b"IMAP_PASSWORD=\xb1K\n", "UnicodeDecodeError", "0xb1"),
+    ],
+    ids=["port", "security", "not-utf-8"],
+)
+def test_unusable_imap_settings_are_reported_without_their_content(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    settings: bytes,
+    reason: str,
+    content: str,
+) -> None:
+    _configure_imap(tmp_path, monkeypatch, settings)
+    _fake_imap_server(monkeypatch)
+
+    err = _export_failure(tmp_path, capsys)
+
+    assert reason in err
+    assert content not in err
+
+
+def test_missing_imap_settings_are_named(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _configure_imap(tmp_path, monkeypatch, _imap_settings(IMAP_PASSWORD=""))
+    _fake_imap_server(monkeypatch)
+
+    assert "IMAP_PASSWORD" in _export_failure(tmp_path, capsys)
+
+
+def test_missing_imap_settings_file_is_named_as_the_reason(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _configure_imap(tmp_path, monkeypatch, None)
+
+    assert "settings file was not found" in _export_failure(tmp_path, capsys)
+
+
+def test_programming_error_while_connecting_propagates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = TypeError("programming bug")
+    _configure_imap(tmp_path, monkeypatch, _imap_settings())
+    _fake_imap_server(monkeypatch, connect_error=error)
+    message, _client = _lookup_case("fetch-recorded-uid")
+
+    with pytest.raises(TypeError) as raised:
+        export_from_imap(message, tmp_path / "original.eml")
+
+    assert raised.value is error
