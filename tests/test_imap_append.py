@@ -802,36 +802,56 @@ def test_serialization_failure_does_not_fail_the_send(
 
 # ---------------------------------------------------------------------------
 # #249: the warning says why the APPEND failed, never in the server's words. A
-# server may repeat the login or the mail in its reply.
+# server may repeat the login or the mail in its reply; a rejected setting is
+# quoted by the error it raises.
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
-    ("failing", "reply", "reasons"),
+    ("settings", "failing", "reply", "reasons"),
     [
         pytest.param(
+            {},
             "login",
             imaplib.IMAP4.error(f"[AUTHENTICATIONFAILED] {SMTP_USER} rejected"),
             ("IMAP4.error", "[AUTHENTICATIONFAILED]"),
             id="login-refused",
         ),
         pytest.param(
+            {},
             "append",
             imaplib.IMAP4.error(f"BAD {SMTP_USER} Subject: Test outbound"),
-            ("IMAP4.error", "no reason code"),
+            ("IMAP4.error", "no recognised reason code"),
             id="append-error",
         ),
         pytest.param(
+            {},
             "append",
             imaplib.IMAP4.abort(f"BYE {SMTP_USER} Subject: Test outbound"),
-            ("IMAP4.abort", "no reason code"),
+            ("IMAP4.abort", "no recognised reason code"),
             id="append-abort",
         ),
         pytest.param(
+            {},
             "append",
             ("NO", [f"[OVERQUOTA] {SMTP_USER} Subject: Test outbound".encode()]),
             ("APPEND failed", "[OVERQUOTA]"),
             id="append-rejected",
+        ),
+        # imaplib raises this for a password that is not ASCII, and quotes it.
+        pytest.param(
+            {},
+            "login",
+            UnicodeEncodeError("ascii", "\u5bc6", 0, 1, "ordinal not in range(128)"),
+            ("an IMAP setting has an unusable value", "UnicodeEncodeError"),
+            id="password-not-ascii",
+        ),
+        pytest.param(
+            {"IMAP_PORT": "99x3"},
+            None,
+            None,
+            ("an IMAP setting has an unusable value", "ValueError"),
+            id="port-not-a-number",
         ),
     ],
 )
@@ -839,8 +859,9 @@ def test_append_warning_never_repeats_the_servers_words(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
-    failing: str,
-    reply: tuple[str, list[bytes]] | Exception,
+    settings: dict[str, str],
+    failing: str | None,
+    reply: tuple[str, list[bytes]] | Exception | None,
     reasons: tuple[str, ...],
 ) -> None:
     class EchoingServer:
@@ -871,7 +892,10 @@ def test_append_warning_never_repeats_the_servers_words(
     _auto_authorize(monkeypatch)
 
     result = send_draft(
-        "draft-append-echo", db_path, _smtp_config(), env=_MATCHING_IMAP_ENV
+        "draft-append-echo",
+        db_path,
+        _smtp_config(),
+        env=_MATCHING_IMAP_ENV | settings,
     )
 
     assert result["message_id"] == message_id
@@ -881,5 +905,5 @@ def test_append_warning_never_repeats_the_servers_words(
     assert "draft-append-echo" in warning
     for reason in reasons:
         assert reason in warning
-    for echoed in (SMTP_USER, "Test outbound"):
+    for echoed in (SMTP_USER, "Test outbound", "\u5bc6", "5bc6", "99x3"):
         assert echoed not in warning

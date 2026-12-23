@@ -1646,6 +1646,24 @@ class _EchoingServer:
             id="select-other-abort",
         ),
         pytest.param(
+            'SELECT "INBOX"',
+            ("NO", [f"[NONEXISTENT] {IMAP_LOGIN} has no such folder".encode()]),
+            "[NONEXISTENT]",
+            id="select-refused",
+        ),
+        pytest.param(
+            'SELECT "INBOX"',
+            ("NO", [f"{IMAP_LOGIN} may not".encode()]),
+            "no recognised reason code",
+            id="select-refused-without-a-code",
+        ),
+        pytest.param(
+            "LIST",
+            ("NO", [f"[NOPERM] {IMAP_LOGIN} may not list".encode()]),
+            "[NOPERM]",
+            id="list-refused",
+        ),
+        pytest.param(
             "LIST",
             imaplib.IMAP4.error(f"BAD {IMAP_LOGIN}"),
             "IMAP4.error",
