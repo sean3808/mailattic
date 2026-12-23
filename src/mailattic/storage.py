@@ -161,10 +161,41 @@ def persist_message(
     connection: sqlite3.Connection,
     message: NormalizedMessage,
 ) -> PersistResult:
-    # Design: atomicity for the thread_key merge + insert is provided by the
-    # caller's SAVEPOINT (ingest.py._persist_extraction_results). The caller
-    # owns the connection timeout and transaction management.
+    """Store *message* whole, or raise and leave no trace of it (#234).
 
+    Never commits: the caller decides when, and may add writes that must land in
+    the same commit. Needs a connection in Python's default transaction mode, as
+    :func:`connect_database` returns it.
+    """
+    if not connection.in_transaction:
+        # No savepoint here: releasing an outermost one commits, and a sent mail
+        # must commit together with its attachment failures (#18). The first
+        # write opens a transaction that holds nothing but this mail.
+        try:
+            return _write_message(connection, message)
+        except BaseException:
+            connection.rollback()
+            raise
+
+    connection.execute("SAVEPOINT write_message")
+    try:
+        result = _write_message(connection, message)
+    except BaseException:
+        # On a full disk, for one, SQLite has already rolled everything back; the
+        # savepoint is gone, and naming it would hide the original error.
+        if connection.in_transaction:
+            connection.execute("ROLLBACK TO SAVEPOINT write_message")
+            connection.execute("RELEASE SAVEPOINT write_message")
+        raise
+    connection.execute("RELEASE SAVEPOINT write_message")
+    return result
+
+
+def _write_message(
+    connection: sqlite3.Connection,
+    message: NormalizedMessage,
+) -> PersistResult:
+    """Every write of :func:`persist_message`, which undoes them on failure."""
     stored_id = find_existing_message_id(connection, message)
     if stored_id is not None:
         return PersistResult(
@@ -300,8 +331,7 @@ def persist_message(
 
     # Assign thread_key for the new message (design.md Decision 4).
     # Late-bridging: if refs span >=2 existing components, rewrites smaller
-    # component(s) to canonical (min db_id). Atomicity guaranteed by caller's
-    # SAVEPOINT in ingest.py._persist_extraction_results.
+    # component(s) to canonical (min db_id).
     _assign_thread_key_for_new_message(
         connection,
         new_db_id=stored_message_id,
@@ -709,7 +739,7 @@ def _assign_thread_key_for_new_message(
 ) -> int:
     """Assign thread_key to a newly inserted message inside the active transaction.
 
-    Called within the caller's transaction (SAVEPOINT in ingest.py). The header
+    Called by ``persist_message``, which undoes it when anything fails. The header
     arguments are the ones stored in the new row. Returns the thread_key
     assigned to the new message.
 

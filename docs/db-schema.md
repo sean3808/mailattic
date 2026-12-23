@@ -20,7 +20,7 @@
 **`message_references` 必須完整才能查**（`#224`）：漏登一封舊信，新信就會接到錯的對話串，而且不會報錯。
 
 - **誰沒登錄由信庫自己記**：`messages` 上的三個 trigger（`trg_message_references_insert` / `_update` / `_delete`）在信件新增、`in_reply_to` 或 `references_header` 改變時把信列入 `message_references_pending`，刪除時清掉它的列（`INSERT OR REPLACE` 不觸發刪除 trigger；舊列在同一個 `id` 再次登錄時才清掉，換了 `id` 就留著，但查不到信，沒有影響）。trigger 存在信庫檔案裡、只用內建 SQL，所以還沒更新的舊版 `bes` 寫入時也會列入。
-- **先補齊再查**：`message_references.register_pending_references` 在每次對話串歸屬之前，於同一個交易裡把清單上的信（含剛新增的這封）登錄完，最後才清空清單。整組都不存在、或少了任一 trigger 或 `message_references` 時整組重建，並把所有舊信列入；升級後第一次新增信件會因此多花幾秒，期間佔住寫入鎖。只有 `message_references_pending` 被刪時，trigger 會先讓新增信件報錯，輪不到重建：刪掉三個 trigger，下一次新增信件就會整組重建。它不改信件，也不重算既有的 `thread_key`。
+- **先補齊再查**：`message_references.register_pending_references` 在每次對話串歸屬之前，於同一個交易裡把清單上的信（含剛新增的這封）登錄完，最後才清空清單。整組都不存在、或少了任一 trigger 或 `message_references` 時整組重建，並把所有舊信列入；升級後第一次新增信件會因此多花幾秒，期間佔住寫入鎖。那封信寫入失敗時，`persist_message` 會把這次建表與登錄連同信件一起還原（`#234`），下一封再做一次。只有 `message_references_pending` 被刪時，trigger 會先讓新增信件報錯，輪不到重建：刪掉三個 trigger，下一次新增信件就會整組重建。它不改信件，也不重算既有的 `thread_key`。
 - **唯讀路徑不用這張表**，也不會建立它；`initialize_database` 同樣不建，要到第一次新增信件。
 - **強制重建**：執行 `DROP TRIGGER trg_message_references_insert`，下一次新增信件就會整組重建。改了 `thread_key.referenced_message_ids`、`_tokenize_references` 或 `normalize_message_id` 的結果之後必須這樣做，舊的列才會跟上（`thread_key` 也要另外 backfill）。
 - **整組移除**：先刪三個 trigger，再刪兩張表。順序反過來，trigger 會因為找不到表而讓信件的新增或刪除失敗。
