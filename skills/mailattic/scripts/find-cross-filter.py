@@ -32,6 +32,15 @@ def _recipient_domain_match(recipient_text: str | None, domain: str | None) -> i
     return 1 if re.search(pattern, recipient_text, re.IGNORECASE) else 0
 
 
+def _sender_domain_match(sender: str | None, domain: str | None) -> int:
+    """Same rule as core identity.py for a sender stored as ``Name<address>``."""
+    if not sender or not domain:
+        return 0
+    packed = re.search(r"<([^<>]*)>\s*$", sender)
+    address = (packed.group(1) if packed else sender).strip().lower()
+    return 1 if address.endswith("@" + domain.lower()) else 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -117,15 +126,18 @@ def main() -> int:
     conn = sqlite3.connect(db)
     conn.row_factory = sqlite3.Row
     conn.create_function("recipient_domain_match", 2, _recipient_domain_match)
+    conn.create_function("sender_domain_match", 2, _sender_domain_match)
 
     where_context = " OR ".join(["body_text LIKE ?"] * len(context_list))
-    # Same meaning as core query.py participants filter: sender address ends with
-    # @domain, or the domain sits on a domain boundary in the recipient text.
+    # Same meaning as core query.py participants filter: sender address, packed
+    # as Name<address> or not, ends with @domain, or the domain sits on a domain
+    # boundary in the recipient text.
     domains = [d.strip().lstrip("@") for d in args.participants_domain if d.strip()]
     where_domain = ""
     if domains:
         clause = " OR ".join(
             "sender_email LIKE ? ESCAPE '\\' "
+            "OR (sender_email LIKE '%<%' AND sender_domain_match(sender_email, ?)) "
             "OR recipient_domain_match(recipient_search_text, ?)"
             for _ in domains
         )
@@ -152,7 +164,7 @@ def main() -> int:
         *[f"%{c}%" for c in context_list],
     ]
     for d in domains:
-        params += [f"%@{escape_like(d)}", d]
+        params += [f"%@{escape_like(d)}", d, d]
 
     hits = 0
     no_anchor = 0

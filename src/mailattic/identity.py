@@ -35,9 +35,10 @@ _ANGLE_ADDRESS_RE = re.compile(r"<([^<>]*)>\s*$")
 def normalise_address(value: str) -> str:
     """Return *value* trimmed and lowercased, rejecting non-addresses.
 
-    Stored addresses are compared with ``LOWER(sender_email)``, so the
-    normalisation has to happen on the way in -- otherwise ``Sean@X`` and
-    ``sean@x`` become two rows that behave differently.
+    Stored addresses are compared with lowercased sender addresses
+    (:func:`extract_address`), so the normalisation has to happen on the way
+    in -- otherwise ``Sean@X`` and ``sean@x`` become two rows that behave
+    differently.
     """
     address = value.strip().lower()
     # rpartition, not partition: a quoted local part may legally contain '@'
@@ -69,7 +70,7 @@ def resolve_self_addresses(connection: sqlite3.Connection) -> frozenset[str]:
     """Return the declared self-address set for *connection*, lowercased.
 
     Empty when nothing is declared. Callers compare against
-    ``LOWER(sender_email)``, so the lowercasing is guaranteed here rather
+    :func:`extract_address`, so the lowercasing is guaranteed here rather
     than trusted to hold: ``normalise_address`` already lowercases
     everything written through ``bes identity``, but a row inserted by hand
     would otherwise never match and silently classify as inbound.

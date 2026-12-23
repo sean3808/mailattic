@@ -1388,28 +1388,26 @@ class _ImapConnectError(Exception):
     """The default IMAP client could not be created; the message is safe to show."""
 
 
-def _describe_connect_failure(exc: Exception, env: Mapping[str, str]) -> str:
-    """Format *exc* as ``Type: message`` without the account, password or host.
+# Response codes a server gives for a refused login (RFC 5530, RFC 3501).
+_IMAP_RESPONSE_CODE_RE = re.compile(
+    r"\[(ALERT|AUTHENTICATIONFAILED|AUTHORIZATIONFAILED|CLIENTBUG|CONTACTADMIN"
+    r"|EXPIRED|INUSE|LIMIT|NOPERM|PRIVACYREQUIRED|SERVERBUG|UNAVAILABLE)\]"
+)
 
-    A server may echo the login command. Backslashes are dropped from both sides
-    because quoting the command and formatting its bytes each add some.
+
+def _describe_connect_failure(exc: Exception, env: Mapping[str, str]) -> str:
+    """Say why connecting failed without the account, password or host.
+
+    A server may repeat any part of the login command in its reply, in any
+    encoding, so nothing of an IMAP reply is shown except a known response code.
+    Errors from below IMAP come from this machine and can name only the host.
     """
-    raw = exc.args[0] if exc.args else ""
-    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(exc)
-    text = text.replace("\\", "")
-    account = env["IMAP_USER"]
-    private = {
-        value.replace("\\", "")
-        for value in (
-            account,
-            account.partition("@")[0],
-            env["IMAP_PASSWORD"],
-            env["IMAP_HOST"],
-        )
-    }
-    for value in sorted(filter(None, private), key=len, reverse=True):
-        text = re.sub(re.escape(value), "***", text, flags=re.IGNORECASE)
-    return _cap_failure_reason(type(exc).__qualname__, text)
+    name = type(exc).__qualname__
+    if isinstance(exc, imaplib.IMAP4.error):
+        code = _IMAP_RESPONSE_CODE_RE.search(str(exc))
+        return f"{name}: {code.group(0) if code else 'the server gave no reason code'}"
+    text = re.sub(re.escape(env["IMAP_HOST"]), "***", str(exc), flags=re.IGNORECASE)
+    return _cap_failure_reason(name, text)
 
 
 def _load_default_imap_client(env_file: Path | None = None) -> Any | None:

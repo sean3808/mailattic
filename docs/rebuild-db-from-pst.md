@@ -261,7 +261,7 @@ if ($LASTEXITCODE -ne 0 -or -not $dest) { throw '查不到附件目的地（原�
 ```powershell
 if (-not $dest) { throw '沒有附件目的地：先在這個 session 跑完第一段，什麼都還沒搬' }
 robocopy "<work-dir>\attachments" $dest /E /Z /R:2 /W:2 /MT:8
-bes db verify-cas
+uv run bes db verify-cas
 ```
 
 robocopy exit ∈ {0,1,2,3} 為正常。有損壞附件 → `bes db prune-cas --yes` 後重搬（若附件根目錄含有非 CAS 檔會拒絕執行以防誤刪）。

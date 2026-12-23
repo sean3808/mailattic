@@ -322,6 +322,26 @@ def test_documented_stage35_command_keeps_only_named_domain(
     assert subjects(r.stdout) == expected
 
 
+def test_participants_domain_sees_through_a_packed_sender(customers_db: Path) -> None:
+    """#239: some senders are stored as ``Name<address>``."""
+    packed = {
+        "acme-in": "Alice<alice@Acme.example>",
+        "other-in": "alice@acme.example<dave@other.example>",
+    }
+    conn = connect_database(customers_db)
+    for subject, sender in packed.items():
+        conn.execute(
+            "UPDATE messages SET sender_email = ? WHERE subject = ?", [sender, subject]
+        )
+    conn.commit()
+    conn.close()
+
+    r = run(customers_db, "--participants-domain", "acme.example")
+
+    assert r.returncode == 0, r.stderr
+    assert subjects(r.stdout) == {"acme-in", "acme-out", "acme-upper"}
+
+
 def test_participants_domain_is_repeatable_or(customers_db: Path) -> None:
     r = run(
         customers_db,

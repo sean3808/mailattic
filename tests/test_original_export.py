@@ -3618,8 +3618,27 @@ def test_export_names_the_reason_the_server_was_unreachable(
                     + str([b'unexpected mailbox.owner "Pa\\\\ss\\"w0rd"'])
                 )
             },
-            "LOGIN command error",
+            "IMAP4.error",
             id="login-command-echoed-back",
+        ),
+        pytest.param(
+            {
+                "login_error": imaplib.IMAP4.error(
+                    b"[UNAVAILABLE] unknown domain example.com"
+                )
+            },
+            "UNAVAILABLE",
+            id="only-the-account-domain-echoed",
+        ),
+        pytest.param(
+            {"login_error": imaplib.IMAP4.error(b'bad token near "w0rd" [w0rd]')},
+            "IMAP4.error",
+            id="only-the-end-of-the-password-echoed",
+        ),
+        pytest.param(
+            {"login_error": imaplib.IMAP4.abort(b"BYE mailbox%2Eowner%40example.com")},
+            "IMAP4.abort",
+            id="account-echoed-percent-encoded",
         ),
         pytest.param(
             {
@@ -3655,7 +3674,14 @@ def test_connection_failure_never_shows_account_password_or_host(
 
     assert reason in err
     shown = err.casefold()
-    for secret in ("mailbox.owner", "w0rd", "5bc6", "\u5bc6", _CONNECT_HOST):
+    for secret in (
+        "mailbox",
+        "example.com",
+        "w0rd",
+        "5bc6",
+        "\u5bc6",
+        _CONNECT_HOST,
+    ):
         assert secret not in shown
 
 
