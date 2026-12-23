@@ -48,6 +48,7 @@ from .outbound import (
     DraftNewResult,
     DraftReplyResult,
     SmtpConfig,
+    _mcp_draft_dir,
     _prepare_draft_for_send,
     _read_marker,
     _submit_prepared_draft,
@@ -210,7 +211,7 @@ class MailWriter:
         return cls(
             attachment_root=resolve_store_root(database_path),
             database_path=resolved_database_path,
-            draft_dir=resolved_database_path.parent / "outbound" / "mcp-drafts",
+            draft_dir=_mcp_draft_dir(resolved_database_path),
         )
 
     def export_attachments(

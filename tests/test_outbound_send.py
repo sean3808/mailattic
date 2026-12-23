@@ -236,6 +236,174 @@ def test_batch_fingerprint_mismatch_refuses_only_that_draft(
     assert not _marker_path(db_path, "<batch-changed@mailattic.test>").exists()
 
 
+def _ids_carrying_a_path(mcp_draft: Path, own_draft: Path) -> dict[str, str]:
+    """Ids that carry a path. Each one resolves to an existing, reviewed draft."""
+    return {
+        "posix-traversal": f"../mcp-drafts/{mcp_draft.stem}",
+        "windows-traversal": f"..\\mcp-drafts\\{mcp_draft.stem}",
+        "absolute": str(mcp_draft.with_suffix("")),
+        "own-folder-by-path": f"./{own_draft.stem}",
+    }
+
+
+_PATH_ID_KINDS = [
+    "posix-traversal",
+    pytest.param(
+        "windows-traversal",
+        marks=pytest.mark.skipif(
+            sys.platform != "win32", reason="a backslash is not a separator here"
+        ),
+    ),
+    "absolute",
+    "own-folder-by-path",
+]
+
+
+def _drafts_reachable_by_path(tmp_path: Path) -> tuple[Path, Path]:
+    """One draft in the MCP folder, one in the CLI folder."""
+    own_draft = _write_draft(tmp_path, "draft-own", "<path-own@mailattic.test>")
+    mcp_draft = tmp_path / "outbound" / "mcp-drafts" / "draft-mcp.eml"
+    mcp_draft.parent.mkdir(parents=True)
+    mcp_draft.write_bytes(
+        own_draft.read_bytes().replace(b"path-own@", b"path-mcp@"),
+    )
+    return mcp_draft, own_draft
+
+
+@pytest.mark.parametrize("with_fingerprint", [True, False])
+@pytest.mark.parametrize("kind", _PATH_ID_KINDS)
+def test_send_draft_refuses_an_id_that_carries_a_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    with_fingerprint: bool,
+) -> None:
+    """#236, D-20260924-1 section 2: the CLI cannot reach an MCP draft."""
+    db_path = initialize_database(tmp_path / "test.db")
+    mcp_draft, own_draft = _drafts_reachable_by_path(tmp_path)
+    target = own_draft if kind == "own-folder-by-path" else mcp_draft
+    mock_smtp_ssl = MagicMock()
+    monkeypatch.setattr("mailattic.outbound.smtplib.SMTP_SSL", mock_smtp_ssl)
+    authorize = MagicMock(return_value="YES")
+    monkeypatch.setattr("mailattic.outbound._check_tty_authorization", authorize)
+
+    with pytest.raises(SendRefused, match="not a draft id"):
+        send_draft(
+            _ids_carrying_a_path(mcp_draft, own_draft)[kind],
+            db_path,
+            _smtp_config(),
+            {},
+            fingerprint=(
+                draft_fingerprint(target.read_bytes()) if with_fingerprint else None
+            ),
+        )
+
+    authorize.assert_not_called()
+    mock_smtp_ssl.assert_not_called()
+    assert not (tmp_path / "outbound" / "markers").exists()
+
+
+@pytest.mark.parametrize("with_fingerprint", [True, False])
+@pytest.mark.parametrize("kind", _PATH_ID_KINDS)
+def test_send_batch_refuses_an_id_that_carries_a_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    with_fingerprint: bool,
+) -> None:
+    db_path = initialize_database(tmp_path / "test.db")
+    mcp_draft, own_draft = _drafts_reachable_by_path(tmp_path)
+    target = own_draft if kind == "own-folder-by-path" else mcp_draft
+    path_id = _ids_carrying_a_path(mcp_draft, own_draft)[kind]
+    mock_smtp_ssl = MagicMock()
+    monkeypatch.setattr("mailattic.outbound.smtplib.SMTP_SSL", mock_smtp_ssl)
+    authorize = MagicMock(return_value="YES")
+    monkeypatch.setattr("mailattic.outbound._check_tty_authorization", authorize)
+
+    (result,) = send_batch(
+        [path_id],
+        db_path,
+        _smtp_config(),
+        {},
+        fingerprints=(
+            {path_id: draft_fingerprint(target.read_bytes())}
+            if with_fingerprint
+            else None
+        ),
+    )
+
+    assert result["outcome"] == "failed"
+    assert "not a draft id" in result["reason"]
+    authorize.assert_not_called()
+    mock_smtp_ssl.assert_not_called()
+    assert not (tmp_path / "outbound" / "markers").exists()
+
+
+def test_send_batch_refuses_only_the_id_that_carries_a_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db_path = initialize_database(tmp_path / "test.db")
+    mcp_draft, own_draft = _drafts_reachable_by_path(tmp_path)
+    path_id = f"../mcp-drafts/{mcp_draft.stem}"
+    mock_smtp = _patch_smtp(monkeypatch)
+    monkeypatch.setattr("mailattic.outbound._wait_for_batch_interval", lambda _s: None)
+
+    results = send_batch(
+        [path_id, own_draft.stem],
+        db_path,
+        _smtp_config(),
+        {},
+        fingerprints={
+            path_id: draft_fingerprint(mcp_draft.read_bytes()),
+            own_draft.stem: draft_fingerprint(own_draft.read_bytes()),
+        },
+    )
+
+    assert [r["outcome"] for r in results] == ["failed", "sent"]
+    assert mock_smtp.sendmail.call_count == 1
+    assert not _marker_path(db_path, "<path-mcp@mailattic.test>").exists()
+    assert _marker_path(db_path, "<path-own@mailattic.test>").exists()
+
+
+@pytest.mark.parametrize("command", ["send-draft", "send-batch"])
+def test_send_commands_refuse_an_id_that_carries_a_path(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    command: str,
+) -> None:
+    """#236 through the real entry point: exit 1, reason on stderr, no marker."""
+    from mailattic.cli import main
+
+    db_path = initialize_database(tmp_path / "test.db")
+    mcp_draft, _own_draft = _drafts_reachable_by_path(tmp_path)
+    path_id = f"../mcp-drafts/{mcp_draft.stem}"
+    fingerprint = draft_fingerprint(mcp_draft.read_bytes())
+    env_file = tmp_path / "smtp.env"
+    env_file.write_text(
+        "SMTP_HOST=smtp.example.com\nSMTP_PORT=465\n"
+        f"SMTP_USER={SMTP_USER}\nSMTP_PASSWORD=secret\n",
+        encoding="utf-8",
+    )
+    mock_smtp_ssl = MagicMock()
+    monkeypatch.setattr("mailattic.outbound.smtplib.SMTP_SSL", mock_smtp_ssl)
+    ids = (
+        [path_id, "--fingerprint", fingerprint]
+        if command == "send-draft"
+        else [f"{path_id}={fingerprint}"]
+    )
+
+    exit_code = main(
+        [command, *ids, "--database", str(db_path), "--env-file", str(env_file)]
+    )
+
+    assert exit_code == 1
+    assert "not a draft id" in capsys.readouterr().err
+    mock_smtp_ssl.assert_not_called()
+    assert not (tmp_path / "outbound" / "markers").exists()
+
+
 def test_from_mismatch_rejected() -> None:
     msg = EmailMessage()
     msg["From"] = "other@example.com"

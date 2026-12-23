@@ -21,6 +21,7 @@ from mailattic.outbound import (
     ENV_VAR_SMTP_ENV_FILE,
     SmtpConfig,
     _marker_path,
+    assemble_draft_new,
     assemble_draft_reply,
     send_draft,
 )
@@ -904,3 +905,176 @@ def test_attachment_retry_missing_draft_is_source_missing_and_writes_nothing(
     assert not (resolve_store_root(db_path)).exists() or not any(
         p.is_file() for p in resolve_store_root(db_path).rglob("*")
     )
+
+
+def _send_new_mail_with_failing_cas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, channel: str, payload: bytes
+):
+    """Draft and send a one-attachment mail through *channel*; its CAS write fails."""
+    db_path = initialize_database(tmp_path / "mailattic.db")
+    smtp = _patch_smtp(monkeypatch)
+    _patch_imap_client(monkeypatch)
+    attach_file = tmp_path / "contract.pdf"
+    attach_file.write_bytes(payload)
+
+    def _fail(*args, **kwargs):
+        raise OSError("Simulated disk error during CAS storage write")
+
+    if channel == "mcp":
+        env_file = tmp_path / "mcp.env"
+        env_file.write_text(
+            "\n".join(f"{k}={v}" for k, v in _MATCHING_ENV.items()) + "\n",
+            encoding="utf-8",
+        )
+        monkeypatch.setenv(ENV_VAR_SMTP_ENV_FILE, str(env_file))
+        server = create_server(database_path=db_path)
+        drafted = _call_tool(
+            server,
+            "mail_draft_new",
+            {
+                "to": ["client@example.com"],
+                "subject": "Contract",
+                "body_text": "Attached.",
+                "attachments": [str(attach_file)],
+            },
+        )
+        assert not drafted.is_error
+        draft = drafted.structured_content
+        assert draft is not None
+        draft_id, message_id = str(draft["draft_id"]), str(draft["message_id"])
+        with monkeypatch.context() as m:
+            m.setattr("mailattic.outbound.write_attachment", _fail)
+            sent = _call_tool(
+                server,
+                "mail_send",
+                {"draft_id": draft_id, "fingerprint": draft["fingerprint"]},
+            )
+        assert not sent.is_error
+    else:
+        result = _draft_new(db_path, "drafts", attach_file)
+        draft_id, message_id = result.draft_id, result.message_id
+        with monkeypatch.context() as m:
+            m.setattr("mailattic.outbound.write_attachment", _fail)
+            send_draft(
+                draft_id=draft_id,
+                database_path=db_path,
+                smtp_config=_smtp_config(),
+                env=_MATCHING_ENV,
+                fingerprint=result.fingerprint,
+            )
+    assert _read_marker_status(db_path, message_id) == "sent"
+    return db_path, draft_id, message_id, smtp
+
+
+def _draft_new(db_path: Path, folder: str, attach_file: Path):
+    return assemble_draft_new(
+        db_path,
+        own_address=SMTP_USER,
+        to=["client@example.com"],
+        subject="Contract",
+        body_text="Attached.",
+        attachments=[attach_file],
+        draft_dir=db_path.parent / "outbound" / folder,
+    )
+
+
+def _stored_attachment_payload(db_path: Path, message_id: str) -> bytes | None:
+    connection = connect_database(db_path)
+    try:
+        (row,) = connection.execute(
+            "SELECT a.storage_path FROM message_attachments a"
+            " JOIN messages m ON m.id = a.message_id WHERE m.message_id = ?",
+            [message_id],
+        ).fetchall()
+    finally:
+        connection.close()
+    if row["storage_path"] is None:
+        return None
+    return read_attachment(row["storage_path"], resolve_store_root(db_path))
+
+
+def test_attachment_retry_repairs_a_mail_sent_through_mcp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#236: an MCP draft is retained in its own folder; the retry looks there too."""
+    payload = b"mcp draft retry payload"
+    db_path, _draft_id, message_id, smtp = _send_new_mail_with_failing_cas(
+        tmp_path, monkeypatch, channel="mcp", payload=payload
+    )
+    marker_before = _marker_path(db_path, message_id).read_bytes()
+
+    first = _run_retry(db_path, tmp_path)
+
+    assert (first.recovered, first.still_failing, first.source_missing) == (1, 0, 0)
+    assert _stored_attachment_payload(db_path, message_id) == payload
+    second = _run_retry(db_path, tmp_path)
+    assert (second.recovered, second.still_failing, second.source_missing) == (0, 0, 0)
+    assert smtp.sendmail.call_count == 1
+    assert _marker_path(db_path, message_id).read_bytes() == marker_before
+
+
+@pytest.mark.parametrize(
+    ("channel", "other_folder"), [("mcp", "drafts"), ("cli", "mcp-drafts")]
+)
+def test_attachment_retry_picks_the_draft_by_message_id_when_both_folders_hold_the_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, channel: str, other_folder: str
+) -> None:
+    """#236: same draft id, same attachment name and size, but another mail."""
+    payload, other_payload = b"payload of the sent mail", b"payload of another mail!"
+    assert len(payload) == len(other_payload)
+    db_path, draft_id, message_id, _smtp = _send_new_mail_with_failing_cas(
+        tmp_path, monkeypatch, channel=channel, payload=payload
+    )
+    (tmp_path / "contract.pdf").write_bytes(other_payload)
+    other = _draft_new(db_path, other_folder, tmp_path / "contract.pdf")
+    assert other.message_id != message_id
+    other.draft_path.rename(other.draft_path.with_name(f"{draft_id}.eml"))
+
+    result = _run_retry(db_path, tmp_path)
+
+    assert (result.recovered, result.still_failing, result.source_missing) == (1, 0, 0)
+    assert _stored_attachment_payload(db_path, message_id) == payload
+
+
+def test_attachment_retry_treats_identical_copies_as_one_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#236: the same bytes in both folders leave nothing to decide."""
+    payload = b"payload of the sent mail"
+    db_path, draft_id, message_id, _smtp = _send_new_mail_with_failing_cas(
+        tmp_path, monkeypatch, channel="mcp", payload=payload
+    )
+    outbound_dir = db_path.parent / "outbound"
+    sent_draft = (outbound_dir / "mcp-drafts" / f"{draft_id}.eml").read_bytes()
+    (outbound_dir / "drafts").mkdir(exist_ok=True)
+    (outbound_dir / "drafts" / f"{draft_id}.eml").write_bytes(sent_draft)
+
+    result = _run_retry(db_path, tmp_path)
+
+    assert (result.recovered, result.still_failing, result.source_missing) == (1, 0, 0)
+    assert _stored_attachment_payload(db_path, message_id) == payload
+
+
+def test_attachment_retry_takes_neither_draft_when_the_message_id_cannot_decide(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#236: one draft id and one Message-ID in both folders, but different bytes.
+
+    Nothing says which one went out, so the failure stays open rather than
+    being filled from whichever folder happens to be looked at first.
+    """
+    payload = b"payload of the sent mail"
+    db_path, draft_id, message_id, _smtp = _send_new_mail_with_failing_cas(
+        tmp_path, monkeypatch, channel="cli", payload=payload
+    )
+    outbound_dir = db_path.parent / "outbound"
+    sent_draft = (outbound_dir / "drafts" / f"{draft_id}.eml").read_bytes()
+    edited = sent_draft.replace(b"Attached.", b"Enclosed.")
+    assert edited != sent_draft
+    (outbound_dir / "mcp-drafts").mkdir()
+    (outbound_dir / "mcp-drafts" / f"{draft_id}.eml").write_bytes(edited)
+
+    result = _run_retry(db_path, tmp_path)
+
+    assert (result.recovered, result.still_failing, result.source_missing) == (0, 1, 0)
+    assert _stored_attachment_payload(db_path, message_id) is None

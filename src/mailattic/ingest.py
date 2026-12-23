@@ -652,14 +652,20 @@ def _retry_outbound_draft_failures(
 ) -> tuple[int, int, int]:
     """#18: repair ``outbound:<draft_id>`` ledger entries from the retained draft.
 
-    Reads the draft .eml only (never SMTP, never the send-once marker). The draft
-    must carry the Message-ID of the stored mail; otherwise it is not a provable
-    source and the entry stays open. Filling goes through ``persist_message``'s
-    existing-message path, i.e. the same name+size+ledger evidence as a Sent copy.
+    Reads the draft .eml only (never SMTP, never the send-once marker), from the
+    CLI and the MCP drafts folder (#236). The draft must carry the Message-ID of
+    the stored mail; otherwise it is not a provable source and the entry stays
+    open. Filling goes through ``persist_message``'s existing-message path, i.e.
+    the same name+size+ledger evidence as a Sent copy.
     """
     from email import message_from_bytes, policy
 
-    from .outbound import _draft_dir, _normalized_from_draft
+    from .outbound import (
+        _draft_dir,
+        _is_draft_id,
+        _mcp_draft_dir,
+        _normalized_from_draft,
+    )
 
     db_file = connection.execute("PRAGMA database_list").fetchone()[2]
     if not db_file:
@@ -685,13 +691,16 @@ def _retry_outbound_draft_failures(
             " AND logical_locator = ?)"
         )
         count = connection.execute(open_sql, [locator]).fetchone()[0]
-        draft_path = _draft_dir(db_file) / f"{draft_id}.eml"
-        if (
-            not draft_id
-            or "/" in draft_id
-            or "\\" in draft_id
-            or not draft_path.is_file()
-        ):
+        draft_paths = (
+            []
+            if not _is_draft_id(draft_id)
+            else [
+                path
+                for folder in (_draft_dir(db_file), _mcp_draft_dir(db_file))
+                if (path := folder / f"{draft_id}.eml").is_file()
+            ]
+        )
+        if not draft_paths:
             missing += count
             continue
         stored = connection.execute(
@@ -700,11 +709,24 @@ def _retry_outbound_draft_failures(
             [locator],
         ).fetchall()
         try:
-            msg = message_from_bytes(draft_path.read_bytes(), policy=policy.default)
-            header_id = str(msg.get("Message-ID", "")).strip()
-            if len(stored) != 1 or not header_id or header_id != stored[0][0]:
+            # Both folders can hold this id. The stored Message-ID picks the
+            # draft, never the folder order; two different drafts carrying it
+            # cannot be told apart, so neither is used. A set, because two
+            # byte-equal copies are one draft.
+            drafts = [
+                message_from_bytes(raw, policy=policy.default)
+                for raw in {path.read_bytes() for path in draft_paths}
+            ]
+            header_id = stored[0][0] if len(stored) == 1 else None
+            matching = [
+                draft
+                for draft in drafts
+                if header_id and str(draft.get("Message-ID", "")).strip() == header_id
+            ]
+            if len(matching) != 1:
                 still_failing += count
                 continue
+            (msg,) = matching
             normalized, _ = _normalized_from_draft(
                 msg, draft_id, header_id, db_file, attachment_root=attachment_root
             )

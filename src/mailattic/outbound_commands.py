@@ -32,6 +32,7 @@ from .outbound import (
     SendRefused,
     SmtpConfig,
     _draft_dir,
+    _is_draft_id,
     _sanitize_for_terminal,
     assemble_draft_new,
     assemble_draft_reply,
@@ -767,7 +768,7 @@ def _review_draft(raw: bytes) -> str:
 
 
 def _handle_show_draft(args: argparse.Namespace) -> int:
-    if not re.fullmatch(r"[0-9A-Za-z-]+", args.draft_id):
+    if not _is_draft_id(args.draft_id):
         safe_id = _sanitize_for_terminal(repr(args.draft_id))
         print(
             f"show-draft: not a draft id: {safe_id}",
