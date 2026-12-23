@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -147,5 +149,6 @@ class AttachmentStoreTests(unittest.TestCase):
             self.assertEqual(cli_result, cli_root.resolve())
 
             env_root = str(Path(temp_dir) / "env_attachments")
-            env_result = resolve_store_root(db_path, env_override=env_root)
+            with patch.dict(os.environ, {"MAILATTIC_ATTACHMENT_ROOT": env_root}):
+                env_result = resolve_store_root(db_path)
             self.assertEqual(env_result, Path(env_root).resolve())

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sqlite3
 import sys
 from collections import Counter
@@ -592,7 +591,6 @@ def _handle_attachments(args: argparse.Namespace) -> int:
     attachment_root = resolve_store_root(
         args.database,
         cli_override=args.attachment_root,
-        env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
     )
     try:
         export_result = export_attachments(
@@ -961,6 +959,15 @@ def _print_attachment_export_summary(result: AttachmentExportResult) -> None:
 
 
 def _handle_show(args: argparse.Namespace) -> int:
+    # SQLite cannot bind a wider integer; `bes thread` refuses the same range.
+    if not -(2**63) <= args.message_id < 2**63:
+        print(
+            "Stored message identifier must be an integer within the signed "
+            "64-bit range.",
+            file=sys.stderr,
+        )
+        return 2
+
     headers_flag = args.headers_flag
     json_flag = args.json_flag
     fmt_arg = args.format

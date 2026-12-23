@@ -10,7 +10,7 @@ from urllib.parse import quote
 
 from .cjk_segmentation import segment_cjk
 from .config import path_for
-from .identity import extract_address
+from .identity import register_sender_functions
 from .models import IngestFailure, InlineImageRecord, NormalizedMessage
 from .schema import SCHEMA_SQL
 
@@ -39,21 +39,6 @@ def _recipient_domain_match(recipient_text: str | None, domain: str | None) -> i
         return 0
     pattern = "@" + re.escape(normalized_domain) + r"(?![\w.-])"
     return 1 if re.search(pattern, recipient_text, re.IGNORECASE) else 0
-
-
-def _sender_domain_match(sender: str | None, domain: str | None) -> int:
-    """True when the address in a (possibly packed ``Name<addr>``) sender ends
-    with ``@domain`` -- same address rule as ``compute_direction`` (#23)."""
-    if not sender or not domain:
-        return 0
-    suffix = "@" + domain.strip().lstrip("@").lower()
-    return 1 if extract_address(sender).endswith(suffix) else 0
-
-
-def _sender_address_match(sender: str | None, address: str | None) -> int:
-    if not sender or not address:
-        return 0
-    return 1 if extract_address(sender) == extract_address(address) else 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,14 +89,8 @@ def connect_database(
     connection.create_function(
         "recipient_domain_match", 2, _recipient_domain_match, deterministic=True
     )
-    # Same contract for sender selectors (sender_domain_sql in query.py and the
-    # contact selector in contact_history.py): see through packed Name<addr>.
-    connection.create_function(
-        "sender_domain_match", 2, _sender_domain_match, deterministic=True
-    )
-    connection.create_function(
-        "sender_address_match", 2, _sender_address_match, deterministic=True
-    )
+    # Same contract for the sender conditions of identity.py.
+    register_sender_functions(connection)
     return connection
 
 
@@ -161,10 +140,41 @@ def persist_message(
     connection: sqlite3.Connection,
     message: NormalizedMessage,
 ) -> PersistResult:
-    # Design: atomicity for the thread_key merge + insert is provided by the
-    # caller's SAVEPOINT (ingest.py._persist_extraction_results). The caller
-    # owns the connection timeout and transaction management.
+    """Store *message* whole, or raise and leave no trace of it (#234).
 
+    Never commits: the caller decides when, and may add writes that must land in
+    the same commit. Needs a connection in Python's default transaction mode, as
+    :func:`connect_database` returns it.
+    """
+    if not connection.in_transaction:
+        # No savepoint here: releasing an outermost one commits, and a sent mail
+        # must commit together with its attachment failures (#18). The first
+        # write opens a transaction that holds nothing but this mail.
+        try:
+            return _write_message(connection, message)
+        except BaseException:
+            connection.rollback()
+            raise
+
+    connection.execute("SAVEPOINT write_message")
+    try:
+        result = _write_message(connection, message)
+    except BaseException:
+        # On a full disk, for one, SQLite has already rolled everything back; the
+        # savepoint is gone, and naming it would hide the original error.
+        if connection.in_transaction:
+            connection.execute("ROLLBACK TO SAVEPOINT write_message")
+            connection.execute("RELEASE SAVEPOINT write_message")
+        raise
+    connection.execute("RELEASE SAVEPOINT write_message")
+    return result
+
+
+def _write_message(
+    connection: sqlite3.Connection,
+    message: NormalizedMessage,
+) -> PersistResult:
+    """Every write of :func:`persist_message`, which undoes them on failure."""
     stored_id = find_existing_message_id(connection, message)
     if stored_id is not None:
         return PersistResult(
@@ -300,8 +310,7 @@ def persist_message(
 
     # Assign thread_key for the new message (design.md Decision 4).
     # Late-bridging: if refs span >=2 existing components, rewrites smaller
-    # component(s) to canonical (min db_id). Atomicity guaranteed by caller's
-    # SAVEPOINT in ingest.py._persist_extraction_results.
+    # component(s) to canonical (min db_id).
     _assign_thread_key_for_new_message(
         connection,
         new_db_id=stored_message_id,
@@ -709,7 +718,7 @@ def _assign_thread_key_for_new_message(
 ) -> int:
     """Assign thread_key to a newly inserted message inside the active transaction.
 
-    Called within the caller's transaction (SAVEPOINT in ingest.py). The header
+    Called by ``persist_message``, which undoes it when anything fails. The header
     arguments are the ones stored in the new row. Returns the thread_key
     assigned to the new message.
 

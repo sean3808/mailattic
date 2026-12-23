@@ -2662,10 +2662,7 @@ def _normalized_from_draft(
     attachment_root: Path | None = None,
 ) -> tuple[NormalizedMessage, list[IngestFailure]]:
     if attachment_root is None:
-        attachment_root = resolve_store_root(
-            Path(database_path),
-            env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
-        )
+        attachment_root = resolve_store_root(Path(database_path))
     failures: list[IngestFailure] = []
     attachments = _extract_draft_attachments(
         msg, attachment_root, draft_id, message_id, failures

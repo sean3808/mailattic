@@ -25,7 +25,6 @@ def test_sync_imap_attachment_root_flag_passes_through(monkeypatch) -> None:
     assert captured["attachment_root"] == resolve_store_root(
         Path("mydb.db").resolve(),
         cli_override=Path("custom/"),
-        env_override=None,
     )
 
 
@@ -45,7 +44,6 @@ def test_sync_imap_no_flag_uses_default_resolution(monkeypatch) -> None:
     assert captured["attachment_root"] == resolve_store_root(
         Path("mydb.db").resolve(),
         cli_override=None,
-        env_override=None,
     )
     expected_default = Path("mydb.db").resolve().parent / "attachments"
     assert captured["attachment_root"] == expected_default

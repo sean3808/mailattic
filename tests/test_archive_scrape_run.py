@@ -18,8 +18,10 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
 import requests
 
+from mailattic import archive_scrape, storage
 from mailattic.archive_scrape import (
     EXIT_OK,
     EXIT_PARTIAL_FAILURE,
@@ -425,6 +427,89 @@ class TestRunScrapePerEntryFaultTolerance(unittest.TestCase):
         self.assertEqual(summary.errors, 1)
         self.assertEqual(summary.exit_code, EXIT_OK)
         self.assertEqual(summary.fetched_messages, 2)
+
+
+def test_a_mail_that_failed_midway_is_not_stored_with_the_next_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#234: the next mail's commit used to store the half-written one as well."""
+    day = date(2026, 5, 18)
+    sender = "sean3808@mailattic.test"
+    rows = [
+        ListRowMeta(
+            time_str=f"1{i}:00:00",
+            sender=sender,
+            recipient="a@example.com",
+            message_id=f"mid{i}@mailattic.test",
+            subject=f"Subject {i}",
+            entry_id=i,
+        )
+        for i in (1, 2)
+    ]
+    for name, stub in {
+        "load_credentials": lambda: MagicMock(url=_BASE_URL),
+        "build_session": lambda _creds: MagicMock(spec=requests.Session),
+        "_fetch_list_page": lambda *_args: "",
+        "parse_date_options": lambda _html: [day],
+        "parse_list_rows": lambda _html: rows,
+        "_fetch_detail_q1": lambda _session, _url, entry_id, *_a, **_k: str(entry_id),
+        "parse_detail_header": lambda html, **_kwargs: _make_detail_header(
+            message_id=f"<mid{html}@mailattic.test>"
+        ),
+        "_extract_cf_filename": lambda html: f"entry{html}.eml.content",
+        "_fetch_detail_body": lambda *_args: "",
+        "parse_detail_body": lambda _html: "body text",
+        "parse_attachment_links": lambda _html: [],
+    }.items():
+        monkeypatch.setattr(archive_scrape, name, stub)
+
+    def scrape() -> ScrapeSummary:
+        return run_scrape(
+            day,
+            day,
+            senders=frozenset({sender}),
+            database_path=tmp_path / "mail.db",
+            log_dir=tmp_path / "logs",
+        )
+
+    def stored() -> tuple[list[str], int]:
+        connection = connect_database(tmp_path / "mail.db", create=False)
+        try:
+            return (
+                [
+                    row["message_id"]
+                    for row in connection.execute(
+                        "SELECT message_id FROM messages ORDER BY message_id"
+                    )
+                ],
+                connection.execute(
+                    "SELECT COUNT(*) FROM message_fts WHERE message_fts MATCH 'body'"
+                ).fetchone()[0],
+            )
+        finally:
+            connection.close()
+
+    # Segmentation runs after the mail and its recipients are written.
+    real_segment = storage.segment_cjk
+    calls = 0
+
+    def fail_on_the_first_mail(text: str) -> str:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("injected failure")
+        return real_segment(text)
+
+    monkeypatch.setattr(storage, "segment_cjk", fail_on_the_first_mail)
+
+    summary = scrape()
+    assert (summary.inserted_messages, summary.errors) == (1, 1)
+    assert stored() == (["<mid2@mailattic.test>"], 1)
+
+    # Not a duplicate, so fetching the day again completes the archive.
+    again = scrape()
+    assert (again.inserted_messages, again.skipped_duplicates) == (1, 1)
+    assert stored() == (["<mid1@mailattic.test>", "<mid2@mailattic.test>"], 2)
 
 
 # ---------------------------------------------------------------------------

@@ -58,7 +58,12 @@ _PROTECTED_BASENAMES = {path.name for path in _PROTECTED_CREDENTIALS_PATHS}
 @pytest.fixture(autouse=True)
 def isolate_machine_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("MAILATTIC_CONFIG", str(tmp_path / "missing-config.toml"))
-    for name in ("MAILATTIC_DB", "MAILATTIC_SMTP_ENV_FILE", "MAIL_SERVER_ENV_PATH"):
+    for name in (
+        "MAILATTIC_DB",
+        "MAILATTIC_ATTACHMENT_ROOT",
+        "MAILATTIC_SMTP_ENV_FILE",
+        "MAIL_SERVER_ENV_PATH",
+    ):
         monkeypatch.delenv(name, raising=False)
 
 

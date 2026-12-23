@@ -16,6 +16,7 @@ from mailattic.outbound_commands import (
     _handle_send_batch,
     _handle_send_draft,
 )
+from mailattic.query import check_recipient_familiarity
 from mailattic.storage import (
     connect_database,
     initialize_database,
@@ -269,6 +270,75 @@ def test_draft_reply_cli_quoted_local_part_at_domain(
     stdout = capsys.readouterr().out
     assert "Recipient check:" in stdout
     assert f"{quoted_addr}: never seen (domain seen)" in stdout
+
+
+_NEVER = "never seen"
+_DOMAIN_SEEN = "never seen (domain seen)"
+
+
+@pytest.mark.parametrize(
+    ("stored_sender", "address", "mark"),
+    [
+        ("Vendor<vendor@client.example>", "vendor@client.example", "seen"),
+        ("Vendor Ltd <Vendor@Client.Example>", "vendor@client.example", "seen"),
+        ("Vendor<vendor@client.example>", "new@client.example", _DOMAIN_SEEN),
+        ("Vendor Ltd <Vendor@Client.Example>", "new@client.example", _DOMAIN_SEEN),
+        # The address or domain is only part of what is stored, or only its name.
+        ("Vendor<xvendor@client.example>", "vendor@client.example", _DOMAIN_SEEN),
+        ("Vendor<vendor@evilclient.example>", "vendor@client.example", _NEVER),
+        ("Vendor<vendor@client.example.other.test>", "vendor@client.example", _NEVER),
+        ("vendor@client.example <x@other.test>", "vendor@client.example", _NEVER),
+        (f"Someone<someone@{GMAIL}>", f"new@{GMAIL}", _NEVER),
+    ],
+)
+def test_familiarity_sees_through_a_packed_sender(
+    tmp_path: Path, stored_sender: str, address: str, mark: str
+) -> None:
+    """#239: some stored senders are ``Name<address>`` in one field."""
+    db_path = initialize_database(tmp_path / "evidence.db")
+    _seed_custom_message(
+        db_path, message_id="<packed@mailattic.test>", sender_email=stored_sender
+    )
+
+    [result] = check_recipient_familiarity(db_path, [address])
+
+    assert result.mark == mark
+
+
+def test_draft_new_cli_marks_a_packed_sender_as_seen(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_path = initialize_database(tmp_path / "evidence.db")
+    _seed_custom_message(
+        db_path,
+        message_id="<packed@mailattic.test>",
+        sender_email="Vendor<vendor@client.example>",
+    )
+    body_file = tmp_path / "body.txt"
+    body_file.write_text("Hello", encoding="utf-8")
+    args = build_parser().parse_args(
+        [
+            "draft-new",
+            "--to",
+            "vendor@client.example",
+            "--to",
+            "new@client.example",
+            "--subject",
+            "Hello",
+            "--body-from",
+            str(body_file),
+            "--database",
+            str(db_path),
+            "--env-file",
+            str(_placeholder_env_file(tmp_path)),
+        ]
+    )
+
+    assert _handle_draft_new(args) == 0
+
+    stdout = capsys.readouterr().out
+    assert "vendor@client.example: seen" in stdout
+    assert "new@client.example: never seen (domain seen)" in stdout
 
 
 def test_plain_reply_all_draft_prints_no_recipient_check_and_no_bcc_self(

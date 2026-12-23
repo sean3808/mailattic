@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from .attachment_store import (
-    resolve_store_root,
+    store_root_beside,
     verify_cas,
     verify_cas_references,
 )
@@ -144,7 +144,7 @@ def run_rebuild(
     context = RebuildContext(
         work_dir=resolved_work_dir,
         stage_db=resolved_stage_db,
-        attachment_root=resolve_store_root(resolved_stage_db),
+        attachment_root=store_root_beside(resolved_stage_db),
         pst_paths=tuple(
             Path(path).expanduser().resolve() for path in (pst_paths or [])
         ),

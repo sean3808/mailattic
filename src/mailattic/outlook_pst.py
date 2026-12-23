@@ -51,7 +51,7 @@ OL_EMBEDDED_ITEM = 5
 def resolve_extraction_summary_root(database_path: str | Path) -> Path:
     """Resolve the recipient-extraction runtime root from the database path.
 
-    Mirrors `attachment_store.resolve_store_root`: derived from the resolved
+    Mirrors `attachment_store.store_root_beside`: derived from the resolved
     database location, never from this module's own file location. A
     `__file__`-relative default is only correct when the package runs out of
     a checkout; under the released wheel it resolves inside site-packages.
