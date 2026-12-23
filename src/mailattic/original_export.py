@@ -1395,19 +1395,64 @@ _IMAP_RESPONSE_CODE_RE = re.compile(
 )
 
 
-def _describe_connect_failure(exc: Exception, env: Mapping[str, str]) -> str:
-    """Say why connecting failed without the account, password or host.
+def _describe_imap_failure(exc: Exception, env: Mapping[str, str]) -> str:
+    """Say why an IMAP call failed without the account, password or host.
 
     A server may repeat any part of the login command in its reply, in any
-    encoding, so nothing of an IMAP reply is shown except a known response code.
-    Errors from below IMAP come from this machine and can name only the host.
+    encoding, so nothing of an IMAP reply is shown except a known response code
+    (NativeImapClient raises RuntimeError with the reply for a non-OK answer).
+    A ValueError quotes the value it rejected, so only its class is shown. Other
+    errors come from below IMAP, on this machine, and can name only the host.
     """
     name = type(exc).__qualname__
-    if isinstance(exc, imaplib.IMAP4.error):
+    if isinstance(exc, ValueError):
+        return name
+    if isinstance(exc, (imaplib.IMAP4.error, RuntimeError)):
         code = _IMAP_RESPONSE_CODE_RE.search(str(exc))
         return f"{name}: {code.group(0) if code else 'the server gave no reason code'}"
     text = re.sub(re.escape(env["IMAP_HOST"]), "***", str(exc), flags=re.IGNORECASE)
     return _cap_failure_reason(name, text)
+
+
+class _RedactedErrorClient:
+    """The client calls the lookup makes, with failures stripped of server text.
+
+    ``_find_imap_rfc822`` builds its reason from the text of the failed call, and
+    a reply draft shows that reason (#249). The lookup decides by kind of error,
+    so a failure keeps its kind; an error that is not an IMAP failure is untouched.
+    """
+
+    def __init__(self, client: Any, env: Mapping[str, str]) -> None:
+        self._client = client
+        self._env = env
+
+    def _call(self, method: str, *args: object) -> Any:
+        try:
+            return getattr(self._client, method)(*args)
+        except _IMAP_CONNECTION_ERRORS as exc:
+            raise imaplib.IMAP4.abort(_describe_imap_failure(exc, self._env)) from None
+        except imaplib.IMAP4.error as exc:
+            raise imaplib.IMAP4.error(_describe_imap_failure(exc, self._env)) from None
+        except (RuntimeError, ValueError) as exc:
+            raise RuntimeError(_describe_imap_failure(exc, self._env)) from None
+
+    def select_folder(self, folder_name: str) -> None:
+        self._call("select_folder", folder_name)
+
+    def search_uids_by_message_id(self, term: str) -> list[int]:
+        return self._call("search_uids_by_message_id", term)
+
+    def fetch_rfc822(self, uid: int) -> bytes:
+        return self._call("fetch_rfc822", uid)
+
+    def list_folders(self) -> list[Any]:
+        return self._call("list_folders")
+
+    @property
+    def skipped_listings(self) -> list[str]:
+        """Why each listing was skipped, without the server line after the colon."""
+        skipped = getattr(self._client, "skipped_listings", []) or []
+        return [reason.partition(":")[0] for reason in skipped]
 
 
 def _load_default_imap_client(env_file: Path | None = None) -> Any | None:
@@ -1436,7 +1481,7 @@ def _load_default_imap_client(env_file: Path | None = None) -> Any | None:
     try:
         return NativeImapClient(env)
     except (*_IMAP_CONNECTION_ERRORS, imaplib.IMAP4.error) as exc:
-        raise _ImapConnectError(_describe_connect_failure(exc, env)) from None
+        raise _ImapConnectError(_describe_imap_failure(exc, env)) from None
     except ValueError as exc:
         raise _ImapConnectError(
             f"an IMAP setting has an unusable value ({type(exc).__name__})"
@@ -1529,12 +1574,13 @@ def imap_original_fetcher(
     """A reply draft's way to fetch the original it quotes (#136).
 
     Uses the IMAP account in the send settings and the same verified lookup as
-    original export. An unfetchable source, missing settings, an IMAP connection
+    original export. An unfetchable source, unusable settings, an IMAP connection
     or protocol error, a missing original, and any error the lookup reports
     (including ones it catches itself) raise :class:`OriginalUnavailable`, so the
-    draft falls back to the stored text and reports why. Any other exception
-    propagates unchanged. PST anchors are not fetched: Outlook does not yield
-    RFC822.
+    draft falls back to the stored text and reports why. The reason reaches the
+    CLI and CoWork, so it never holds what the server wrote or a setting's value
+    (#249). Any other exception propagates unchanged. PST anchors are not
+    fetched: Outlook does not yield RFC822.
     """
     factory = client_factory or send_settings_imap_client
 
@@ -1560,16 +1606,21 @@ def imap_original_fetcher(
             client = factory(env)
         except (*_IMAP_CONNECTION_ERRORS, imaplib.IMAP4.error) as exc:
             raise OriginalUnavailable(
-                f"IMAP server connection failed: {exc}",
+                f"IMAP server connection failed: {_describe_imap_failure(exc, env)}",
                 category="temporary",
-            ) from exc
+            ) from None
+        except ValueError as exc:
+            raise OriginalUnavailable(
+                f"an IMAP setting has an unusable value ({type(exc).__name__})",
+                category="settings",
+            ) from None
         try:
-            rfc822, err = _find_imap_rfc822(client, message)
+            rfc822, err = _find_imap_rfc822(_RedactedErrorClient(client, env), message)
         except (*_IMAP_CONNECTION_ERRORS, imaplib.IMAP4.error) as exc:
             raise OriginalUnavailable(
-                f"IMAP lookup failed: {exc}",
+                f"IMAP lookup failed: {_describe_imap_failure(exc, env)}",
                 category="temporary",
-            ) from exc
+            ) from None
         finally:
             with contextlib.suppress(Exception):
                 client.close()
