@@ -959,6 +959,15 @@ def _print_attachment_export_summary(result: AttachmentExportResult) -> None:
 
 
 def _handle_show(args: argparse.Namespace) -> int:
+    # SQLite cannot bind a wider integer; `bes thread` refuses the same range.
+    if not -(2**63) <= args.message_id < 2**63:
+        print(
+            "Stored message identifier must be an integer within the signed "
+            "64-bit range.",
+            file=sys.stderr,
+        )
+        return 2
+
     headers_flag = args.headers_flag
     json_flag = args.json_flag
     fmt_arg = args.format

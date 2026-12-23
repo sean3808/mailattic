@@ -541,7 +541,7 @@ _PST_UNCONFIRMED = (
     None,
     "A matching table row was found but could not be confirmed.",
 )
-_MAX_PST_FAILURE_REASON_CHARS = 200
+_MAX_FAILURE_REASON_CHARS = 200
 
 
 class _VerificationError(Exception):
@@ -556,10 +556,14 @@ def _format_pst_failure_reason(exc: BaseException) -> str:
         if isinstance(exc, _VerificationError) and exc.__cause__ is not None
         else exc
     )
-    msg = " ".join(str(cause).split())
-    reason = f"{type(cause).__name__}: {msg}" if msg else type(cause).__name__
-    if len(reason) > _MAX_PST_FAILURE_REASON_CHARS:
-        return reason[: _MAX_PST_FAILURE_REASON_CHARS - 3] + "..."
+    return _cap_failure_reason(type(cause).__name__, str(cause))
+
+
+def _cap_failure_reason(type_name: str, text: str) -> str:
+    msg = " ".join(text.split())
+    reason = f"{type_name}: {msg}" if msg else type_name
+    if len(reason) > _MAX_FAILURE_REASON_CHARS:
+        return reason[: _MAX_FAILURE_REASON_CHARS - 3] + "..."
     return reason
 
 
@@ -1380,21 +1384,65 @@ def _find_imap_rfc822(
     )
 
 
+class _ImapConnectError(Exception):
+    """The default IMAP client could not be created; the message is safe to show."""
+
+
+def _describe_connect_failure(exc: Exception, env: Mapping[str, str]) -> str:
+    """Format *exc* as ``Type: message`` without the account, password or host.
+
+    A server may echo the login command. Backslashes are dropped from both sides
+    because quoting the command and formatting its bytes each add some.
+    """
+    raw = exc.args[0] if exc.args else ""
+    text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(exc)
+    text = text.replace("\\", "")
+    account = env["IMAP_USER"]
+    private = {
+        value.replace("\\", "")
+        for value in (
+            account,
+            account.partition("@")[0],
+            env["IMAP_PASSWORD"],
+            env["IMAP_HOST"],
+        )
+    }
+    for value in sorted(filter(None, private), key=len, reverse=True):
+        text = re.sub(re.escape(value), "***", text, flags=re.IGNORECASE)
+    return _cap_failure_reason(type(exc).__qualname__, text)
+
+
 def _load_default_imap_client(env_file: Path | None = None) -> Any | None:
-    from .config import ConfigError, path_for
+    """Connect with the configured IMAP settings; ``None`` when the file is missing.
 
+    Raises :class:`_ImapConnectError` for unusable settings or a failed
+    connection. A ``ValueError`` is named by its class only: its text quotes the
+    settings value (or password character) it rejected.
+    """
+    from .config import path_for
+    from .imap_native import NativeImapClient
+    from .imap_runtime import load_env_file
+
+    resolved_env = env_file if env_file is not None else path_for("imap_env_file")
+    if not resolved_env.exists():
+        return None
     try:
-        from .imap_native import NativeImapClient
-        from .imap_runtime import load_env_file
-
-        resolved_env = env_file if env_file is not None else path_for("imap_env_file")
-        if resolved_env.exists():
-            return NativeImapClient(load_env_file(resolved_env))
-    except ConfigError:
-        raise
-    except Exception:
-        pass
-    return None
+        env = load_env_file(resolved_env)
+    except (OSError, ValueError) as exc:
+        raise _ImapConnectError(
+            f"the IMAP settings file could not be read ({type(exc).__name__})"
+        ) from None
+    missing = missing_imap_send_keys(env)
+    if missing:
+        raise _ImapConnectError(f"the IMAP settings have no {', '.join(missing)}")
+    try:
+        return NativeImapClient(env)
+    except (*_IMAP_CONNECTION_ERRORS, imaplib.IMAP4.error) as exc:
+        raise _ImapConnectError(_describe_connect_failure(exc, env)) from None
+    except ValueError as exc:
+        raise _ImapConnectError(
+            f"an IMAP setting has an unusable value ({type(exc).__name__})"
+        ) from None
 
 
 def export_from_imap(
@@ -1410,9 +1458,17 @@ def export_from_imap(
 
     # A client created here is closed here; an injected one is the caller's.
     owns_client = imap_client is None
-    client = imap_client or _load_default_imap_client(env_file)
+    try:
+        client = imap_client or _load_default_imap_client(env_file)
+        reason = "the IMAP settings file was not found"
+    except _ImapConnectError as exc:
+        client = None
+        reason = str(exc)
     if client is None:
-        return replace(base, detail="IMAP server connection could not be established.")
+        return replace(
+            base,
+            detail=f"IMAP server connection could not be established: {reason}",
+        )
 
     try:
         rfc822, err = _find_imap_rfc822(client, message)

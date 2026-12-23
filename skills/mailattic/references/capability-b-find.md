@@ -145,7 +145,7 @@ One row per attachment. Cite the source mail by `rfc_message_id` or `dedup_key`.
 `bes export-original <db_id> --copy-to <dir>` retrieves the original from its source (`.msg` through Outlook for PST mail, `.eml` from the mail server for synced and sent mail), for checking tables or layout in Outlook. Read the status before telling Sean anything:
 
 - `not_found`: the source was searched completely and the mail is not there.
-- `failed`: the tool could not be sure (part of the source unreadable, several copies found, Outlook not running, the PST not open in Outlook, a scraped mail with no original). Relay it as "could not be retrieved automatically; find it in Outlook by subject, sender and date", never as "the mail does not exist".
+- `failed`: the tool could not be sure (part of the source unreadable, several copies found, Outlook not running, the PST not open in Outlook, the mail server unreachable or refusing the login, a scraped mail with no original). Relay it as "could not be retrieved automatically; find it in Outlook by subject, sender and date", never as "the mail does not exist".
 
 `bes show <db_id> --headers` prints the original header section (route, source IP, SPF/DKIM) for mail synced since headers were kept; older mail says no header data is available. Headers name internal hosts and addresses: quote only the lines the question needs.
 
