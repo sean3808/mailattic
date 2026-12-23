@@ -24,6 +24,10 @@ def build_participant_search_text(display_name: str | None, email: str | None) -
     return " ".join(parts)
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def format_sent_at(raw_sent_at: object) -> str | None:
     """Normalize a stored ``sent_at`` string for output.
 

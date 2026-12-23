@@ -208,8 +208,15 @@ class _NoCloseConnection:
     def executemany(self, *args, **kwargs):
         return self._connection.executemany(*args, **kwargs)
 
+    @property
+    def in_transaction(self) -> bool:
+        return self._connection.in_transaction
+
     def commit(self) -> None:
         self._connection.commit()
+
+    def rollback(self) -> None:
+        self._connection.rollback()
 
     def close(self) -> None:
         return None
