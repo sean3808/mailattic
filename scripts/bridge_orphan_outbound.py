@@ -1,4 +1,18 @@
-"""Infer low-confidence bridges for header-less outbound thread orphans."""
+"""Infer low-confidence bridges for header-less outbound thread orphans.
+
+Usage:
+    uv run python scripts/bridge_orphan_outbound.py [--database <path>]
+        [--confirm]
+
+Without ``--database`` the target is ``MAILATTIC_DB``, else the ``database``
+key of the config file (the same resolution as ``bes``).
+Default mode is a dry run; ``--confirm`` is required to write.
+
+Exit codes:
+    0 — dry-run report printed, or confirmed write applied
+    1 — database file not found
+    2 — no database named and the config cannot provide one
+"""
 
 from __future__ import annotations
 
@@ -15,8 +29,13 @@ SRC_ROOT = REPO_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
+from mailattic.config import ConfigError  # noqa: E402
 from mailattic.identity import resolve_self_addresses  # noqa: E402
 from mailattic.query import _tokenize_references  # noqa: E402
+from mailattic.storage import (  # noqa: E402
+    ENV_VAR_DB,
+    resolve_database_default,
+)
 from mailattic.thread_key import compute_thread_keys  # noqa: E402
 
 DEFAULT_TIME_WINDOW = timedelta(days=30)
@@ -425,8 +444,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--database",
         type=Path,
-        default=REPO_ROOT / "mailattic.db",
-        help="SQLite database path.",
+        default=None,
+        help=(
+            f"SQLite database path (default: ${ENV_VAR_DB} env var, else "
+            "the `database` key of the config file)."
+        ),
     )
     parser.add_argument(
         "--confirm",
@@ -438,10 +460,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    return run_bridge_backfill(
-        args.database.expanduser().resolve(),
-        confirm=args.confirm,
-    )
+    try:
+        database_path = resolve_database_default(args.database).expanduser().resolve()
+    except ConfigError as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 2
+
+    if not database_path.exists():
+        print(f"[error] Database not found: {database_path}", file=sys.stderr)
+        return 1
+
+    return run_bridge_backfill(database_path, confirm=args.confirm)
 
 
 if __name__ == "__main__":

@@ -61,9 +61,13 @@ Usage:
         uv run python scripts/backfill_folder_path_mutf7.py --confirm \
             [--database <path>]
 
+Without ``--database`` the target is ``MAILATTIC_DB``, else the ``database``
+key of the config file (the same resolution as ``bes``).
+
 Exit codes:
     0 — ran to completion (dry-run report, or confirmed write applied)
     1 — database file not found
+    2 — no database named and the config cannot provide one
 """
 
 from __future__ import annotations
@@ -82,13 +86,14 @@ SRC_ROOT = REPO_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
+from mailattic.config import ConfigError  # noqa: E402
 from mailattic.mutf7 import decode_mutf7  # noqa: E402
-from mailattic.storage import connect_database  # noqa: E402
+from mailattic.storage import (  # noqa: E402
+    ENV_VAR_DB,
+    connect_database,
+    resolve_database_default,
+)
 
-# ---------------------------------------------------------------------------
-# Default DB path (mirrors CLI convention — absolute, cwd-invariant)
-# ---------------------------------------------------------------------------
-_DEFAULT_DB = REPO_ROOT / "mailattic.db"
 _IMAP_PST_SOURCE_PREFIX = "imap:"
 _DEFAULT_SAMPLE_SIZE = 10
 
@@ -348,9 +353,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--database",
         type=Path,
-        default=_DEFAULT_DB,
+        default=None,
         metavar="PATH",
-        help=f"Path to the SQLite database (default: {_DEFAULT_DB})",
+        help=(
+            f"Path to the SQLite database (default: ${ENV_VAR_DB} env var, else "
+            "the `database` key of the config file)."
+        ),
     )
     p.add_argument(
         "--confirm",
@@ -365,7 +373,11 @@ def _build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
-    database_path: Path = args.database.expanduser().resolve()
+    try:
+        database_path = resolve_database_default(args.database).expanduser().resolve()
+    except ConfigError as exc:
+        print(f"[error] {exc}", file=sys.stderr)
+        return 2
 
     if not database_path.exists():
         print(f"[error] Database not found: {database_path}", file=sys.stderr)
