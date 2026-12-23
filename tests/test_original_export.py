@@ -3393,21 +3393,43 @@ _UNPARSABLE_HEADERS = {
 }
 
 
+# The policy hands such a header back as its raw string (#209), so the candidate
+# is read and compared like any other one.
 @pytest.mark.parametrize(
-    ("route", "eml", "message_id"),
+    ("route", "eml", "message_id", "status", "detail"),
     [
-        # Without a Message-ID the From header is parsed (recorded UID only).
-        ("fetch-recorded-uid", _UNPARSABLE_HEADERS["index-error"], None),
-        ("fetch-recorded-uid", _UNPARSABLE_HEADERS["recursion-error"], None),
+        # Without a Message-ID the From header is compared (recorded UID only).
+        (
+            "fetch-recorded-uid",
+            _UNPARSABLE_HEADERS["index-error"],
+            None,
+            "failed",
+            "has no Message-ID",
+        ),
+        (
+            "fetch-recorded-uid",
+            _UNPARSABLE_HEADERS["recursion-error"],
+            None,
+            "failed",
+            "has no Message-ID",
+        ),
         # A search hit is verified by its Message-ID header.
         (
             "fetch-other-hit",
             b"Message-ID: " + b"(" * 5000 + b"\r\n\r\n",
             "<lookup@example.com>",
+            "not_found",
+            "not found",
         ),
         # The stdlib parser raises UnboundLocalError on this Message-ID.
         *(
-            (route, b"Message-ID: <a@[ >\r\n\r\n", "<lookup@example.com>")
+            (
+                route,
+                b"Message-ID: <a@[ >\r\n\r\n",
+                "<lookup@example.com>",
+                "not_found",
+                "not found",
+            )
             for route in ("fetch-recorded-uid", "fetch-recorded-hit", "fetch-other-hit")
         ),
     ],
@@ -3420,16 +3442,33 @@ _UNPARSABLE_HEADERS = {
         "other-hit-unbound-local",
     ],
 )
-def test_imap_invalid_header_data_is_unreadable(
-    tmp_path: Path, route: str, eml: bytes, message_id: str | None
+def test_imap_invalid_header_data_is_not_this_message(
+    tmp_path: Path,
+    route: str,
+    eml: bytes,
+    message_id: str | None,
+    status: str,
+    detail: str,
 ) -> None:
     message, client = _lookup_case(route, eml=eml, message_id=message_id)
 
     result = export_from_imap(message, tmp_path / "original.eml", imap_client=client)
 
-    assert result.status == "failed"
-    assert "could not be read" in (result.detail or "")
+    assert result.status == status
+    assert detail in (result.detail or "")
     assert not list(tmp_path.iterdir())
+
+
+def test_imap_unparsable_message_id_equal_to_the_stored_one_exports(
+    tmp_path: Path,
+) -> None:
+    eml = b"Message-ID: <a@[ >\r\nSubject: Lookup\r\n\r\nBody\r\n"
+    message, client = _lookup_case("fetch-recorded-uid", eml=eml, message_id="<a@[ >")
+
+    result = export_from_imap(message, tmp_path / "original.eml", imap_client=client)
+
+    assert result.status == "exported"
+    assert (tmp_path / "original.eml").read_bytes() == eml
 
 
 def test_imap_date_parsing_type_error_propagates(

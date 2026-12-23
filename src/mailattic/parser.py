@@ -253,26 +253,27 @@ _NON_BYTE_SURROGATE = re.compile("[\ud800-\udc7f\udd00-\udfff]")
 
 
 class _FieldTolerantPolicy(policy.EmailPolicy):
-    """``policy.default``, but one undecodable header no longer fails the mail (#288).
+    """``policy.default``, but one unparsable header no longer fails the mail (#288).
 
-    A sender-controlled RFC 2231 parameter (``filename*=`` / ``name*=``) that
-    declares a stateful charset (iso-2022-jp, utf-16, utf-7 ...) with bytes
-    invalid in it makes the stdlib header parser raise ``UnicodeDecodeError``
-    -- from ``get_content_type()`` inside the parse itself, so no call site
-    can guard it. Only that field is degraded: it is handed back the way
-    ``compat32`` does, as a plain string whose parameters the legacy decoder
-    reads with replacement characters. Headers that parse today never reach
-    the fallback.
+    The stdlib header parser raises on some sender-controlled values:
+    ``UnicodeError`` on bytes invalid in a declared stateful charset,
+    ``UnboundLocalError`` on ``Message-ID: <a@[ >``, ``IndexError`` on
+    ``From: (0):x``, ``RecursionError`` on deeply nested comments (#209).
+    Some of these come from ``get_content_type()`` inside the parse itself,
+    so no call site can guard them. Whatever it raises, only that field is
+    degraded: it is handed back the way ``compat32`` does, as the raw string
+    (a ``Header`` object when it holds non-ASCII bytes), which has none of the
+    ``policy.default`` header attributes. Headers that parse never reach the
+    fallback.
     """
 
     def header_fetch_parse(self, name: str, value: str) -> Any:
         try:
             return super().header_fetch_parse(name, value)
-        except UnicodeError:
-            # UnicodeDecodeError: bytes invalid in the declared charset.
-            # UnicodeEncodeError: the declared charset (utf-7) decoded to a
-            # lone surrogate and the stdlib's own sanitiser choked on it --
-            # in a parameter or in an encoded-word of any header (From, To).
+        except Exception:
+            # Any type, not a list: a missed one stops that folder's sync for
+            # good. The try covers the single stdlib call, so no error of this
+            # repo's own code is hidden.
             return policy.compat32.header_fetch_parse(name, value)
 
 
@@ -832,7 +833,7 @@ def _repair_mislabelled_names(
     for name, value in message.raw_items():
         if name.casefold() != header_name:
             continue
-        for display, address in getaddresses([_FOLD.sub("", str(value))]):
+        for display, address in _getaddresses([_FOLD.sub("", str(value))]):
             if address and "=?" in display:
                 key = address.casefold()
                 decoded = decode_header_text(display)
@@ -957,17 +958,31 @@ def _parse_eml_file(
 
 
 def _parse_single_address(raw_header: str | None) -> tuple[str | None, str | None]:
-    addresses = getaddresses([raw_header] if raw_header else [])
+    addresses = _getaddresses([raw_header] if raw_header else [])
     if not addresses:
         return (None, None)
     name, email_address = addresses[0]
     return (name or None, email_address or None)
 
 
+def _getaddresses(values: list[str]) -> list[tuple[str, str]]:
+    """``getaddresses``, giving nothing for a value it raises on (#209).
+
+    It recurses into nested comments, so a header the policy degraded to its
+    raw string can raise here again. The other values keep their addresses.
+    """
+    try:
+        return getaddresses(values)
+    except Exception:
+        if len(values) < 2:
+            return []
+        return [pair for value in values for pair in _getaddresses([value])]
+
+
 def _parse_address_list(raw_headers: list[str]) -> list[dict[str, str | None]]:
     return [
         {"name": name or None, "email": email_address or None}
-        for name, email_address in getaddresses(raw_headers)
+        for name, email_address in _getaddresses(raw_headers)
     ]
 
 
@@ -980,7 +995,8 @@ def _parse_datetime_candidates(
         if raw_header is None:
             continue
 
-        normalized = raw_header.strip()
+        # A degraded header can be a ``Header`` object, which has no ``strip``.
+        normalized = str(raw_header).strip()
         if not normalized:
             continue
 
