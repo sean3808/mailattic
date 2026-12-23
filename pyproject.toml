@@ -7,7 +7,7 @@ name = "mailattic"
 version = "0.1.0"
 description = "Local PST email evidence ingestion and query tool"
 readme = "README.md"
-requires-python = ">=3.13.4"
+requires-python = ">=3.13.14"
 dependencies = [
     "tzdata>=2024.1; sys_platform == 'win32'",
     "requests>=2.32",
