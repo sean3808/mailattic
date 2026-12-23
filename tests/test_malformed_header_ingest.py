@@ -77,7 +77,7 @@ def _sync(tmp_path: Path, fetch_map: dict[int, bytes]) -> None:
         search_map={"INBOX": sorted(fetch_map)},
         fetch_map=fetch_map,
     )
-    sync_native(
+    result = sync_native(
         env=_TEST_ENV,
         database_path=tmp_path / "test.db",
         maildir_root=tmp_path / "maildir",
@@ -85,6 +85,7 @@ def _sync(tmp_path: Path, fetch_map: dict[int, bytes]) -> None:
         log_dir=tmp_path / "logs",
         client_factory=lambda env: NativeImapClient(env, _connection=connection),
     )
+    assert result.exit_code == 0
 
 
 def _rows(tmp_path: Path, sql: str) -> list[sqlite3.Row]:
