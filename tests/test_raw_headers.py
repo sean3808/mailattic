@@ -27,7 +27,7 @@ from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Ensure src/ and scripts/ are importable (mirrors tests/__init__.py approach
-# used by test_backfill_thread_key.py and test_attachment_backfill.py).
+# used by test_backfill_thread_key.py).
 # ---------------------------------------------------------------------------
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SRC_ROOT = REPO_ROOT / "src"
@@ -167,9 +167,8 @@ def _write_fake_readpst_for_eml(temp_root: Path, fixture_dir: Path) -> Path:
     """Write a fake readpst .cmd that copies fixture_dir into the -o output dir.
 
     The fixture_dir should already contain the .eml files to be served.
-    Uses robocopy to copy the entire fixture tree (same pattern as
-    test_attachment_backfill.py) so that ReadpstParser.iter_extraction_results
-    picks up the *.eml files via rglob.
+    Uses robocopy to copy the entire fixture tree so that
+    ReadpstParser.iter_extraction_results picks up the *.eml files via rglob.
     """
     fake_readpst = temp_root / "fake-readpst.cmd"
     fake_readpst.write_text(
