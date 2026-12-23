@@ -137,6 +137,12 @@ CREATE INDEX IF NOT EXISTS idx_messages_sender_email
 CREATE INDEX IF NOT EXISTS idx_messages_sent_at
     ON messages(sent_at);
 
+-- Lookups by where a mail was found. Without it, attachment backfill scans the
+-- whole table for each already-stored mail walked again, and the self-heal sweep
+-- for each open message-stage failure.
+CREATE INDEX IF NOT EXISTS idx_messages_source_locator
+    ON messages(pst_source, logical_locator);
+
 CREATE INDEX IF NOT EXISTS idx_failures_pst_source
     ON ingest_failures(pst_source);
 

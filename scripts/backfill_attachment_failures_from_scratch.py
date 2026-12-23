@@ -127,8 +127,9 @@ def compute_plan(production: sqlite3.Connection, scratches: dict[str, Scratch]) 
         [BATCH_DAY],
     ).fetchall()
     failures = [f for f in failures if pst_basename(f[1] or "") in scratches]
-    # One pass over messages: there is no (pst_source, logical_locator) index and
-    # each full scan of a multi-GB table takes seconds.
+    # One pass over messages: this script never initialises the database, so an
+    # older one may lack idx_messages_source_locator, and without it each lookup
+    # is a full scan of a multi-GB table, which takes seconds.
     sources = {f[1] for f in failures}
     by_location: dict[tuple[str, str | None], list[tuple[int, str | None, str]]] = {}
     for db_id, source, locator, message_id, dedup_key in production.execute(
