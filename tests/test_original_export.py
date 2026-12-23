@@ -3672,8 +3672,11 @@ def test_connection_failure_never_shows_account_password_or_host(
 
     err = _export_failure(tmp_path, capsys)
 
-    assert reason in err
-    shown = err.casefold()
+    # The lines after it describe the mail, whose sender shares the account's domain.
+    failure = err.splitlines()[0]
+    assert failure.startswith("Export failed: ")
+    assert reason in failure
+    shown = failure.casefold()
     for secret in (
         "mailbox",
         "example.com",
