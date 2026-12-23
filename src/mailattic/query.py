@@ -15,8 +15,14 @@ from pathlib import Path
 
 from .cjk_segmentation import _is_cjk, segment_cjk
 from .datetime_bounds import coerce_to_taipei_aware
-from .identity import compute_direction, extract_address, resolve_self_addresses
-from .models import format_sent_at
+from .identity import (
+    compute_direction,
+    extract_address,
+    resolve_self_addresses,
+    sender_in_domain,
+    sender_is_address,
+)
+from .models import _escape_like, format_sent_at
 from .storage import SYNC_STATE_KEY, connect_database
 
 # ---------------------------------------------------------------------------
@@ -2105,10 +2111,6 @@ def _is_invalid_fts_query(exc: sqlite3.OperationalError) -> bool:
     )
 
 
-def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def _to_like_pattern(value: str) -> str:
     return f"%{_escape_like(value)}%"
 
@@ -2142,12 +2144,12 @@ def _append_search_filter_conditions(
 
     _sender_domains = _normalize_domain_filter(filters.sender_domain)
     if _sender_domains:
-        or_clauses = " OR ".join(
-            sender_domain_sql(sender_email_sql) for _ in _sender_domains
-        )
-        conditions.append(f"({or_clauses})")
+        clauses = []
         for domain in _sender_domains:
-            parameters.extend(sender_domain_params(domain))
+            sender_sql, sender_parameters = sender_in_domain(sender_email_sql, domain)
+            clauses.append(sender_sql)
+            parameters.extend(sender_parameters)
+        conditions.append(f"({' OR '.join(clauses)})")
 
     _recipient_domains = _normalize_domain_filter(filters.recipient_domain)
     if _recipient_domains:
@@ -2159,15 +2161,14 @@ def _append_search_filter_conditions(
 
     _participants_domains = _normalize_domain_filter(filters.participants_domain)
     if _participants_domains:
-        or_clauses = " OR ".join(
-            f"{sender_domain_sql(sender_email_sql)} "
-            f"OR recipient_domain_match({recipient_sql}, ?)"
-            for _ in _participants_domains
-        )
-        conditions.append(f"({or_clauses})")
+        clauses = []
         for domain in _participants_domains:
-            parameters.extend(sender_domain_params(domain))
-            parameters.append(domain)
+            sender_sql, sender_parameters = sender_in_domain(sender_email_sql, domain)
+            clauses.append(
+                f"{sender_sql} OR recipient_domain_match({recipient_sql}, ?)"
+            )
+            parameters.extend([*sender_parameters, domain])
+        conditions.append(f"({' OR '.join(clauses)})")
 
     if filters.sent_from:
         # NOT redundant with the CLI/MCP callers already passing aware values:
@@ -2197,26 +2198,6 @@ def _normalize_domain_filter(
         stripped = value.strip()
         return [stripped] if stripped else []
     return [v.strip() for v in value if v.strip()]
-
-
-def sender_domain_sql(column: str) -> str:
-    """Sender-domain condition. Plain address rows keep the single suffix LIKE;
-    only packed values (contain ``<``) that also contain the domain reach the
-    Python verifier. Params: :func:`sender_domain_params`."""
-    return (
-        f"({column} LIKE ? ESCAPE '\\' "
-        f"OR ({column} LIKE '%<%' AND {column} LIKE ? ESCAPE '\\' "
-        f"AND sender_domain_match({column}, ?)))"
-    )
-
-
-def sender_domain_params(domain: str) -> list[object]:
-    bare = domain.lstrip("@")
-    return [_to_domain_suffix_pattern(domain), f"%@{_escape_like(bare)}%", bare]
-
-
-def _to_domain_suffix_pattern(domain: str) -> str:
-    return f"%@{_escape_like(domain.lstrip('@'))}"
 
 
 def _normalize_attachment_ext(value: str | None) -> str | None:
@@ -2376,18 +2357,17 @@ def check_recipient_familiarity(
         clean_addresses = [extract_address(addr) for addr in addresses]
         unique_clean = list(dict.fromkeys(a for a in clean_addresses if a))
         seen_set: set[str] = set()
-
-        if unique_clean:
-            placeholders = ",".join("?" for _ in unique_clean)
-            query = (
-                "SELECT LOWER(sender_email) AS addr FROM messages "
-                f"WHERE LOWER(sender_email) IN ({placeholders}) "
-                "UNION "
-                "SELECT LOWER(email) AS addr FROM message_recipients "
-                f"WHERE LOWER(email) IN ({placeholders})"
+        for clean in unique_clean:
+            sender_sql, parameters = sender_is_address("sender_email", clean)
+            cur = connection.execute(
+                f"SELECT 1 FROM messages WHERE {sender_sql} "
+                "UNION ALL "
+                "SELECT 1 FROM message_recipients WHERE LOWER(email) = ? "
+                "LIMIT 1",
+                [*parameters, clean],
             )
-            cursor = connection.execute(query, unique_clean + unique_clean)
-            seen_set = {row[0] for row in cursor.fetchall() if row[0]}
+            if cur.fetchone() is not None:
+                seen_set.add(clean)
 
         domains_to_check = {
             clean.rpartition("@")[2].strip()
@@ -2400,15 +2380,14 @@ def check_recipient_familiarity(
 
         seen_domains: dict[str, bool] = {}
         for domain in domains_to_check:
-            escaped = _escape_like(domain)
+            sender_sql, parameters = sender_in_domain("sender_email", domain)
             cur = connection.execute(
-                """
-                SELECT 1 FROM messages WHERE sender_email LIKE '%@' || ? ESCAPE '\\'
-                UNION ALL
-                SELECT 1 FROM message_recipients WHERE email LIKE '%@' || ? ESCAPE '\\'
-                LIMIT 1
-                """,
-                [escaped, escaped],
+                f"SELECT 1 FROM messages WHERE {sender_sql} "
+                "UNION ALL "
+                "SELECT 1 FROM message_recipients "
+                "WHERE email LIKE '%@' || ? ESCAPE '\\' "
+                "LIMIT 1",
+                [*parameters, _escape_like(domain)],
             )
             seen_domains[domain] = cur.fetchone() is not None
 

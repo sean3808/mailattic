@@ -1,4 +1,11 @@
-"""Operator-declared self addresses (issue #168).
+"""Whose address a sender value is, and which addresses mean "me".
+
+A stored sender can be packed as ``Display Name<address>``, so every "is the
+sender this address / in this domain" question goes through this module:
+:func:`extract_address` in Python, :func:`sender_is_address` and
+:func:`sender_in_domain` in SQL (#239).
+
+Operator-declared self addresses (issue #168):
 
 Which email addresses mean "me" is an operator setting, not a code
 constant: the set lives in the ``self_addresses`` table, is maintained by
@@ -16,6 +23,8 @@ from __future__ import annotations
 
 import re
 import sqlite3
+
+from .models import _escape_like
 
 # Matches the trailing `<address>` of a `Display Name<address>` sender value.
 # Real mail can carry sender values stored this way (issue #169) --
@@ -77,6 +86,58 @@ def extract_address(value: str) -> str:
     match = _ANGLE_ADDRESS_RE.search(value)
     address = match.group(1) if match else value
     return address.strip().lower()
+
+
+def _sender_address_match(sender: str | None, address: str | None) -> int:
+    if not sender or not address:
+        return 0
+    return 1 if extract_address(sender) == extract_address(address) else 0
+
+
+def _sender_domain_match(sender: str | None, domain: str | None) -> int:
+    if not sender or not domain:
+        return 0
+    suffix = "@" + domain.strip().lstrip("@").lower()
+    return 1 if extract_address(sender).endswith(suffix) else 0
+
+
+def register_sender_functions(connection: sqlite3.Connection) -> None:
+    """Add the SQL functions the two sender conditions below call."""
+    connection.create_function(
+        "sender_address_match", 2, _sender_address_match, deterministic=True
+    )
+    connection.create_function(
+        "sender_domain_match", 2, _sender_domain_match, deterministic=True
+    )
+
+
+# "The sender is ..." for SQL, answered here and nowhere else: comparing the
+# column directly misses every packed ``Name<address>`` (#23, #239). A plain
+# value is compared in SQL; only one that contains ``<`` and the wanted text
+# reaches the Python function, so a search does not call it for every mail.
+
+
+def sender_is_address(column: str, address: str) -> tuple[str, list[object]]:
+    """SQL condition and parameters: the sender in *column* is *address*."""
+    wanted = address.strip().lower()
+    return (
+        f"(LOWER({column}) = ? "
+        f"OR ({column} LIKE '%<%' AND {column} LIKE ? ESCAPE '\\' "
+        f"AND sender_address_match({column}, ?)))",
+        [wanted, f"%{_escape_like(wanted)}%", wanted],
+    )
+
+
+def sender_in_domain(column: str, domain: str) -> tuple[str, list[object]]:
+    """SQL condition and parameters: the sender in *column* is at *domain*."""
+    bare = domain.lstrip("@")
+    escaped = _escape_like(bare)
+    return (
+        f"({column} LIKE ? ESCAPE '\\' "
+        f"OR ({column} LIKE '%<%' AND {column} LIKE ? ESCAPE '\\' "
+        f"AND sender_domain_match({column}, ?)))",
+        [f"%@{escaped}", f"%@{escaped}%", bare],
+    )
 
 
 def compute_direction(

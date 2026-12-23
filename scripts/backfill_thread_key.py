@@ -29,8 +29,8 @@ SRC_ROOT = REPO_ROOT / "src"
 if str(SRC_ROOT) not in sys.path:
     sys.path.insert(0, str(SRC_ROOT))
 
+from mailattic.models import _escape_like  # noqa: E402
 from mailattic.query import (  # noqa: E402
-    _escape_like,
     _tokenize_references,
     normalize_message_id,
     select_rows_by_message_id,

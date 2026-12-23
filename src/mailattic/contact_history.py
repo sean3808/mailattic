@@ -15,11 +15,12 @@ from .datetime_bounds import (
     normalize_optional_date_text,
     whole_day_bound,
 )
-from .identity import compute_direction, extract_address, resolve_self_addresses
-from .query import (
-    _to_like_pattern,
-    sender_domain_params,
-    sender_domain_sql,
+from .identity import (
+    compute_direction,
+    extract_address,
+    resolve_self_addresses,
+    sender_in_domain,
+    sender_is_address,
 )
 from .storage import connect_database
 
@@ -159,23 +160,19 @@ def _build_match_clause(
     if query_type == "contact":
         norm = query_value.strip().lower()
         # Exact match: sender OR recipient row exists
+        sender_sql, sender_params = sender_is_address("m.sender_email", norm)
         clause = (
-            "(LOWER(m.sender_email) = ? "
-            "OR (m.sender_email LIKE '%<%' AND m.sender_email LIKE ? ESCAPE '\\' "
-            "  AND sender_address_match(m.sender_email, ?)) "
+            f"({sender_sql} "
             "OR EXISTS ("
             "  SELECT 1 FROM message_recipients r "
             "  WHERE r.message_id = m.id AND LOWER(r.email) = ?"
             "))"
         )
-        params.extend([norm, _to_like_pattern(norm), norm, norm])
+        params.extend([*sender_params, norm])
     else:
-        clause = (
-            f"({sender_domain_sql('m.sender_email')} "
-            "OR recipient_domain_match(m.recipient_search_text, ?))"
-        )
-        params.extend(sender_domain_params(query_value))
-        params.append(query_value)
+        sender_sql, sender_params = sender_in_domain("m.sender_email", query_value)
+        clause = f"({sender_sql} OR recipient_domain_match(m.recipient_search_text, ?))"
+        params.extend([*sender_params, query_value])
 
     if parsed_date_from is not None:
         clause += " AND unixepoch(m.sent_at) >= unixepoch(?)"
