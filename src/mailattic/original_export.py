@@ -49,6 +49,7 @@ from .query import (
     connect_database,
     get_message,
     normalize_message_id,
+    parse_message_identifier,
     select_rows_by_message_id,
 )
 from .reply_quote import OriginalUnavailable
@@ -1542,15 +1543,16 @@ def _load_stored_message(
     """Look up the stored message by db id or Message-ID.
 
     A Message-ID that matches more than one stored row is refused (returned as
-    a failed result) rather than resolved to an arbitrary one.
+    a failed result) rather than resolved to an arbitrary one. A number outside
+    the signed 64-bit range raises :class:`~.query.ThreadIdentifierError`.
     """
-    if isinstance(identifier, int) or identifier.isdigit():
-        return get_message(database_path, int(identifier), read_only=True)
+    resolved = parse_message_identifier(identifier)
+    if isinstance(resolved, int):
+        return get_message(database_path, resolved, read_only=True)
 
-    clean_id = normalize_message_id(str(identifier))
     connection = connect_database(database_path, create=False, read_only=True)
     try:
-        rows = select_rows_by_message_id(connection, clean_id, "id")
+        rows = select_rows_by_message_id(connection, resolved, "id")
     finally:
         connection.close()
     if not rows:

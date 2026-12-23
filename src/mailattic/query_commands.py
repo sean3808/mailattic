@@ -38,6 +38,7 @@ from .query import (
     get_inline_attachment_flags,
     get_inline_images,
     get_message,
+    is_storable_id,
     render_text,
     search_attachments,
     search_messages,
@@ -466,6 +467,12 @@ def register_contact_history_command(
     contact_history_parser.set_defaults(handler=_handle_contact_history)
 
 
+# SQLite cannot bind a wider integer; `bes thread` refuses the same range.
+_STORED_ID_RANGE_ERROR = (
+    "Stored message identifier must be an integer within the signed 64-bit range."
+)
+
+
 def _format_exception_message(exc: Exception) -> str:
     if isinstance(exc, KeyError) and exc.args:
         return str(exc.args[0])
@@ -537,6 +544,9 @@ def _handle_attachments(args: argparse.Namespace) -> int:
             "combined with --dedupe",
             file=sys.stderr,
         )
+        return 2
+    if args.message_db_id is not None and not is_storable_id(args.message_db_id):
+        print(_STORED_ID_RANGE_ERROR, file=sys.stderr)
         return 2
 
     inline: MessageInlineImages | None = None
@@ -959,13 +969,8 @@ def _print_attachment_export_summary(result: AttachmentExportResult) -> None:
 
 
 def _handle_show(args: argparse.Namespace) -> int:
-    # SQLite cannot bind a wider integer; `bes thread` refuses the same range.
-    if not -(2**63) <= args.message_id < 2**63:
-        print(
-            "Stored message identifier must be an integer within the signed "
-            "64-bit range.",
-            file=sys.stderr,
-        )
+    if not is_storable_id(args.message_id):
+        print(_STORED_ID_RANGE_ERROR, file=sys.stderr)
         return 2
 
     headers_flag = args.headers_flag
@@ -1100,6 +1105,9 @@ def _handle_export_original(args: argparse.Namespace) -> int:
             overwrite=args.overwrite,
             skip_existing=args.skip_existing,
         )
+    except ThreadIdentifierError:
+        print(_STORED_ID_RANGE_ERROR, file=sys.stderr)
+        return 2
     except KeyError as exc:
         print(_format_exception_message(exc), file=sys.stderr)
         return 1

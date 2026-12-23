@@ -800,6 +800,34 @@ def _normalize_thread_db_id_string(identifier_str: str) -> int:
     return -magnitude if negative else magnitude
 
 
+def is_storable_id(value: int) -> bool:
+    """Whether *value* fits the signed 64-bit integer SQLite can bind."""
+    return _THREAD_ID_INT64_MIN <= value <= _THREAD_ID_INT64_MAX
+
+
+def parse_message_identifier(identifier: int | str) -> int | str:
+    """The stored id (``int``) or normalised Message-ID (``str``) *identifier* means.
+
+    A number outside the signed 64-bit range, or a digit-shaped character with
+    no decimal value, raises :class:`ThreadIdentifierError`. An ``int`` is
+    decided by comparison, never by rendering it to decimal text: CPython's
+    digit limit caps int-to-str exactly as it caps parsing.
+    """
+    if isinstance(identifier, int):
+        if not is_storable_id(identifier):
+            raise ThreadIdentifierError(_THREAD_IDENTIFIER_ERROR_MESSAGE)
+        return identifier
+    identifier_str = identifier.strip()
+    is_db_id = (
+        identifier_str.lstrip("-").isdigit()
+        and "@" not in identifier_str
+        and "<" not in identifier_str
+    )
+    if is_db_id:
+        return _normalize_thread_db_id_string(identifier_str)
+    return normalize_message_id(identifier_str)
+
+
 def walk_thread(
     database_path: str | Path,
     identifier: int | str,
@@ -876,47 +904,25 @@ def resolve_thread_message_ids(
             resolver, after shape classification").
         KeyError: *identifier* is well-formed but no matching row exists.
     """
-    # Shape classification (unchanged) + magnitude gate both run before the
-    # connection opens. The int branch is decided by numeric comparison,
-    # never by rendering the value to decimal text -- CPython's digit limit
-    # caps int-to-str exactly as it caps parsing (design.md > "Decide
-    # magnitude on the string, sign- and zero-normalized").
-    resolved_db_id: int | None = None
-    clean_id: str | None = None
-    if isinstance(identifier, int):
-        if not (_THREAD_ID_INT64_MIN <= identifier <= _THREAD_ID_INT64_MAX):
-            raise ThreadIdentifierError(_THREAD_IDENTIFIER_ERROR_MESSAGE)
-        resolved_db_id = identifier
-    else:
-        identifier_str = identifier.strip()
-        is_db_id = (
-            identifier_str.lstrip("-").isdigit()
-            and "@" not in identifier_str
-            and "<" not in identifier_str
-        )
-        if is_db_id:
-            resolved_db_id = _normalize_thread_db_id_string(identifier_str)
-        else:
-            clean_id = normalize_message_id(identifier_str)
+    # Runs before the connection opens.
+    resolved = parse_message_identifier(identifier)
 
     connection = connect_database(database_path, create=False, read_only=read_only)
     try:
-        if resolved_db_id is None:
-            found = select_rows_by_message_id(
-                connection, clean_id or "", "id, thread_key"
-            )
+        if isinstance(resolved, str):
+            found = select_rows_by_message_id(connection, resolved, "id, thread_key")
             start_row = min(found, key=lambda r: int(r["id"])) if found else None
         else:
             start_row = connection.execute(
                 "SELECT id, thread_key FROM messages WHERE id = ?",
-                [resolved_db_id],
+                [resolved],
             ).fetchone()
 
         if start_row is None:
             # Echo the normalized db id (not the raw caller string) for db-id
             # lookups: the CLI used to convert before calling, so its not-found
             # text showed the integer form -- keep that byte-for-byte.
-            lookup_echo = identifier if resolved_db_id is None else resolved_db_id
+            lookup_echo = identifier if isinstance(resolved, str) else resolved
             raise KeyError(f"No message found for identifier {lookup_echo!r}")
 
         thread_key = start_row["thread_key"]
