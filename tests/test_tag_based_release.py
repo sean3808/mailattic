@@ -521,7 +521,7 @@ def test_release_orchestration_orders_stages_and_pushes_annotated_tag(
     assert result.returncode == 0, result.stderr
     stage_markers = [
         "Validate release inputs",
-        "Verify tests (hosted-full or local Full, plus local-only Targeted)",
+        "Verify tests (hosted-full, plus local-only Targeted)",
         "Reinstall global bes",
         "Verify installed snapshot",
         "Sync and verify skill SSOT",
@@ -1168,16 +1168,17 @@ def test_operator_docs_distinguish_backup_release_and_skill_archive():
     assert "publish-cli-on-archive" not in agents
 
 
-def test_release_script_invokes_launcher_full_and_targeted_routes_only():
+def test_release_script_invokes_launcher_targeted_route_only():
     script = RELEASE_SCRIPT.read_text(encoding="utf-8")
     tests_function_start = script.index("function Invoke-ReleaseTests")
 
     assert "scripts\\invoke-pytest.ps1" in script
-    assert "-Route Full" in script
+    assert "-Route Full" not in script
+    assert "'Full'" not in script
     assert "-Route Targeted" in script
     assert "tests/test_recipient_rebuild_audit.py" in script
     assert "tests/test_recipient_rebuild_apply.py" in script
-    assert "canonical full pytest gate" in script.lower()
+    assert "canonical pytest gate" in script.lower()
     assert "uv run --locked --exact pytest" not in script[tests_function_start:]
     assert "-Route Quick" not in script
     assert "-Route FullSequential" not in script
@@ -1204,7 +1205,7 @@ def _write_logging_launcher_stub(
     )
 
 
-def test_release_tests_invoke_the_full_and_targeted_launchers_with_exact_arguments(
+def test_release_tests_invoke_the_targeted_launcher_with_exact_arguments(
     tmp_path: Path,
 ):
     repo = tmp_path / "repo"
@@ -1212,14 +1213,12 @@ def test_release_tests_invoke_the_full_and_targeted_launchers_with_exact_argumen
     scripts.mkdir(parents=True)
     log = tmp_path / "launcher-args.txt"
     _write_logging_launcher_stub(scripts, log)
+    _write_status_script_stub(scripts, state="success", conclusion="success")
 
     result = _run_release_function(f"Invoke-ReleaseTests -RepoRoot {ps_quote(repo)}")
 
     assert result.returncode == 0, result.stderr
-    assert log.read_text(encoding="utf-8").splitlines() == [
-        "-Route Full",
-        _TARGETED_REBUILD_ARGS,
-    ]
+    assert log.read_text(encoding="utf-8").splitlines() == [_TARGETED_REBUILD_ARGS]
 
 
 @pytest.mark.parametrize(
@@ -1239,6 +1238,7 @@ def test_release_tests_throw_on_any_nonzero_launcher_exit_code(
     (scripts / "invoke-pytest.ps1").write_text(
         f"exit {launcher_exit_code}\n", encoding="utf-8"
     )
+    _write_status_script_stub(scripts, state="success", conclusion="success")
 
     result = _run_release_function(f"Invoke-ReleaseTests -RepoRoot {ps_quote(repo)}")
 
@@ -1262,7 +1262,7 @@ def test_release_stops_before_reinstall_on_any_nonzero_launcher_exit(
     (repo / "scripts" / "invoke-pytest.ps1").write_text(
         f"exit {launcher_exit_code}\n", encoding="utf-8"
     )
-    _write_status_script_stub(repo / "scripts", state="not_found")
+    _write_status_script_stub(repo / "scripts", state="success", conclusion="success")
     _git(repo, "add", "scripts")
     _git(repo, "commit", "-m", "stub canonical pytest launcher exit code")
     _git(repo, "push", "origin", "main")
@@ -1271,10 +1271,7 @@ def test_release_stops_before_reinstall_on_any_nonzero_launcher_exit(
 
     assert result.returncode != 0
     assert expected_message_fragment in result.stderr
-    assert (
-        "Verify tests (hosted-full or local Full, plus local-only Targeted)"
-        in result.stdout
-    )
+    assert "Verify tests (hosted-full, plus local-only Targeted)" in result.stdout
     assert "Reinstall global bes" not in result.stdout
     assert "Verify installed snapshot" not in result.stdout
     assert "Write local release evidence" not in result.stdout
@@ -1367,60 +1364,60 @@ def test_invoke_release_tests_skips_local_full_when_hosted_full_succeeded(
     assert log.read_text(encoding="utf-8").splitlines() == [_TARGETED_REBUILD_ARGS]
 
 
+_NOT_READY_URL = "https://github.com/example/mailattic/actions/runs/1002"
+
+
 @pytest.mark.parametrize(
-    ("state", "expected_reason"),
+    ("status_stub", "expected_fragments"),
     [
-        ("queued", "queued"),
-        ("in_progress", "in progress"),
-        ("not_found", "not found"),
+        (
+            {"state": "queued", "url": _NOT_READY_URL},
+            ["hosted-full queued", _NOT_READY_URL, "wait for CI to turn green"],
+        ),
+        (
+            {"state": "in_progress", "url": _NOT_READY_URL},
+            ["hosted-full in progress", _NOT_READY_URL, "wait for CI to turn green"],
+        ),
+        (
+            {"state": "in_progress"},
+            ["hosted-full in progress", "wait for CI to turn green"],
+        ),
+        (
+            {"state": "not_found"},
+            ["hosted-full not found", "gh workflow run ci.yml --ref main"],
+        ),
+        (
+            {"state": "not_found", "exit_code": 1, "stderr_message": "gh api boom"},
+            ["gh api boom", "release stopped"],
+        ),
     ],
+    ids=["queued", "in-progress", "in-progress-no-url", "not-found", "query-error"],
 )
-def test_invoke_release_tests_falls_back_to_local_full_when_not_ready(
-    tmp_path: Path, state: str, expected_reason: str
+def test_release_stops_without_green_hosted_full_e2e(
+    tmp_path: Path, status_stub: dict, expected_fragments: list[str]
 ):
-    repo = tmp_path / "repo"
-    scripts = repo / "scripts"
-    scripts.mkdir(parents=True)
-    log = tmp_path / "launcher-args.txt"
-    _write_logging_launcher_stub(scripts, log)
-    _write_status_script_stub(scripts, state=state)
+    repo, remote = _make_release_repo(tmp_path)
+    tag = "bes-v2026.07.18.1"
+    launcher_log = tmp_path / "launcher-args.txt"
+    _write_logging_launcher_stub(repo / "scripts", launcher_log)
+    _write_status_script_stub(repo / "scripts", **status_stub)
+    _git(repo, "add", "scripts")
+    _git(repo, "commit", "-m", "stub hosted-full status")
+    _git(repo, "push", "origin", "main")
 
-    result = _run_release_function(
-        f"Invoke-ReleaseTests -RepoRoot {ps_quote(repo)} -Commit 'abc123'"
-    )
+    result = _run_release_driver(tmp_path, repo, tag=tag, override_tests=False)
 
-    assert result.returncode == 0, result.stderr
-    assert "falling back to local Full" in result.stdout
-    assert expected_reason in result.stdout
-    assert log.read_text(encoding="utf-8").splitlines() == [
-        "-Route Full",
-        _TARGETED_REBUILD_ARGS,
-    ]
-
-
-def test_invoke_release_tests_falls_back_with_warning_on_status_script_error(
-    tmp_path: Path,
-):
-    repo = tmp_path / "repo"
-    scripts = repo / "scripts"
-    scripts.mkdir(parents=True)
-    log = tmp_path / "launcher-args.txt"
-    _write_logging_launcher_stub(scripts, log)
-    _write_status_script_stub(
-        scripts, state="not_found", exit_code=1, stderr_message="gh api boom"
-    )
-
-    result = _run_release_function(
-        f"Invoke-ReleaseTests -RepoRoot {ps_quote(repo)} -Commit 'abc123'"
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "WARNING:" in result.stderr
-    assert "gh api boom" in result.stderr
-    assert log.read_text(encoding="utf-8").splitlines() == [
-        "-Route Full",
-        _TARGETED_REBUILD_ARGS,
-    ]
+    assert result.returncode != 0, result.stdout
+    for fragment in expected_fragments:
+        assert fragment in result.stderr
+    # No launcher call at all, so neither -Route Full nor anything after the gate.
+    assert not launcher_log.exists()
+    assert "Reinstall global bes" not in result.stdout
+    assert "Verify installed snapshot" not in result.stdout
+    assert "Write local release evidence" not in result.stdout
+    assert "Create annotated release tag" not in result.stdout
+    assert "Atomically push main and release tag" not in result.stdout
+    _assert_no_release_artifacts(repo, remote, tag)
 
 
 def test_invoke_release_tests_stops_on_targeted_failure_even_when_hosted_full_green(

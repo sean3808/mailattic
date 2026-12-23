@@ -479,17 +479,17 @@ function Get-HostedFullStatus {
 function Invoke-ReleaseTests {
     <#
     .SYNOPSIS
-      Verify HEAD via hosted-full (or fall back to local -Route Full) and
+      Require a green hosted-full for HEAD, then
       always run the local-only recipient rebuild tests via -Route Targeted.
 
     .DESCRIPTION
       Release queries `scripts/record_ci_green_tree.py --status-json` for HEAD.
-      When `hosted-full` succeeded for HEAD, local `-Route Full` is skipped;
-      when it is queued, in progress, not found, or the lookup fails, release
-      falls back to `-Route Full` via `scripts/invoke-pytest.ps1` (canonical full pytest gate).
-      A failed `hosted-full` stops the release immediately. In all passing
-      cases, the gitignored local-only recipient rebuild test files run through
-      `-Route Targeted`.
+      Only a successful `hosted-full` lets the release continue. When it is
+      queued, in progress, not found, or failed, or when the lookup itself
+      fails, the release stops; this computer never runs the full suite instead.
+      After a success, the gitignored local-only recipient rebuild test files
+      run through `-Route Targeted` of `scripts/invoke-pytest.ps1` (the
+      canonical pytest gate).
 
       Any non-zero exit code from the launcher -- an ordinary pytest
       failure, lock contention (17), or a runtime root whose volume cannot
@@ -511,25 +511,27 @@ function Invoke-ReleaseTests {
 
     $lookup = Get-HostedFullStatus -RepoRoot $RepoRoot -Commit $Commit
     if (-not $lookup.Ok) {
-        [Console]::Error.WriteLine("[release] WARNING: $($lookup.Error); falling back to local Full")
-        Invoke-PytestLauncher -LauncherPath $launcherPath -Arguments @('-Route', 'Full')
-    } else {
-        $payload = $lookup.Payload
-        switch ($payload.state) {
-            'success' {
-                Write-Host "[release] Accepted hosted-full run: $($payload.url); skipping local Full"
-            }
-            'failed' {
-                throw "hosted-full failed ($($payload.conclusion)) for commit $Commit ($($payload.url)); release stopped."
-            }
-            { $_ -in @('queued', 'in_progress', 'not_found') } {
-                $reason = $payload.state.Replace('_', ' ')
-                Write-Host "[release] hosted-full $reason; falling back to local Full"
-                Invoke-PytestLauncher -LauncherPath $launcherPath -Arguments @('-Route', 'Full')
-            }
-            default {
-                throw "Unexpected hosted-full state '$($payload.state)' for commit $Commit."
-            }
+        throw "$($lookup.Error); release stopped. Fix the lookup error and rerun the release."
+    }
+
+    $payload = $lookup.Payload
+    $runNote = if ($payload.url) { " ($($payload.url))" } else { '' }
+    switch ($payload.state) {
+        'success' {
+            Write-Host "[release] Accepted hosted-full run: $($payload.url); skipping local Full"
+        }
+        'failed' {
+            throw "hosted-full failed ($($payload.conclusion)) for commit $Commit ($($payload.url)); release stopped."
+        }
+        { $_ -in @('queued', 'in_progress') } {
+            $reason = $payload.state.Replace('_', ' ')
+            throw "hosted-full $reason for commit $Commit$runNote; release stopped. Please wait for CI to turn green, then rerun the release."
+        }
+        'not_found' {
+            throw "hosted-full not found for commit $Commit; release stopped. Trigger it with 'gh workflow run ci.yml --ref main', then rerun the release once it is green."
+        }
+        default {
+            throw "Unexpected hosted-full state '$($payload.state)' for commit $Commit."
         }
     }
 
@@ -646,7 +648,7 @@ function Invoke-BesRelease {
     }
     $releaseCommit = Assert-ReleasePreconditions @preconditionParameters
 
-    Write-ReleaseStage -Number 2 -Message 'Verify tests (hosted-full or local Full, plus local-only Targeted)'
+    Write-ReleaseStage -Number 2 -Message 'Verify tests (hosted-full, plus local-only Targeted)'
     Invoke-ReleaseTests -RepoRoot $resolvedRoot -Commit $releaseCommit
 
     Write-ReleaseStage -Number 3 -Message 'Reinstall global bes'

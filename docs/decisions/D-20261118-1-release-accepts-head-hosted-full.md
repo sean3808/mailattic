@@ -3,7 +3,11 @@ id: D-20261118-1
 date: 2026-11-18
 status: accepted
 title: 發行改認 HEAD 的 hosted-full，不再重跑本機 Full
+superseded_by: D-20261223-1
+supersede_note: Q1 的「查不到才退回跑本機 Full」與 Q3 前半的「沒跑完就退回本機 Full、不等」已取代
 ---
+
+> **2026-12-23 更新**：本文中「查不到、排隊中、還在跑就退回本機 `-Route Full`」（Q1 後半、Q3 前半，以及 Decision 第 2 點）已由 [D-20261223-1](D-20261223-1-release-stops-without-green-hosted-full.md) 取代：沒有綠的 `hosted-full` 就停止發行。其餘決定仍有效。
 
 ## Context
 
