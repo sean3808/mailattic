@@ -1535,6 +1535,11 @@ def _draft_dir(database_path: Path | str) -> Path:
     return Path(database_path).resolve().parent / "outbound" / "drafts"
 
 
+def _is_draft_id(draft_id: str) -> bool:
+    """False for anything that could name a file outside the caller's folder."""
+    return re.fullmatch(r"[0-9A-Za-z-]+", draft_id) is not None
+
+
 def _marker_dir(database_path: Path | str) -> Path:
     return Path(database_path).resolve().parent / "outbound" / "markers"
 
@@ -1982,12 +1987,20 @@ def _prepare_draft_for_send(
 
     Raises:
       FileNotFoundError: if draft .eml does not exist
-      SendRefused: unparseable draft or missing/invalid bracketed Message-ID
-        (no valid Message-ID known yet at these two failure points)
+      SendRefused: ``draft_id`` is not a bare id (#236), unparseable draft, or
+        missing/invalid bracketed Message-ID (no valid Message-ID known yet at
+        these failure points)
       _PrepFailure: any failure from the marker read onward -- i.e. once a
         valid Message-ID is already known (e.g. a `_read_marker` I/O/decode
         error). Carries `message_id` for audit/recovery.
     """
+    if not _is_draft_id(draft_id):
+        # D-20260924-1 section 2: a path would reach the other channel's drafts.
+        raise SendRefused(
+            "not a draft id (letters, digits and hyphens only); not sent. Use the "
+            "draft_id printed when the draft was created. Received: "
+            f"{_sanitize_for_terminal(repr(draft_id))}"
+        )
     draft_dir_path = (
         Path(draft_dir) if draft_dir is not None else _draft_dir(database_path)
     )
@@ -2305,7 +2318,8 @@ def send_draft(
     """Send a draft email. ALL gates are checked before any SMTP submission.
 
     Ordering:
-    1. Load .eml from outbound/drafts/<draft_id>.eml
+    1. Refuse a draft_id that is not a bare id (#236), then load .eml from
+       outbound/drafts/<draft_id>.eml
     2. Parse Message-ID; refuse if invalid/absent
     3. Check resend marker; refuse if sending/sent
     4. Authorization (contract #2): with ``fingerprint``, it must match the
