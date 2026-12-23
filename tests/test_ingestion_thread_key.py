@@ -426,10 +426,9 @@ class FaultInjectingConnection(sqlite3.Connection):
 
 
 def test_merge_is_atomic_no_half_updated_state(db_path: Path) -> None:
-    # Atomicity for the thread_key merge is provided by the caller's SAVEPOINT
-    # (ingest.py._persist_extraction_results).  This test mirrors that pattern:
-    # SAVEPOINT wraps persist_message; on failure the SAVEPOINT is rolled back,
-    # so no partial rewrite (key_b changed but key_a / bridge row not) survives.
+    # This mirrors ingest.py._persist_extraction_results, whose own SAVEPOINT wraps
+    # persist_message (atomic by itself, #234): no partial rewrite (key_b changed
+    # but key_a / bridge row not) survives.
     conn = sqlite3.connect(db_path, factory=FaultInjectingConnection)
     conn.row_factory = sqlite3.Row
     try:

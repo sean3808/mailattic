@@ -325,7 +325,7 @@ def test_a_failed_catch_up_is_completed_by_the_next_mail(
     monkeypatch: pytest.MonkeyPatch,
     caller_rolls_back: bool,
 ) -> None:
-    """Import rolls the failed mail back; the archive scraper carries on without."""
+    """``persist_message`` undoes it; import then rolls back once more by itself."""
     first = _add(connection, "first", GONE)
     second = _add(connection, "second", "<elsewhere@example.com>")
     _remove_reference_table(connection)

@@ -86,3 +86,44 @@ def test_contact_history_contact_sees_packed_sender(db: Path) -> None:
 def test_contact_history_domain_sees_packed_sender(db: Path) -> None:
     summary = aggregate_contact_history(database_path=db, domain="client.example")
     assert summary["total_messages"] == len(_EXPECTED)
+
+
+@pytest.mark.parametrize(
+    ("condition", "sql_function", "wanted"),
+    [
+        ("sender_is_address", "sender_address_match", "vendor@client.example"),
+        ("sender_in_domain", "sender_domain_match", "client.example"),
+    ],
+)
+def test_only_packed_senders_reach_the_python_check(
+    tmp_path: Path, condition: str, sql_function: str, wanted: str
+) -> None:
+    """#239: a Python call per row would slow every search down."""
+    from mailattic import identity
+
+    sql, parameters = getattr(identity, condition)("sender_email", wanted)
+    checked: list[str] = []
+
+    def record(sender: str, _wanted: str) -> int:
+        checked.append(sender)
+        return 0
+
+    conn = connect_database(initialize_database(tmp_path / "t.db"))
+    try:
+        conn.create_function(sql_function, 2, record)
+        conn.execute("CREATE TEMP TABLE senders (sender_email TEXT)")
+        conn.executemany(
+            "INSERT INTO senders VALUES (?)",
+            [
+                ("Vendor<vendor@client.example>",),
+                # Plain, and containing the wanted text without matching: only
+                # the test for ``<`` keeps these away from Python.
+                ("vendor@client.example.other.test",),
+                ("xvendor@client.example.other.test",),
+            ],
+        )
+        conn.execute(f"SELECT * FROM senders WHERE {sql}", parameters).fetchall()
+    finally:
+        conn.close()
+
+    assert checked == ["Vendor<vendor@client.example>"]

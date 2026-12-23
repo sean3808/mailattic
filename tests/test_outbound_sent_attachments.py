@@ -793,6 +793,31 @@ def _send_with_failing_cas(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return db_path, draft_res.draft_id, send_res["message_id"], payload, smtp
 
 
+def test_sent_mail_is_not_stored_without_its_attachment_ledger(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#18: one commit. A mail stored alone could never get its attachment back."""
+
+    def _fail(*args, **kwargs):
+        raise RuntimeError("ledger write failed")
+
+    monkeypatch.setattr("mailattic.outbound.record_ingest_failure", _fail)
+
+    db_path, _draft_id, message_id, _payload, _smtp = _send_with_failing_cas(
+        tmp_path, monkeypatch
+    )
+
+    assert _read_marker_status(db_path, message_id) == "sent"
+    connection = connect_database(db_path)
+    try:
+        stored = connection.execute(
+            "SELECT COUNT(*) FROM messages WHERE message_id = ?", [message_id]
+        ).fetchone()[0]
+    finally:
+        connection.close()
+    assert stored == 0
+
+
 def _run_retry(db_path: Path, tmp_path: Path):
     from mailattic.ingest import retry_attachment_failures
 
