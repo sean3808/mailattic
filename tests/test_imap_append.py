@@ -14,6 +14,7 @@ Both SMTP and the IMAP client are mocked; no real network I/O.
 
 from __future__ import annotations
 
+import imaplib
 import json
 import smtplib
 import sqlite3
@@ -797,3 +798,88 @@ def test_serialization_failure_does_not_fail_the_send(
     captured = capsys.readouterr()
     assert "draft-serialize-fail" in captured.err
     assert "serialization boom" in captured.err
+
+
+# ---------------------------------------------------------------------------
+# #249: the warning says why the APPEND failed, never in the server's words. A
+# server may repeat the login or the mail in its reply.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("failing", "reply", "reasons"),
+    [
+        pytest.param(
+            "login",
+            imaplib.IMAP4.error(f"[AUTHENTICATIONFAILED] {SMTP_USER} rejected"),
+            ("IMAP4.error", "[AUTHENTICATIONFAILED]"),
+            id="login-refused",
+        ),
+        pytest.param(
+            "append",
+            imaplib.IMAP4.error(f"BAD {SMTP_USER} Subject: Test outbound"),
+            ("IMAP4.error", "no reason code"),
+            id="append-error",
+        ),
+        pytest.param(
+            "append",
+            imaplib.IMAP4.abort(f"BYE {SMTP_USER} Subject: Test outbound"),
+            ("IMAP4.abort", "no reason code"),
+            id="append-abort",
+        ),
+        pytest.param(
+            "append",
+            ("NO", [f"[OVERQUOTA] {SMTP_USER} Subject: Test outbound".encode()]),
+            ("APPEND failed", "[OVERQUOTA]"),
+            id="append-rejected",
+        ),
+    ],
+)
+def test_append_warning_never_repeats_the_servers_words(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failing: str,
+    reply: tuple[str, list[bytes]] | Exception,
+    reasons: tuple[str, ...],
+) -> None:
+    class EchoingServer:
+        def __init__(self, **_kwargs: object) -> None: ...
+
+        def _answer(self, command: str):
+            if command != failing:
+                return "OK", [b"done"]
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        def login(self, _user: str, _password: str):
+            return self._answer("login")
+
+        def append(self, *_args: object):
+            return self._answer("append")
+
+        def close(self) -> None: ...
+
+        def logout(self) -> None: ...
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", EchoingServer)
+    db_path = initialize_database(tmp_path / "test.db")
+    message_id = "<append-echo@mailattic.test>"
+    _write_draft(tmp_path, "draft-append-echo", message_id)
+    mock_smtp = _patch_smtp(monkeypatch)
+    _auto_authorize(monkeypatch)
+
+    result = send_draft(
+        "draft-append-echo", db_path, _smtp_config(), env=_MATCHING_IMAP_ENV
+    )
+
+    assert result["message_id"] == message_id
+    assert _read_marker_status(db_path, message_id) == "sent"
+    mock_smtp.sendmail.assert_called_once()
+    warning = capsys.readouterr().err
+    assert "draft-append-echo" in warning
+    for reason in reasons:
+        assert reason in warning
+    for echoed in (SMTP_USER, "Test outbound"):
+        assert echoed not in warning
