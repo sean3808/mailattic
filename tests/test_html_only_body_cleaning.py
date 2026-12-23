@@ -209,6 +209,7 @@ def test_unclosed_style_or_title_does_not_swallow_the_body() -> None:
 
     for html in (
         "<style>p {margin:0}<p>Dear Owner, price 450</p>",
+        "<script>var t = 1;<p>Dear Owner, price 450</p>",
         "<title>Quotation<body><p>Dear Owner, price 450</p></body>",
     ):
         assert "Dear Owner, price 450" in _html_to_text(html)
