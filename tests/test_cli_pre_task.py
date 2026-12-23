@@ -10,6 +10,12 @@ from unittest.mock import MagicMock
 
 from mailattic.cli import _handle_sync_imap, build_parser
 from mailattic.imap_runtime import SyncExecutionResult
+from mailattic.storage import (
+    connect_database,
+    initialize_database,
+    record_sync_run_end,
+    record_sync_run_start,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -20,6 +26,20 @@ def _args(extra: list[str] | None = None) -> object:
     """Build a parsed Namespace for sync-imap with a temp database."""
     base = ["sync-imap", "--database", "mydb.db"]
     return build_parser().parse_args(base + (extra or []))
+
+
+def _database_with_run(
+    tmp_path: Path, ended_at: datetime, outcome: str = "completed", **failure: str
+) -> Path:
+    """A database whose own record says one run ended at *ended_at*."""
+    database = initialize_database(tmp_path / "test.db")
+    connection = connect_database(database)
+    try:
+        record_sync_run_start(connection, started_at=ended_at - timedelta(seconds=10))
+        record_sync_run_end(connection, ended_at=ended_at, outcome=outcome, **failure)
+    finally:
+        connection.close()
+    return database
 
 
 def _synced_outcome(pulled: int = 3) -> dict[str, object]:
@@ -104,19 +124,15 @@ def test_pre_task_runs_sync_when_last_sync_stale(monkeypatch) -> None:
     mock_pre_task.assert_called_once()
 
 
-def test_pre_task_gate_uses_injectable_seam_directly(monkeypatch) -> None:
-    """pre_task_sync_imap accepts now/last_sync injection — verify the seam works.
-
-    Uses the now/last_sync parameters to control gate behaviour without touching
-    the wall clock or real log files.  run_sync_imap is monkeypatched to avoid
-    needing a real docker / .env config.
-    """
+def test_pre_task_gate_skips_recent_and_syncs_stale(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The gate itself, on a database that recorded one successful run."""
     from mailattic.imap_sync import pre_task_sync_imap
 
-    now = datetime(2026, 5, 28, 12, 0, 0, tzinfo=UTC)
-    last_sync_recent = now - timedelta(minutes=4)
-    last_sync_stale = now - timedelta(minutes=20)
-
+    ended_at = datetime(2026, 5, 28, 12, 0, 0, tzinfo=UTC)
+    database = _database_with_run(tmp_path, ended_at)
+    log_dir = tmp_path / "logs"
     mock_run = MagicMock(
         return_value=SyncExecutionResult(
             pulled_messages=0,
@@ -130,18 +146,16 @@ def test_pre_task_gate_uses_injectable_seam_directly(monkeypatch) -> None:
     )
     monkeypatch.setattr("mailattic.imap_sync.run_sync_imap", mock_run)
 
-    # Recent last_sync → skipped (run_sync_imap must NOT be called)
+    # Recent last sync -> skipped (run_sync_imap must NOT be called)
     outcome_skip = pre_task_sync_imap(
-        now=now,
-        last_sync=last_sync_recent,
+        database_path=database, log_dir=log_dir, now=ended_at + timedelta(minutes=4)
     )
     assert outcome_skip["status"] == "skipped"
     mock_run.assert_not_called()
 
-    # Stale last_sync → synced (run_sync_imap IS called once)
+    # Stale last sync -> synced (run_sync_imap IS called once)
     outcome_sync = pre_task_sync_imap(
-        now=now,
-        last_sync=last_sync_stale,
+        database_path=database, log_dir=log_dir, now=ended_at + timedelta(minutes=20)
     )
     assert outcome_sync["status"] == "synced"
     mock_run.assert_called_once()
@@ -222,7 +236,7 @@ def test_normal_sync_imap_bypasses_pre_task_gate(monkeypatch) -> None:
 
 
 def test_pre_task_skipped_after_success_output_byte_for_byte_unchanged(
-    monkeypatch, capsys
+    tmp_path: Path, monkeypatch, capsys
 ) -> None:
     """When last sync succeeded, skipped output (text and JSON) is unchanged."""
     monkeypatch.delenv("MAILATTIC_ATTACHMENT_ROOT", raising=False)
@@ -249,9 +263,9 @@ def test_pre_task_skipped_after_success_output_byte_for_byte_unchanged(
     from mailattic.imap_sync import pre_task_sync_imap
 
     outcome = pre_task_sync_imap(
+        database_path=_database_with_run(tmp_path, last_sync),
+        log_dir=tmp_path / "logs",
         now=now,
-        last_sync=last_sync,
-        last_sync_exit_code=0,
     )
     assert outcome == baseline_json
 
@@ -267,7 +281,7 @@ def test_pre_task_skipped_after_success_output_byte_for_byte_unchanged(
 
 
 def test_pre_task_skipped_after_failure_output_indicates_failure(
-    monkeypatch, capsys
+    tmp_path: Path, monkeypatch, capsys
 ) -> None:
     """When last sync failed, skipped output (text and JSON) indicates failure."""
     monkeypatch.delenv("MAILATTIC_ATTACHMENT_ROOT", raising=False)
@@ -277,11 +291,15 @@ def test_pre_task_skipped_after_failure_output_indicates_failure(
     from mailattic.imap_sync import pre_task_sync_imap
 
     outcome = pre_task_sync_imap(
+        database_path=_database_with_run(
+            tmp_path,
+            last_sync,
+            "failed",
+            failure_stage="sync",
+            failure_message="UID 3 did not persist",
+        ),
+        log_dir=tmp_path / "logs",
         now=now,
-        last_sync=last_sync,
-        last_sync_exit_code=1,
-        last_sync_failure_stage="sync",
-        last_sync_failure_message="UID 3 did not persist",
     )
     assert outcome["status"] == "skipped"
     assert outcome["last_sync_failed"] is True
@@ -307,70 +325,47 @@ def test_pre_task_skipped_after_failure_output_indicates_failure(
     assert "last sync failed" in captured
 
 
-def test_pre_task_reads_failed_sync_log_from_log_dir(
+def test_pre_task_reads_failed_run_from_the_database(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """End-to-end: failed sync record in log_dir produces failure indication."""
+    """End-to-end: the failed run a real sync records shows up in the skip."""
+    from mailattic.imap_native import sync_native
+    from mailattic.imap_sync import pre_task_sync_imap
+    from tests.test_imap_native import _TEST_ENV
+
     monkeypatch.delenv("MAILATTIC_ATTACHMENT_ROOT", raising=False)
 
-    log_dir = tmp_path / "logs"
-    now = datetime(2026, 10, 14, 15, 10, 0, tzinfo=UTC)
-    last_end = now - timedelta(minutes=3)
-    last_start = last_end - timedelta(seconds=10)
+    def _unreachable(env: object) -> object:
+        raise OSError("connection refused")
 
-    from mailattic.imap_runtime import SyncExecutionResult, _append_sync_log
-    from mailattic.imap_sync import pre_task_sync_imap, read_last_sync_record
-
-    _append_sync_log(
-        log_dir=log_dir,
-        start_at=last_start,
-        end_at=last_end,
-        result=SyncExecutionResult(
-            pulled_messages=0,
-            folder_count=1,
-            candidate_messages=0,
-            inserted_messages=0,
-            deduplicated_messages=0,
-            failure_count=1,
-            exit_code=1,
-            failure_stage="sync",
-            failure_message="UID 3 did not persist",
-        ),
+    database = tmp_path / "test.db"
+    # Its log goes elsewhere than the gate is told: only the database counts.
+    sync_native(
+        env=_TEST_ENV,
+        database_path=database,
+        maildir_root=tmp_path / "maildir",
+        state_path=tmp_path / ".imap_watermarks.json",
+        log_dir=tmp_path / "other-logs",
+        client_factory=_unreachable,
     )
 
-    rec = read_last_sync_record(log_dir)
-    assert rec is not None
-    assert rec.end_at == last_end
-    assert rec.exit_code == 1
-    assert rec.failed is True
-    assert rec.failure_stage == "sync"
-    assert rec.failure_message == "UID 3 did not persist"
-
-    outcome = pre_task_sync_imap(
-        log_dir=log_dir,
-        now=now,
-    )
+    outcome = pre_task_sync_imap(database_path=database, log_dir=tmp_path / "logs")
     assert outcome["status"] == "skipped"
     assert outcome["last_sync_failed"] is True
     assert outcome["last_sync_exit_code"] == 1
-    assert outcome["last_sync_failure_stage"] == "sync"
-    assert outcome["last_sync_failure_message"] == "UID 3 did not persist"
+    assert outcome["last_sync_failure_stage"] == "connect"
+    assert outcome["last_sync_failure_message"] == "OSError: connection refused"
 
     args = build_parser().parse_args(
         [
             "sync-imap",
             "--database",
-            str(tmp_path / "test.db"),
+            str(database),
             "--log-dir",
-            str(log_dir),
+            str(tmp_path / "logs"),
             "--pre-task",
         ]
     )
-    monkeypatch.setattr(
-        "mailattic.cli.pre_task_sync_imap",
-        lambda **kw: pre_task_sync_imap(now=now, **kw),
-    )
-
     exit_code = _handle_sync_imap(args)
     assert exit_code == 0
     captured = capsys.readouterr().out
@@ -378,7 +373,7 @@ def test_pre_task_reads_failed_sync_log_from_log_dir(
 
 
 def test_pre_task_cli_json_flag_emits_json_skipped_after_success(
-    monkeypatch, capsys
+    tmp_path: Path, monkeypatch, capsys
 ) -> None:
     """CLI surface with --pre-task --json emits valid JSON when skipped on success."""
     monkeypatch.delenv("MAILATTIC_ATTACHMENT_ROOT", raising=False)
@@ -399,9 +394,9 @@ def test_pre_task_cli_json_flag_emits_json_skipped_after_success(
     from mailattic.imap_sync import pre_task_sync_imap
 
     outcome = pre_task_sync_imap(
+        database_path=_database_with_run(tmp_path, last_sync),
+        log_dir=tmp_path / "logs",
         now=now,
-        last_sync=last_sync,
-        last_sync_exit_code=0,
     )
     assert outcome == baseline_json
 
@@ -422,7 +417,7 @@ def test_pre_task_cli_json_flag_emits_json_skipped_after_success(
 
 
 def test_pre_task_cli_json_flag_emits_json_skipped_after_failure(
-    monkeypatch, capsys
+    tmp_path: Path, monkeypatch, capsys
 ) -> None:
     """CLI surface with --pre-task --json emits failure info when skipped on failure."""
     monkeypatch.delenv("MAILATTIC_ATTACHMENT_ROOT", raising=False)
@@ -432,11 +427,15 @@ def test_pre_task_cli_json_flag_emits_json_skipped_after_failure(
     from mailattic.imap_sync import pre_task_sync_imap
 
     outcome = pre_task_sync_imap(
+        database_path=_database_with_run(
+            tmp_path,
+            last_sync,
+            "failed",
+            failure_stage="sync",
+            failure_message="UID 3 did not persist",
+        ),
+        log_dir=tmp_path / "logs",
         now=now,
-        last_sync=last_sync,
-        last_sync_exit_code=1,
-        last_sync_failure_stage="sync",
-        last_sync_failure_message="UID 3 did not persist",
     )
 
     mock_pre_task = MagicMock(return_value=outcome)
@@ -457,58 +456,10 @@ def test_pre_task_cli_json_flag_emits_json_skipped_after_failure(
     assert parsed["last_sync_failure_message"] == "UID 3 did not persist"
 
 
-def test_read_last_sync_record_same_second_takes_latest_line(tmp_path: Path) -> None:
-    """When runs finish within the same second, the later log line is chosen."""
-    log_dir = tmp_path / "logs"
-    log_dir.mkdir(parents=True)
-    log_file = log_dir / "mbsync-2026-10-14.log"
-    # First line: exit 0
-    line1 = (
-        "start=2026-10-14T15:00:00+00:00 end=2026-10-14T15:00:01+00:00 "
-        "new=0 deduped=0 exit=0\n"
-    )
-    # Second line with identical end timestamp: exit 1
-    line2 = (
-        "start=2026-10-14T15:00:00+00:00 end=2026-10-14T15:00:01+00:00 "
-        "new=0 deduped=0 exit=1 stage=sync message=failed\n"
-    )
-    log_file.write_text(line1 + line2, encoding="utf-8")
-
-    from mailattic.imap_sync import read_last_sync_record
-
-    rec = read_last_sync_record(log_dir)
-    assert rec is not None
-    assert rec.exit_code == 1
-    assert rec.failed is True
-    assert rec.failure_stage == "sync"
-
-
-def test_pre_task_direct_last_sync_record_injection() -> None:
-    """pre_task_sync_imap accepts LastSyncRecord directly without unpacking smell."""
-    from mailattic.imap_sync import LastSyncRecord, pre_task_sync_imap
-
-    now = datetime(2026, 10, 14, 15, 10, 0, tzinfo=UTC)
-    record = LastSyncRecord(
-        end_at=now - timedelta(minutes=4),
-        exit_code=1,
-        failure_stage="folder",
-        failure_message="boom",
-    )
-    outcome = pre_task_sync_imap(
-        now=now,
-        last_sync=record,
-    )
-    assert outcome["status"] == "skipped"
-    assert outcome["last_sync_failed"] is True
-    assert outcome["last_sync_exit_code"] == 1
-    assert outcome["last_sync_failure_stage"] == "folder"
-    assert outcome["last_sync_failure_message"] == "boom"
-
-
-def test_pre_task_first_sync_with_no_log_runs_and_reports(
+def test_pre_task_first_sync_with_no_record_runs_and_reports(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """No sync log yet (first --pre-task ever): sync runs and returns a result."""
+    """No database yet (first --pre-task ever): sync runs and returns a result."""
     from mailattic.imap_sync import pre_task_sync_imap
 
     mock_run = MagicMock(
@@ -524,43 +475,23 @@ def test_pre_task_first_sync_with_no_log_runs_and_reports(
     )
     monkeypatch.setattr("mailattic.imap_sync.run_sync_imap", mock_run)
 
-    outcome = pre_task_sync_imap(log_dir=tmp_path / "no-logs-yet")
+    outcome = pre_task_sync_imap(
+        database_path=tmp_path / "not-yet.db", log_dir=tmp_path / "logs"
+    )
 
     assert outcome["status"] == "synced"
     assert outcome["last_sync_at"] is None
     mock_run.assert_called_once()
 
 
-def _log_success(log_dir: Path, end_at: datetime) -> None:
-    from mailattic.imap_runtime import _append_sync_log
-
-    _append_sync_log(
-        log_dir=log_dir,
-        start_at=end_at - timedelta(seconds=10),
-        end_at=end_at,
-        result=SyncExecutionResult(
-            pulled_messages=0,
-            folder_count=1,
-            candidate_messages=0,
-            inserted_messages=0,
-            deduplicated_messages=0,
-            failure_count=0,
-            exit_code=0,
-        ),
-    )
-
-
-def test_pre_task_flags_run_that_died_before_logging(tmp_path: Path) -> None:
-    """A run that opened sync_state after the newest log line but never
-    completed (e.g. connection failed before the log was written) must not be
-    reported as a clean skip."""
+def test_pre_task_flags_run_that_died_before_its_end(tmp_path: Path) -> None:
+    """A run that started after the last success but never completed (e.g. the
+    process was killed) must not be reported as a clean skip."""
     from mailattic.imap_sync import pre_task_sync_imap
-    from mailattic.storage import initialize_database, record_sync_run_start
 
     now = datetime(2026, 10, 14, 15, 10, 0, tzinfo=UTC)
     log_dir = tmp_path / "logs"
-    _log_success(log_dir, now - timedelta(minutes=5))
-    db = initialize_database(tmp_path / "test.db")
+    db = _database_with_run(tmp_path, now - timedelta(minutes=5))
     connection = sqlite3.connect(db)
     try:
         record_sync_run_start(connection, started_at=now - timedelta(minutes=3))
@@ -603,7 +534,6 @@ def test_pre_task_unreadable_state_is_not_a_clean_skip(tmp_path: Path) -> None:
 
     now = datetime(2026, 10, 14, 15, 10, 0, tzinfo=UTC)
     log_dir = tmp_path / "logs"
-    _log_success(log_dir, now - timedelta(minutes=5))
     db = tmp_path / "broken.db"
     db.write_bytes(b"this is not an sqlite database")
 
@@ -614,34 +544,13 @@ def test_pre_task_unreadable_state_is_not_a_clean_skip(tmp_path: Path) -> None:
     assert outcome["last_sync_failure_stage"] == "state_unreadable"
 
 
-def test_negative_exit_in_log_counts_as_failed(tmp_path: Path) -> None:
-    """A signal-killed subprocess is logged with a negative returncode."""
-    from mailattic.imap_sync import read_last_sync_record
-
-    log_dir = tmp_path / "logs"
-    log_dir.mkdir()
-    (log_dir / "mbsync-20261014.log").write_text(
-        "start=2026-10-14T15:00:00+00:00 end=2026-10-14T15:01:00+00:00 "
-        "new=0 deduped=0 exit=-9\n",
-        encoding="utf-8",
-    )
-
-    rec = read_last_sync_record(log_dir)
-
-    assert rec is not None
-    assert rec.exit_code == -9
-    assert rec.failed is True
-
-
 def test_pre_task_malformed_state_timestamp_is_unreadable(tmp_path: Path) -> None:
     """A garbage started_at must yield state_unreadable, not crash the command."""
     from mailattic.imap_sync import pre_task_sync_imap
-    from mailattic.storage import initialize_database, record_sync_run_start
 
     now = datetime(2026, 10, 14, 15, 10, 0, tzinfo=UTC)
     log_dir = tmp_path / "logs"
-    _log_success(log_dir, now - timedelta(minutes=5))
-    db = initialize_database(tmp_path / "test.db")
+    db = _database_with_run(tmp_path, now - timedelta(minutes=5))
     connection = sqlite3.connect(db)
     try:
         record_sync_run_start(connection, started_at=now - timedelta(minutes=3))
@@ -655,34 +564,6 @@ def test_pre_task_malformed_state_timestamp_is_unreadable(tmp_path: Path) -> Non
     assert outcome["status"] == "skipped"
     assert outcome["last_sync_failed"] is True
     assert outcome["last_sync_failure_stage"] == "state_unreadable"
-
-
-def test_pre_task_completed_state_before_log_stays_clean(tmp_path: Path) -> None:
-    """sync_state that completed (or predates the newest log) is not a failure."""
-    from mailattic.imap_sync import pre_task_sync_imap
-    from mailattic.storage import (
-        initialize_database,
-        record_sync_run_end,
-        record_sync_run_start,
-    )
-
-    now = datetime(2026, 10, 14, 15, 10, 0, tzinfo=UTC)
-    log_dir = tmp_path / "logs"
-    _log_success(log_dir, now - timedelta(minutes=5))
-    db = initialize_database(tmp_path / "test.db")
-    connection = sqlite3.connect(db)
-    try:
-        record_sync_run_start(connection, started_at=now - timedelta(minutes=6))
-        record_sync_run_end(
-            connection, ended_at=now - timedelta(minutes=5), outcome="completed"
-        )
-    finally:
-        connection.close()
-
-    outcome = pre_task_sync_imap(database_path=db, log_dir=log_dir, now=now)
-
-    assert outcome["status"] == "skipped"
-    assert outcome["last_sync_failed"] is False
 
 
 def test_json_without_pre_task_is_rejected(monkeypatch, capsys) -> None:

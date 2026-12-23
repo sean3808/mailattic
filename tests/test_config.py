@@ -134,7 +134,8 @@ def test_zero_hits_without_log_config_is_success(
     assert main(args) == 0
     captured = capsys.readouterr()
     assert json.loads(captured.out) == []
-    assert "last successful sync: unknown; last sync status unknown" in captured.err
+    # The database answers; where the logs go does not matter to it.
+    assert "last successful sync: never recorded" in captured.err
 
 
 def test_all_help_has_no_machine_paths():

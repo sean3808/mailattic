@@ -280,7 +280,7 @@ def test_recording_failure_does_not_alter_sync_outcome(
 
     import mailattic.imap_native as _mod
 
-    def _raising_end(connection, *, ended_at, outcome):
+    def _raising_end(connection, *, ended_at, outcome, **failure):
         raise RuntimeError("simulated recording failure")
 
     monkeypatch.setattr(_mod, "_storage_record_sync_run_end", _raising_end)
