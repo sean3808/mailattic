@@ -699,21 +699,6 @@ def _ensure_message_schema(connection: sqlite3.Connection) -> None:
     )
 
 
-# Batch size for the per-insert scanning query in
-# _assign_thread_key_for_new_message() (#191 perf rework). Each candidate
-# consumes 3 bound parameters and one OR group; at this batch size a single
-# scanning statement uses 1501 bound parameters (under the 32,766-variable
-# limit) and 500 OR groups (SQLite's expression-depth limit of 1000 rejects
-# more than 996 groups, measured on the bundled SQLite 3.53.1). Typical and all
-# observed real References headers (even the long ones) fit in one batch and therefore
-# issue exactly one scanning statement per insert; no candidate id is ever
-# dropped -- a header with more than 500 distinct ids just issues one
-# additional scanning statement per extra batch. Do not raise this past the
-# expression-depth limit above; test_full_size_scan_batch_stays_within_sqlite_
-# expression_limits guards it.
-_INCREMENTAL_REF_SCAN_BATCH_SIZE = 500
-
-
 def _assign_thread_key_for_new_message(
     connection: sqlite3.Connection,
     new_db_id: int,
@@ -724,67 +709,31 @@ def _assign_thread_key_for_new_message(
 ) -> int:
     """Assign thread_key to a newly inserted message inside the active transaction.
 
-    Called within the caller's transaction (SAVEPOINT in ingest.py).
-    Returns the thread_key assigned to the new message.
+    Called within the caller's transaction (SAVEPOINT in ingest.py). The header
+    arguments are the ones stored in the new row. Returns the thread_key
+    assigned to the new message.
 
     Algorithm (design.md Decision 4):
-    1. Parse in_reply_to + references_header to collect referenced message-ids.
-    2. Look up which existing rows have those message-ids (index-only, one
-       query per id -- unique index on message_id) OR themselves reference the
-       same id (sibling rows sharing an ancestor absent from the DB) OR
-       reference the new message's own id (descendants that arrived first).
-       This mirrors compute_thread_keys(), which always creates a union-find
-       node for a referenced id even when no row for it exists yet, so
-       siblings of an absent ancestor still merge regardless of insert order,
-       and reads their thread_keys (#191). If a bridge target is already
-       recorded, resolve it by message_id/dedup_key and include that target
-       component.
+    1. Bring ``message_references`` up to date, the new message included: an
+       unregistered mail would be missed below without any error (#224).
+    2. Collect the thread_keys of the existing rows that carry a Message-ID the
+       new message refers to, refer to one of the same ids (siblings, also when
+       that ancestor is absent from the DB), or refer to the new message's own
+       id (descendants that arrived first). This mirrors compute_thread_keys(),
+       which creates a union-find node for a referenced id even when no row for
+       it exists, so grouping does not depend on insert order (#191). If a
+       bridge target is already recorded, resolve it by message_id/dedup_key and
+       include that target component.
     3. If no existing component: singleton, thread_key = new_db_id.
     4. If one existing component: join it, thread_key = that component's canonical key.
     5. If >=2 existing components (late-bridging): pick canonical = min db_id across
        all, rewrite non-canonical component rows to canonical, then set new row.
-
-    Query cost (#191): message_id lookups stay index-only, one per referenced
-    id; every in_reply_to / references_header match is folded into one
-    scanning statement per batch -- see _INCREMENTAL_REF_SCAN_BATCH_SIZE.
-
-    references_header lookups use a bracket-free LIKE prefilter (superset of
-    both bracketed and bare token forms) verified against the canonical
-    _tokenize_references() parser, so bracket-free References values (#191)
-    are found without the LIKE substring match producing false positives.
     """
-    from .query import (  # noqa: PLC0415
-        _escape_like,
-        _tokenize_references,
-        normalize_message_id,
-        select_rows_by_message_id,
-    )
+    from .message_references import register_pending_references  # noqa: PLC0415
+    from .query import normalize_message_id, select_rows_by_message_id  # noqa: PLC0415
+    from .thread_key import referenced_message_ids  # noqa: PLC0415
 
-    def _row_actually_references(row: sqlite3.Row, target_id: str) -> bool:
-        """Confirm a LIKE-prefiltered candidate genuinely references target_id."""
-        row_mid = normalize_message_id(row["message_id"])
-        if row_mid == target_id:
-            return True
-        row_irt = normalize_message_id(row["in_reply_to"])
-        if row_irt == target_id:
-            return True
-        return any(
-            normalize_message_id(tok) == target_id
-            for tok in _tokenize_references(row["references_header"])
-        )
-
-    new_mid = normalize_message_id(message_id) or None
-
-    ref_ids: list[str] = []
-    if in_reply_to:
-        stripped = normalize_message_id(in_reply_to)
-        if stripped:
-            ref_ids.append(stripped)
-    for token in _tokenize_references(references_header):
-        stripped = normalize_message_id(token)
-        if stripped:
-            ref_ids.append(stripped)
-    unique_ref_ids = list(dict.fromkeys(ref_ids))  # dedupe, preserve order
+    register_pending_references(connection)
 
     existing_keys: set[int] = set()
 
@@ -792,9 +741,8 @@ def _assign_thread_key_for_new_message(
         thread_key = row["thread_key"]
         existing_keys.add(int(thread_key) if thread_key is not None else int(row["id"]))
 
-    # Step 1: ancestor-row lookup, index-only (unique index on message_id).
-    # One query per referenced id, but each is a direct index seek, not a scan.
-    for ref_id in unique_ref_ids:
+    # Ancestors: one index seek per referenced id.
+    for ref_id in referenced_message_ids(in_reply_to, references_header):
         rows = select_rows_by_message_id(
             connection, ref_id, "id, thread_key", exclude_id=new_db_id
         )
@@ -814,49 +762,31 @@ def _assign_thread_key_for_new_message(
         for row in bridge_rows:
             _add_existing_key(row)
 
-    # Step 2: the scanning query per insert (#191 perf rework). Folds two
-    # roles into one query, classified in Python:
-    #   - sibling: an existing row references the same (possibly absent)
-    #     ancestor as this new message (candidate in unique_ref_ids)
-    #   - descendant: an existing row references this new message's own id
-    #     (candidate == new_mid)
-    # Batching rationale: see _INCREMENTAL_REF_SCAN_BATCH_SIZE.
-    scan_candidates = list(
-        dict.fromkeys(([new_mid] if new_mid else []) + unique_ref_ids)
+    # Siblings. A self-join, so the length of a References header never meets
+    # SQLite's variable limit; the subquery visits each mail of a long thread
+    # once however many ids it shares with the new one.
+    existing_keys.update(
+        row[0]
+        for row in connection.execute(
+            "SELECT DISTINCT COALESCE(thread_key, id) FROM messages WHERE id IN ("
+            " SELECT theirs.message_id FROM message_references AS mine"
+            " CROSS JOIN message_references AS theirs"
+            " ON theirs.referenced_id = mine.referenced_id"
+            " WHERE mine.message_id = ? AND theirs.message_id != mine.message_id)",
+            [new_db_id],
+        )
     )
-    ref_id_set = set(unique_ref_ids)
 
-    for batch_start in range(0, len(scan_candidates), _INCREMENTAL_REF_SCAN_BATCH_SIZE):
-        batch = scan_candidates[
-            batch_start : batch_start + _INCREMENTAL_REF_SCAN_BATCH_SIZE
-        ]
-        conditions: list[str] = []
-        params: list[object] = [new_db_id]
-        for candidate in batch:
-            # LIKE is a superset prefilter (tolerates outer whitespace, #22);
-            # _row_actually_references() verifies exactly.
-            conditions.append(
-                "(in_reply_to LIKE ? ESCAPE '\\'"
-                " OR references_header LIKE ? ESCAPE '\\')"
-            )
-            pattern = f"%{_escape_like(candidate)}%"
-            params.extend([pattern, pattern])
-        scan_rows = connection.execute(
-            "SELECT id, thread_key, message_id, in_reply_to, references_header"
-            " FROM messages WHERE id != ? AND (" + " OR ".join(conditions) + ")",
-            params,
-        ).fetchall()
-
-        for row in scan_rows:
-            for candidate in batch:
-                if not _row_actually_references(row, candidate):
-                    continue
-                if candidate in ref_id_set:
-                    _add_existing_key(row)
-                if new_mid is not None and candidate == new_mid:
-                    thread_key = row["thread_key"]
-                    if thread_key is not None:
-                        existing_keys.add(int(thread_key))
+    # Descendants. Unlike a sibling, one without a thread_key contributes none.
+    existing_keys.update(
+        row[0]
+        for row in connection.execute(
+            "SELECT DISTINCT thread_key FROM messages WHERE id IN ("
+            " SELECT message_id FROM message_references WHERE referenced_id = ?)"
+            " AND id != ? AND thread_key IS NOT NULL",
+            [normalize_message_id(message_id), new_db_id],
+        )
+    )
 
     if not existing_keys:
         # Singleton: no known refs in DB yet.

@@ -1,3 +1,5 @@
+# ``message_references`` and its triggers are not here: message_references.py
+# installs them inside the transaction that stores a mail, and says why.
 SCHEMA_SQL = """
 PRAGMA foreign_keys = ON;
 

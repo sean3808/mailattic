@@ -76,6 +76,23 @@ class _UnionFind:
 # ---------------------------------------------------------------------------
 
 
+def referenced_message_ids(
+    in_reply_to: str | None, references_header: str | None
+) -> list[str]:
+    """Normalised Message-IDs a mail refers to, without duplicates, in header order.
+
+    The one definition of a thread edge: the bulk computation below and
+    ``message_references`` both use it, so the two cannot drift apart. Changing
+    it makes stored ``message_references`` rows stale (docs/db-schema.md says
+    how to rebuild them).
+    """
+    ids = [
+        normalize_message_id(in_reply_to),
+        *(normalize_message_id(tok) for tok in _tokenize_references(references_header)),
+    ]
+    return [ref_id for ref_id in dict.fromkeys(ids) if ref_id]
+
+
 type _ThreadRow4 = tuple[int, str | None, str | None, str | None]
 type _ThreadRow6 = tuple[
     int,
@@ -184,19 +201,7 @@ def compute_thread_keys(
     ) in rows:
         src_node = _node_for_row(db_id, message_id)
 
-        # Collect all referenced Message-IDs for this row.
-        ref_ids: list[str] = []
-
-        if in_reply_to:
-            ref_ids.append(normalize_message_id(in_reply_to))
-
-        for tok in _tokenize_references(references_header):
-            ref_ids.append(normalize_message_id(tok))
-
-        for ref_id in ref_ids:
-            ref_id = ref_id.strip()
-            if not ref_id:
-                continue
+        for ref_id in referenced_message_ids(in_reply_to, references_header):
             # Ensure the referenced node exists in union-find
             # (it may or may not correspond to a known db_id).
             uf.find(ref_id)

@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from mailattic import storage
 from mailattic.models import MailboxParticipant, NormalizedMessage
 from mailattic.query import resolve_thread_message_ids
 from mailattic.storage import (
@@ -383,104 +382,15 @@ def test_incremental_thread_keys_equal_rebuild(db_path: Path, scenario: str) -> 
     assert set(thread_ids) == {1, 2}
 
 
-def test_insert_with_many_references_scans_messages_at_most_once(
+def test_references_header_beyond_sqlite_variable_limit_still_merges(
     db_path: Path,
 ) -> None:
-    """A long References header must not turn one insert into N table scans (#191).
+    """The link held in the last id of a very long References header counts (#191).
 
-    Guards the per-insert query shape: SELECT statements that touch the
-    unindexed in_reply_to column or LIKE-scan references_header must be
-    folded into a single statement regardless of how many distinct ids the
-    new message's References header carries. message_id lookups (index-only,
-    unique index) are exempt -- they stay one-per-id by design and are cheap.
+    More ids than one statement can take as bound parameters (32,766): such a
+    header must still ingest, and no id may be dropped to make it fit.
     """
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    try:
-        for i in range(10):
-            persist_message(conn, make_message(message_id=f"ref{i}@example.com"))
-
-        references_header = " ".join(f"ref{i}@example.com" for i in range(10))
-
-        scanning_statements: list[str] = []
-
-        def _trace(sql: str) -> None:
-            normalized = " ".join(sql.split())
-            has_like = "references_header LIKE" in normalized
-            has_in_reply_to_eq = "in_reply_to = ?" in normalized
-            if has_like or has_in_reply_to_eq:
-                scanning_statements.append(normalized)
-
-        conn.set_trace_callback(_trace)
-        try:
-            persist_message(
-                conn,
-                make_message(
-                    message_id="many-refs@example.com",
-                    references=references_header,
-                ),
-            )
-        finally:
-            conn.set_trace_callback(None)
-
-        assert len(scanning_statements) <= 1, scanning_statements
-    finally:
-        conn.close()
-
-
-def test_incremental_link_in_later_scan_batch_still_merges(
-    db_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Chunked candidate batches must never drop a later-batch link (#191).
-
-    Batch size is monkeypatched down to 2 so the test stays small while
-    forcing the actual sibling link -- the shared absent ancestor
-    'missing@test', a bare References token -- into the SECOND scanning
-    batch, behind two decoy ids that fill the first batch. A cap-based
-    implementation that truncates candidates instead of chunking them would
-    drop 'missing@test' entirely and leave the two messages ungrouped.
-    """
-    monkeypatch.setattr(storage, "_INCREMENTAL_REF_SCAN_BATCH_SIZE", 2)
-
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    try:
-        a_result = persist_message(
-            conn, make_message(message_id="a@test", in_reply_to="missing@test")
-        )
-        b_result = persist_message(
-            conn,
-            make_message(
-                message_id="b@test",
-                references="decoy0@test decoy1@test missing@test",
-            ),
-        )
-
-        rows = conn.execute(
-            "SELECT id, message_id, in_reply_to, references_header, thread_key"
-            " FROM messages ORDER BY id"
-        ).fetchall()
-    finally:
-        conn.close()
-
-    actual = {row["id"]: row["thread_key"] for row in rows}
-    rebuilt = compute_thread_keys([tuple(row)[:4] for row in rows])
-    assert actual == rebuilt
-    assert actual[a_result.stored_message_id] == actual[b_result.stored_message_id]
-
-
-def test_full_size_scan_batch_stays_within_sqlite_expression_limits(
-    db_path: Path,
-) -> None:
-    """The real batch size must fit SQLite's expression-depth limit (#191).
-
-    No monkeypatch: a References header long enough to fill more than one
-    batch at the production batch size must still ingest, and the link held
-    in the last id must still merge the thread.
-    """
-    decoys = " ".join(
-        f"decoy{i}@test" for i in range(storage._INCREMENTAL_REF_SCAN_BATCH_SIZE * 2)
-    )
+    decoys = " ".join(f"decoy{i}@test" for i in range(33_000))
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
     try:
