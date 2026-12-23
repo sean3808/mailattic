@@ -528,18 +528,34 @@ def test_unfinished_skip_text_says_did_not_complete(monkeypatch, capsys) -> None
     assert "last sync failed" not in out
 
 
-def test_pre_task_unreadable_state_is_not_a_clean_skip(tmp_path: Path) -> None:
-    """A DB that exists but cannot be read is reported, not passed off as fresh."""
+def test_pre_task_unreadable_state_is_not_passed_off_as_fresh(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """A DB that exists but cannot be read gives no time, so the sync is tried."""
     from mailattic.imap_sync import pre_task_sync_imap
 
     now = datetime(2026, 10, 14, 15, 10, 0, tzinfo=UTC)
     log_dir = tmp_path / "logs"
     db = tmp_path / "broken.db"
     db.write_bytes(b"this is not an sqlite database")
+    mock_run = MagicMock(
+        return_value=SyncExecutionResult(
+            pulled_messages=0,
+            folder_count=1,
+            candidate_messages=0,
+            inserted_messages=0,
+            deduplicated_messages=0,
+            failure_count=0,
+            exit_code=0,
+        )
+    )
+    monkeypatch.setattr("mailattic.imap_sync.run_sync_imap", mock_run)
 
     outcome = pre_task_sync_imap(database_path=db, log_dir=log_dir, now=now)
 
-    assert outcome["status"] == "skipped"
+    mock_run.assert_called_once()
+    assert outcome["status"] == "synced"
+    # Even a sync that reports no failure leaves this database unreadable.
     assert outcome["last_sync_failed"] is True
     assert outcome["last_sync_failure_stage"] == "state_unreadable"
 

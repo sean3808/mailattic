@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+import mailattic.imap_native as imap_native
 from mailattic.cli import main
 from mailattic.imap_native import sync_native
 from mailattic.imap_runtime import SyncExecutionResult, _append_sync_log
@@ -170,6 +171,27 @@ def test_restored_backup_is_as_old_as_its_own_last_sync(
     assert "2026-10-14" not in line
 
 
+@pytest.mark.parametrize("outcome", ["completed", "failed"])
+def test_a_time_in_the_future_is_not_recent(
+    tmp_path: Path, pre_task, run_sync: MagicMock, outcome: str
+) -> None:
+    database = initialize_database(tmp_path / "mail.db")
+    _record(database, outcome, _ago(-60))
+
+    assert pre_task(database)["status"] == "synced"
+    run_sync.assert_called_once()
+
+
+def test_a_few_seconds_of_clock_skew_are_still_recent(
+    tmp_path: Path, pre_task, run_sync: MagicMock
+) -> None:
+    database = initialize_database(tmp_path / "mail.db")
+    _record(database, "completed", _ago(-2 / 60))
+
+    assert pre_task(database)["status"] == "skipped"
+    run_sync.assert_not_called()
+
+
 # --- What counts as a success -----------------------------------------------
 
 
@@ -281,6 +303,87 @@ def test_success_ends_an_earlier_failure(
     assert outcome["last_sync_failed"] is False
     assert outcome["last_sync_failure_stage"] is None
     assert "archive may be incomplete" not in _zero_hit_line(database, capsys)
+
+
+def _fail_once(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """Another writer holds the database for the first call of *name* only."""
+    real = getattr(imap_native, name)
+    calls: list[None] = []
+
+    def locked_at_first(*args: object, **kwargs: object) -> object:
+        calls.append(None)
+        if len(calls) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(imap_native, name, locked_at_first)
+
+
+def _unreachable(env: object) -> _FakeNativeClient:
+    raise OSError("connection refused")
+
+
+def _native_run(tmp_path: Path, database: Path, client) -> None:
+    sync_native(
+        env=_TEST_ENV,
+        database_path=database,
+        maildir_root=tmp_path / "maildir",
+        state_path=tmp_path / ".imap_watermarks.json",
+        log_dir=tmp_path / "other-logs",
+        client_factory=client,
+    )
+
+
+@pytest.mark.parametrize("reachable", [False, True])
+def test_run_whose_start_could_not_be_written_is_recorded_at_its_end(
+    tmp_path: Path,
+    logs: Path,
+    run_sync: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys,
+    reachable: bool,
+) -> None:
+    database = initialize_database(tmp_path / "mail.db")
+    earlier = datetime.now(UTC) - timedelta(minutes=5)
+    _record(database, "completed", earlier)
+    _fail_once(monkeypatch, "_storage_record_sync_run_start")
+    before = datetime.now(UTC)
+
+    _native_run(
+        tmp_path,
+        database,
+        (lambda env: _FakeNativeClient()) if reachable else _unreachable,
+    )
+
+    status = get_sync_status(database, read_only=True)
+    assert status["last_sync_status"] == ("completed" if reachable else "failed")
+    started_at = datetime.fromisoformat(str(status["last_sync_started_at"]))
+    ended_at = datetime.fromisoformat(str(status["last_sync_ended_at"]))
+    assert before <= started_at <= ended_at  # both are this run's own
+    outcome = pre_task_sync_imap(database_path=database, log_dir=logs)
+    run_sync.assert_not_called()
+    assert outcome["last_sync_at"] == ended_at.isoformat()
+    assert outcome["last_sync_failed"] is not reachable
+    assert outcome["last_sync_failure_stage"] == (None if reachable else "connect")
+    assert ("last sync failed" in _zero_hit_line(database, capsys)) is not reachable
+
+
+def test_run_is_recorded_when_the_new_columns_could_only_be_added_at_its_end(
+    tmp_path: Path, logs: Path, run_sync: MagicMock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    database = initialize_database(tmp_path / "mail.db")
+    with closing(sqlite3.connect(database)) as connection:
+        connection.execute("DROP TABLE sync_state")
+        connection.execute(_OLD_TABLE)
+        connection.commit()
+    _fail_once(monkeypatch, "initialize_database")
+
+    _native_run(tmp_path, database, _unreachable)
+
+    outcome = pre_task_sync_imap(database_path=database, log_dir=logs)
+    run_sync.assert_not_called()
+    assert outcome["last_sync_failed"] is True
+    assert outcome["last_sync_failure_stage"] == "connect"
 
 
 # --- An older `bes` on the same database -------------------------------------
@@ -395,30 +498,61 @@ def test_reads_work_on_an_older_database_and_leave_it_as_it_is(
 # --- A record that cannot be read --------------------------------------------
 
 
-def test_unreadable_database_prints_a_skip_without_a_time(
-    tmp_path: Path, logs: Path, run_sync: MagicMock, capsys
+def test_unreadable_database_is_tried_and_fails_loud(
+    tmp_path: Path, logs: Path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:
     database = tmp_path / "broken.db"
     database.write_bytes(b"this is not an sqlite database")
-
-    code = main(
-        ["sync-imap", "--pre-task", "--database", str(database), "--log-dir", str(logs)]
+    env_file = tmp_path / ".env.acct"
+    env_file.write_text(
+        "".join(f"{key}={value}\n" for key, value in _TEST_ENV.items()),
+        encoding="utf-8",
     )
+    # The real sync against a reachable server: only the database is at fault.
+    monkeypatch.setattr(
+        imap_native,
+        "NativeImapClient",
+        lambda env: _FakeNativeClient(search_map={"INBOX": [1]}),
+    )
+    argv = ["sync-imap", "--pre-task", "--database", str(database)]
+    argv += ["--env-file", str(env_file), "--maildir-root", str(tmp_path / "maildir")]
+    argv += ["--log-dir", str(logs)]
 
-    out = capsys.readouterr().out
-    assert code == 0
-    assert "last sync status unknown" in out
-    assert "None" not in out
+    assert main([*argv, "--json"]) == 1
+    outcome = json.loads(capsys.readouterr().out)
+    assert outcome["status"] == "synced"
+    assert outcome["exit_code"] == 1
+    assert outcome["last_sync_at"] is None
+    assert outcome["last_sync_failed"] is True
+    assert outcome["last_sync_exit_code"] == 1
+    assert outcome["last_sync_failure_stage"] == outcome["failure_stage"] == "sync"
+    assert outcome["last_sync_failure_message"] == outcome["failure_message"]
+    assert "not a database" in outcome["failure_message"]
+
+    assert main(argv) == 1
+    assert "ERROR sync" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("column", ["last_success_ended_at", "last_failure"])
-def test_garbage_in_a_new_column_is_replaced_by_a_sync(
-    tmp_path: Path, pre_task, column: str
+@pytest.mark.parametrize(
+    ("column", "status"),
+    [("last_success_ended_at", "synced"), ("last_failure", "skipped")],
+)
+def test_garbage_in_a_new_column_is_never_a_clean_skip(
+    tmp_path: Path, pre_task, capsys, column: str, status: str
 ) -> None:
+    """The success is recent, so ignoring the bad value would skip cleanly."""
     database = initialize_database(tmp_path / "mail.db")
-    _record(database, "completed", _ago(60))
+    _record(database, "completed", _ago(5))
+    assert pre_task(database)["last_sync_failed"] is False
     with closing(sqlite3.connect(database)) as connection:
         connection.execute(f"UPDATE sync_state SET {column} = 'not-a-value'")
         connection.commit()
 
-    assert pre_task(database)["status"] == "synced"
+    outcome = pre_task(database)
+
+    assert outcome["status"] == status
+    assert outcome["last_sync_failed"] is True
+    assert outcome["last_sync_failure_stage"] == "state_unreadable"
+    line = _zero_hit_line(database, capsys)
+    assert "last sync status unknown" in line
+    assert "never recorded" not in line
