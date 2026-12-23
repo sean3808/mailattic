@@ -174,9 +174,15 @@ Get-CimInstance Win32_Process |
 
 **3b. 換檔**（整段在同一個 pwsh session 跑；`$ErrorActionPreference = 'Stop'` 讓任何一步失敗就中止，**失敗時不要手動接著做後面的步驟**，先看「3d. 失敗或要回滾」）
 
+`$db` 不寫死：3b 與 3d 都向 `bes` 用的同一套解析（`MAILATTIC_DB` > config 的 `database`，見[路徑解析](global-install-and-release.md#路徑解析)）查詢這台機器的正式庫路徑，檔案當下不存在也查得到。兩段都**在 repo 根目錄跑**，搬任何檔案之前先核對印出的路徑。
+
 ```powershell
 $ErrorActionPreference = 'Stop'
-$db    = 'C:\IT_Projects\mailattic\mailattic.db'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()   # 路徑含中文時，讀 Python 輸出要用 UTF-8
+$db = uv run python -X utf8 -c "from mailattic.storage import resolve_database_default as r; print(r().expanduser().resolve())"
+# 'Stop' 擋不到外部程式的非零退出碼，要自己檢查
+if ($LASTEXITCODE -ne 0 -or -not $db) { throw '查不到正式庫路徑（原因見上方訊息），什麼都還沒搬' }
+"正式庫：$db"
 $stage = '<work-dir>\stage.db'
 $bak   = "$db.pre-rebuild-$(Get-Date -Format 'yyyyMMdd').bak"
 
@@ -187,6 +193,7 @@ if (Test-Path "$bak-shm")     { throw "rollback 目標已存在：$bak-shm" }
 if (-not (Test-Path $stage))  { throw "找不到 stage：$stage" }
 if (Test-Path "$stage-wal")   { throw "stage 有 -wal，代表沒有乾淨關閉；回步驟 1 處理" }
 if (Test-Path "$stage-shm")   { throw "stage 有 -shm，代表沒有乾淨關閉；回步驟 1 處理" }
+"rollback 素材：$bak"   # 抄下來，3d 要填
 
 # 舊 DB 連同 sidecar 一起搬成 rollback 組（-wal 要和 .db 同名配對才讀得回未 checkpoint 的資料）
 Move-Item $db $bak
@@ -198,16 +205,21 @@ if ((Test-Path "$db-wal") -or (Test-Path "$db-shm")) { throw "原名下仍有舊
 Move-Item $stage $db
 ```
 
-**3c. 換檔後驗證**：先確認 `mailattic.db-wal` / `-shm` 都**不存在**（還沒有人開過新 DB），再開檔讀；讀到的必須是重建資料，不是舊資料。拿**新舊 DB 答案不同**的值來比：`SELECT COUNT(*), MAX(sent_at) FROM messages` 要等於進 3b 之前對 stage 查同一句記下的值。舊 DB 也查得到的關鍵字（步驟 5 的 spot-check 屬此類）在這裡不算證據 —— 舊 WAL 被重放時它照樣有結果。
+**3c. 換檔後驗證**：先確認 `$db-wal` / `$db-shm` 都**不存在**（還沒有人開過新 DB），再開檔讀；讀到的必須是重建資料，不是舊資料。拿**新舊 DB 答案不同**的值來比：`SELECT COUNT(*), MAX(sent_at) FROM messages` 要等於進 3b 之前對 stage 查同一句記下的值。舊 DB 也查得到的關鍵字（步驟 5 的 spot-check 屬此類）在這裡不算證據 —— 舊 WAL 被重放時它照樣有結果。
 
 **3d. 失敗或要回滾**：只在確認沒有 client 握著新舊 DB 時做，**同樣整組一起搬回**：
 
 ```powershell
 $ErrorActionPreference = 'Stop'
-# 回滾常在另一個 session、甚至隔天做：重新指定路徑，$bak 填 3b 實際產生的檔名（不要用日期重算）
-$db  = 'C:\IT_Projects\mailattic\mailattic.db'
+# 回滾常在另一個 session、甚至隔天做：重新查 $db，$bak 填 3b 實際產生的檔名（不要用日期重算）
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+$db = uv run python -X utf8 -c "from mailattic.storage import resolve_database_default as r; print(r().expanduser().resolve())"
+if ($LASTEXITCODE -ne 0 -or -not $db) { throw '查不到正式庫路徑（原因見上方訊息），什麼都還沒搬' }
+"正式庫：$db"
 $bak = '<3b 產生的 .pre-rebuild-YYYYMMDD.bak 完整路徑>'
 if (-not (Test-Path $bak)) { throw "找不到 rollback 素材：$bak" }
+# $bak 必須是這顆 $db 的備份；查到的路徑和 3b 當時不同（config 或 MAILATTIC_DB 改過）就停下
+if ($bak -notmatch ('^' + [regex]::Escape($db) + '\.pre-rebuild-\d{8}\.bak$')) { throw "rollback 素材不屬於 $db：$bak" }
 $failed = "$db.failed-$(Get-Date -Format 'yyyyMMddHHmmss')"
 if (Test-Path $db) {   # stage 已經搬進來：把它和它自己的 sidecar 讓開，不直接刪
   Move-Item $db $failed

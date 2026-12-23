@@ -8,20 +8,44 @@
 # 1. 全域 build-snapshot install（清 dist → uv build wheel → uv tool install --force <wheel>，非 editable）
 pwsh -ExecutionPolicy Bypass -File C:\IT_Projects\mailattic\scripts\install-global.ps1
 
-# 2. 指向中央 DB（重開 shell 後生效）
-setx MAILATTIC_DB C:\IT_Projects\mailattic\mailattic.db
+# 2. 在 config 指定中央 DB：沒有 config 才從範本複製，已有的不覆寫
+#    （有設 MAILATTIC_CONFIG 時，bes 讀的是它指的那個檔，改那一個）
+$config = Join-Path $env:APPDATA 'mailattic\config.toml'
+if (-not (Test-Path $config)) {
+    New-Item -ItemType Directory -Force (Split-Path $config) | Out-Null
+    Copy-Item C:\IT_Projects\mailattic\config.example.toml $config
+}
+notepad $config   # 把 database 填成中央 DB 的絕對路徑；範本的其他佔位路徑一併改成實際值
 
-# 3. 驗證（任意 cwd 開新 shell 跑）
+# 3. 驗證（任意 cwd 開新 shell 跑；先照下方確認 MAILATTIC_DB 沒有設，否則驗到的不是 config 指的 DB）
 bes search --keyword test --limit 1
 ```
 
-移除：`uv tool uninstall mailattic`；清 env var 走 Windows 環境變數面板，或 `setx MAILATTIC_DB ""`。
+移除：`uv tool uninstall mailattic`。config 檔與 repo 內的 `uv run bes` 共用，不再使用本專案才刪；以前設過 `MAILATTIC_DB` 的話照[下方](#mailattic_db-的檢查與清除)清掉。
 
 **全域 = build 快照、開發 = working tree**：全域 `bes` 是 non-editable wheel 快照，不跟 repo working tree 走。開發本專案自身仍用 `uv run bes`。取捨理由見 [D-20260527-1](decisions/D-20260527-1-global-bes-is-build-snapshot.md)。
 
 ## 路徑解析
 
 **DB 路徑 fallback 順序**：`--database <path>` flag > `MAILATTIC_DB` env var > config 的 `database`；空字串或 whitespace-only env var 視為 unset。新機器先參考 [`config.example.toml`](../config.example.toml) 建立 `%APPDATA%\mailattic\config.toml`，或以 `MAILATTIC_CONFIG` 指定檔案；config 只放路徑，不放帳密。
+
+### `MAILATTIC_DB` 的檢查與清除
+
+`MAILATTIC_DB` 會蓋過 config：它設著的時候，改 config 的 `database` 不會換掉目標，`bes`、維護腳本與每日排程都一樣。一般安裝不需要設它。
+
+```powershell
+# 檢查三個範圍：目前 process、使用者、系統；等號後面空白代表沒設
+foreach ($scope in 'Process', 'User', 'Machine') {
+    "$scope = $([Environment]::GetEnvironmentVariable('MAILATTIC_DB', $scope))"
+}
+
+# 清除：只清有設值的範圍
+Remove-Item Env:MAILATTIC_DB -ErrorAction SilentlyContinue                  # 目前 process
+[Environment]::SetEnvironmentVariable('MAILATTIC_DB', $null, 'User')
+[Environment]::SetEnvironmentVariable('MAILATTIC_DB', $null, 'Machine')     # 需要系統管理員
+```
+
+清掉之後，已經開著的 shell 與程式（含 Claude Desktop）仍帶著舊值，要重開。
 
 **`bes sync-imap` 的 default 由 config 提供**：`imap_env_file` / `maildir_root` / `log_dir` 請填絕對路徑，從任意 cwd 呼叫（含跨專案 subagent 與 Windows Task Scheduler）行為一致。要切位置請走顯式 flag（`--env-file` / `--maildir-root` / `--log-dir` / `--database`）或既有 env var。
 
