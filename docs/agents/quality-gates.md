@@ -174,7 +174,8 @@ contract — it would invalidate the numbers.
 ## Choosing a route
 
 An agent uses targeted for current-task regression, quick for ordinary
-implementation feedback, full for medium/high closeout (from CI's
+implementation feedback on a machine other than this computer,
+full for medium/high closeout (from CI's
 `hosted-full`, not this computer), full-sequential
 for fallback and equivalence proof, and full-coverage only through
 `scripts\report-diff-coverage.ps1` (or the `measure-test-metrics` CI job). `quick` is not release evidence, and no

@@ -249,6 +249,9 @@ if (Test-Path "$bak-shm") { Move-Item "$bak-shm" "$db-shm" }
 ```powershell
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()   # 路徑含中文時，讀 Python 輸出要用 UTF-8
+$dest = $null   # 清掉同一個 session 上次查到的值
+# 空字串會被程式當成目前目錄，附件會搬進 repo
+if ($null -ne $env:MAILATTIC_ATTACHMENT_ROOT -and -not $env:MAILATTIC_ATTACHMENT_ROOT.Trim()) { throw 'MAILATTIC_ATTACHMENT_ROOT 是空字串，移除或填好再跑，什麼都還沒搬' }
 $db, $dest = uv run python -X utf8 -c "import os; from mailattic.storage import resolve_database_default as d; from mailattic.attachment_store import resolve_store_root as a; db = d().expanduser().resolve(); print(db); print(a(db, env_override=os.environ.get('MAILATTIC_ATTACHMENT_ROOT')))"
 if ($LASTEXITCODE -ne 0 -or -not $dest) { throw '查不到附件目的地（原因見上方訊息），什麼都還沒搬' }
 "正式庫：$db"
@@ -258,6 +261,7 @@ if ($LASTEXITCODE -ne 0 -or -not $dest) { throw '查不到附件目的地（原�
 核對無誤後，在**同一個 session** 搬檔並檢查：
 
 ```powershell
+if (-not $dest) { throw '沒有附件目的地：先在這個 session 跑完第一段，什麼都還沒搬' }
 robocopy "<work-dir>\attachments" $dest /E /Z /R:2 /W:2 /MT:8
 bes db verify-cas
 ```
