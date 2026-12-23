@@ -29,7 +29,7 @@ from .export_files import (
     sanitize_windows_filename,
     truncate_export_filename,
 )
-from .imap_native import imap_reply_code
+from .imap_native import describe_imap_refusal, describe_unusable_setting
 from .mutf7 import encode_mutf7
 from .outbound import (
     SENT_FOLDER_DISPLAY_NAME,
@@ -1403,7 +1403,7 @@ def _describe_imap_failure(exc: Exception, env: Mapping[str, str]) -> str:
     if isinstance(exc, ValueError):
         return name
     if isinstance(exc, (imaplib.IMAP4.error, RuntimeError)):
-        return f"{name}: {imap_reply_code(exc)}"
+        return describe_imap_refusal(exc)
     text = re.sub(re.escape(env["IMAP_HOST"]), "***", str(exc), flags=re.IGNORECASE)
     return _cap_failure_reason(name, text)
 
@@ -1453,8 +1453,7 @@ def _load_default_imap_client(env_file: Path | None = None) -> Any | None:
     """Connect with the configured IMAP settings; ``None`` when the file is missing.
 
     Raises :class:`_ImapConnectError` for unusable settings or a failed
-    connection. A ``ValueError`` is named by its class only: its text quotes the
-    settings value (or password character) it rejected.
+    connection.
     """
     from .config import path_for
     from .imap_native import NativeImapClient
@@ -1477,9 +1476,7 @@ def _load_default_imap_client(env_file: Path | None = None) -> Any | None:
     except (*_IMAP_CONNECTION_ERRORS, imaplib.IMAP4.error) as exc:
         raise _ImapConnectError(_describe_imap_failure(exc, env)) from None
     except ValueError as exc:
-        raise _ImapConnectError(
-            f"an IMAP setting has an unusable value ({type(exc).__name__})"
-        ) from None
+        raise _ImapConnectError(describe_unusable_setting(exc)) from None
 
 
 def export_from_imap(
@@ -1573,9 +1570,10 @@ def imap_original_fetcher(
     or protocol error, a missing original, and any error the lookup reports
     (including ones it catches itself) raise :class:`OriginalUnavailable`, so the
     draft falls back to the stored text and reports why. The reason reaches the
-    CLI and CoWork, so it never holds what the server wrote or a setting's value
-    (#249). Any other exception propagates unchanged. PST anchors are not
-    fetched: Outlook does not yield RFC822.
+    CLI and CoWork, so it never holds a setting's value, and of what the server
+    wrote only known response codes and the folder names it listed (#249). Any
+    other exception propagates unchanged. PST anchors are not fetched: Outlook
+    does not yield RFC822.
     """
     factory = client_factory or send_settings_imap_client
 
@@ -1606,7 +1604,7 @@ def imap_original_fetcher(
             ) from None
         except ValueError as exc:
             raise OriginalUnavailable(
-                f"an IMAP setting has an unusable value ({type(exc).__name__})",
+                describe_unusable_setting(exc),
                 category="settings",
             ) from None
         try:
