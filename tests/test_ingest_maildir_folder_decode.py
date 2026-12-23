@@ -1,9 +1,9 @@
 """Tests for `ingest.py::resolve_maildir_sources` folder-name decoding.
 
 Closes the second mojibake door (design Decision 1, add-mutf7-folder-codec):
-the mbsync / Docker ingestion path reads folder names verbatim off the
-maildir directory structure, and those directory names are the IMAP WIRE
-name (mbsync writes them that way). `MaildirSource.folder_name` becomes
+the maildir ingestion path reads folder names verbatim off the maildir
+directory structure, and those directory names can be the IMAP WIRE name
+(mbsync writes them that way). `MaildirSource.folder_name` becomes
 `folder_path` / `pst_source` / `logical_locator`, so it must carry the
 decoded display form — while `MaildirSource.path` must keep pointing at the
 real on-disk (wire-named) directory, since that is what every downstream

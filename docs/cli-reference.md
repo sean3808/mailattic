@@ -17,7 +17,7 @@
 | `show` | 取單封信完整內容（subject / body / recipients / attachments）；`--format text --new-only` 僅保留新內容（去除引用歷史；支援置頂回覆、下方回覆與夾敘回覆）；保守 fallback：無法識別邊界時回傳全文不截斷 | `<message_id>` / `--format raw\|json\|text` / `--json` (alias) / `--new-only`（僅 `--format text` 有效；搭配 `raw`/`json` exit 非 0） |
 | `export-original` | 從原始來源取出原信（PST 經 Outlook 另存 `.msg`，IMAP 伺服器抓取 `.eml`），寫成檔案供 Outlook 打開核對表格與原始呈現；兩邊皆找不到時回報主旨、寄件人與日期，不報錯了事 | `<identifier>` / `--copy-to <dir>` / `--overwrite` / `--skip-existing` / `--json` / `--database <path>` |
 | `thread` | 重建同 thread 全部信件按時序排（走 in_reply_to + references_header）；`--format text --new-only` 每封只保留新內容；保守 fallback 同上 | `<message_id_or_db_id>` / `--format raw\|json\|text` / `--new-only` |
-| `sync-imap` | 從 IMAP server 增量同步（mbsync container 走 `run_sync.py`，這支是 CLI fallback） | `--account <name>` / `--database <path>` / `--folder <name>` / `--allow-bulk-fetch`（搭配 `--folder`，放行被大量保護擋下的資料夾，見下節）/ `--full-resync`（見下節）/ `--pre-task`（caller 任務前主動同步，含 15 分鐘最小間隔閘門：距上次同步 < 15min 則 skip，避免連續任務 burst sync；上次若失敗，skip 輸出會帶 `last sync failed`；之後有 run 沒記到完成帶 `last sync did not complete`；狀態讀不到帶 `last sync status unknown`；另一個同步正在跑時不看 15 分鐘閘門，回報進行中，見下節）/ `--json`（僅搭配 `--pre-task`：以 JSON 輸出結果；未帶 `--pre-task` 時 exit 2） |
+| `sync-imap` | 從 IMAP server 增量同步（每日排程與手動同步都走這支） | `--account <name>` / `--database <path>` / `--folder <name>` / `--allow-bulk-fetch`（搭配 `--folder`，放行被大量保護擋下的資料夾，見下節）/ `--full-resync`（見下節）/ `--pre-task`（caller 任務前主動同步，含 15 分鐘最小間隔閘門：距上次同步 < 15min 則 skip，避免連續任務 burst sync；上次若失敗，skip 輸出會帶 `last sync failed`；之後有 run 沒記到完成帶 `last sync did not complete`；狀態讀不到帶 `last sync status unknown`；另一個同步正在跑時不看 15 分鐘閘門，回報進行中，見下節）/ `--json`（僅搭配 `--pre-task`：以 JSON 輸出結果；未帶 `--pre-task` 時 exit 2） |
 | `draft-reply` | 對 DB 內某封信產生 **reply-all** 草稿（原寄件人非自己時進 To + 原 To/CC 去重排自己、In-Reply-To + References 接續、bracketed Message-ID、BCC 寄件人自己），寫 `.eml` 到 `outbound/drafts/`，預設只產不送；stdout 印 draft_id / From / Subject / To / Cc / Bcc / Message-ID / 附件（名稱與位元組數）/ `fingerprint:`（草稿 `.eml` 全 bytes 的 SHA-256，供呈審後寄出用）/ `Quote:`（`original message (cleaned)` = HTML 部分引用從 IMAP 即時取回、清洗過的原信 HTML；`stored text (<原因>)` = 退回引用存檔文字，下一行 `Quote notice:` 給使用者看的說明） | `<message_id>` / `--body-from <file>` / `--attach <path>`（可重複）/ `--subject <text>`（選填，原樣取代預設的「Re: 原主旨」，不影響 thread header）/ `--env-file <smtp-settings-path>`（選填，解析順序見下方「outbound 發信運維前提」）|
 | `draft-new` | 產生不錨定既有郵件的**新信草稿**（fresh Message-ID、無 In-Reply-To / References、From 依寄件帳號、BCC 寄件人自己），寫 `.eml` 到 `outbound/drafts/`，預設只產不送；stdout 印 draft_id / From / Subject / To / Cc / Bcc / Message-ID / 附件（名稱與位元組數）/ `fingerprint:` / Recipient check（標記每位 To/Cc/Bcc 地址為 seen、never seen 或 never seen (domain seen)） | `--to <addr>`（必填，可重複）/ `--subject <text>`（必填，非空白單行）/ `--body-from <file>`（必填）/ `--cc <addr>`（可重複）/ `--bcc <addr>`（可重複）/ `--attach <path>`（可重複）/ `--database <path>` / `--env-file <smtp-settings-path>`（選填）|
 | `show-draft` | 唯讀顯示已存草稿的標頭、附件、內文與 fingerprint，供寄送前審閱 | `<draft_id>` / `--database <path>`（選填，依序使用指定路徑、`MAILATTIC_DB`、config 的 `database`） |
@@ -72,7 +72,6 @@ JSON 結果（`--pre-task` 與 log 之外的程式介面）對應欄位 `attachm
 - 鎖檔建不起來或打不開時以非零結束，不會不上鎖照跑。
 - Python API：`run_sync_imap` 丟 `mailattic.imap_state.SyncInProgressError`。
 - 舊版 `bes`（沒有這把鎖）與新版同時跑仍會互撞。
-- container 路徑（`docker/run_sync.py`）不取這把鎖，和其他同步同時跑不會被擋。
 
 ## `sync-imap` transport security
 
@@ -90,7 +89,7 @@ Windows-native IMAP sync 從這次指定的 `--env-file` 讀取 `IMAP_SECURITY`�
 
 ### `--maildir`（平台中立入口，`#154`）
 
-- `--maildir <account-root>` 走的是每日 IMAP sync 天天在跑的同一組函式（`resolve_maildir_sources` + `import_maildir_sources`），**不另建解析邏輯**：dedup gate、`ingest_failures`、附件 CAS 一律沿用，所以 CLI 匯入與 sync 匯入不會漂開。
+- `--maildir <account-root>` 逐封走和每日 IMAP sync 相同的解析與寫入（`ingest._persist_extraction_results`；找檔的 `resolve_maildir_sources` + `import_maildir_sources` 只有本命令用），**不另建解析邏輯**：dedup gate、`ingest_failures`、附件 CAS 一律沿用，所以 CLI 匯入與 sync 匯入不會漂開。
 - **`<account-root>` 是帳號根目錄，不是散裝 `.eml` 目錄**：它的子目錄才是 folder，每個 folder 底下要有 `cur` / `new` / `tmp`（`<account-root>/<folder>/cur/<message>`）。
 - **匯入前會先對帳，對不上就不匯**：掃過你指定的整個目錄，任何看起來像信、卻不在 `cur` / `new` / `tmp` 底下的檔案都會被列出來並以非零結束，錯誤訊息點名是哪些檔（超過 10 個只列前 10 個加總數）。**這是量測不是預測**——不去猜 parser 會讀到什麼，而是數你給的目錄裡有什麼。三種會漏信的形狀（整個目錄散裝、好資料夾旁邊有壞資料夾、同一資料夾內 bucket 旁邊有散裝檔）都由這一條涵蓋。
 - **點開頭的檔案不算信**：`.uidvalidity` / `.mbsyncstate` / 本專案的 `.imap_watermarks.json` 是 maildir 的記帳檔，不列入對帳，否則每一棵真實的 mbsync 樹都會被擋下。
@@ -164,7 +163,7 @@ from mailattic.query import search_messages, SearchFilters, get_message
 ## 已知陷阱（2026-10-23 自 lesson-lookup 搬入）
 
 <!-- from lesson-lookup/mail-sync -->
-- **mbsync `--full-resync` 不能 re-fetch「server 已過 retention」的訊息 — flag 名誤導**：它是「重建 local sync state」不是「重抓所有曾存在的 messages」；retention 過期對 mbsync 永遠不可達。任何 IMAP 同步工具的 `--full-resync`/`--rebuild` 類 flag，先問「server 現在保留多久」再評估可否重抓。歷史完整保留需 server 端 archive policy 配合。 `[jean-wan-mail-platform 2026-05]`
+- **`sync-imap --full-resync` 不能 re-fetch「server 已過 retention」的訊息 — flag 名誤導**：它是「重建 local sync state」不是「重抓所有曾存在的 messages」；retention 過期的信對 IMAP 同步永遠不可達。任何 IMAP 同步工具的 `--full-resync`/`--rebuild` 類 flag，先問「server 現在保留多久」再評估可否重抓。歷史完整保留需 server 端 archive policy 配合。 `[jean-wan-mail-platform 2026-05]`
 
 <!-- from lesson-lookup/mail-sync -->
 - **IMAP 資料夾名是 modified UTF-7（RFC 3501），naive utf-8 decode 對 CJK folder 靜默產生 mojibake**：中文資料夾（`寄件備份`）在 LIST 回應是 `&W8RO9lCZTv0-` 形式；utf-8 decode 不報錯、原樣存進 DB 變亂碼。**不會讓 sync 崩**（SELECT/STATUS 用同 wire form round-trip），症狀只在依 folder 名 filter 時現形。修法：LIST 後做 mUTF-7 decode（`&..-` 間是 modified-base64 的 UTF-16BE，`,`→`/`，`&-`=literal `&`）；要 APPEND 到 CJK folder 需反向 encode。伴生事實：server 可能不支援 SPECIAL-USE；中文 locale Outlook 建中文名特殊資料夾。 `[jean-wan-mail-platform 2026-07]`

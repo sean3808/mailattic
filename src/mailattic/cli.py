@@ -905,11 +905,12 @@ def _unreachable_message_files(
 
 
 def _handle_import_maildir(args: argparse.Namespace) -> int:
-    """Import a local maildir tree through the same path `sync-imap` uses.
+    """Import a local maildir tree, mail by mail, the way `sync-imap` does.
 
-    Nothing here parses mail: `resolve_maildir_sources` / `import_maildir_sources`
-    are the functions the IMAP runtime calls, so the dedup gate, the attachment
-    CAS and `ingest_failures` behave identically whichever entry point ran.
+    Nothing here parses mail: `import_maildir_sources` and the sync's
+    `import_maildir_message` share one parse and persist step, so the dedup gate,
+    the attachment CAS and `ingest_failures` behave identically whichever entry
+    point ran.
     """
     if args.directories or args.files:
         print(
@@ -1140,8 +1141,8 @@ def _print_sync_summary(outcome: Mapping[str, object]) -> int:
 
 def _handle_sync_imap(args: argparse.Namespace) -> int:
     # --pre-task: enforce 15-minute minimum interval before running a live sync.
-    # The scheduled daily sync path is a separate process (Windows Task Scheduler
-    # → docker compose run) and never sets --pre-task, so it is completely
+    # The scheduled daily sync is a separate process (Windows Task Scheduler
+    # → bes sync-imap) and never sets --pre-task, so it is completely
     # unaffected by this gate.
     if getattr(args, "json", False) and not getattr(args, "pre_task", False):
         print("sync-imap: --json is only supported with --pre-task", file=sys.stderr)
