@@ -202,12 +202,9 @@ def resolve_maildir_sources(
     maildir_root: str | Path,
     account_email: str,
     account_name: str,
-    folder: str | None = None,
 ) -> tuple[MaildirSource, ...]:
     account_root = Path(maildir_root).expanduser().resolve() / account_name
-    if folder is not None:
-        folder_names = [folder]
-    elif account_root.exists():
+    if account_root.exists():
         folder_names = sorted(
             path.name
             for path in account_root.iterdir()

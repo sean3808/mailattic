@@ -11,7 +11,7 @@ title: Docker / mbsync 同步路徑退役，IMAP 同步只剩 bes sync-imap（�
 
 [D-20260602-1](D-20260602-1-native-windows-daily-sync.md) 把每日同步改成 `bes sync-imap` 時留了一句：「Docker / mbsync 路徑保留，但只供 PST backfill / 歷史匯入這類手動、重型、一次性的作業。」
 
-這個用途不存在：container 的入口 `docker/run_sync.py` 只做 IMAP，從來不匯入 PST；重建的 PST 匯入已改走 Outlook（[D-20260903-1](D-20260903-1-recipient-rebuild-extraction-on-windows-outlook.md)）。正式程式沒有別處呼叫它背後的 `run_sync_job`。
+這個用途不存在：container 的入口 `docker/run_sync.py` 只做 IMAP，從來不匯入 PST；重建的 PST 匯入已改走 Outlook（`bes rebuild`，見[重建手冊](../rebuild-db-from-pst.md)）。正式程式沒有別處呼叫它背後的 `run_sync_job`。
 
 它是第二份同步實作，而且沒跟上主路徑：
 
@@ -28,7 +28,7 @@ title: Docker / mbsync 同步路徑退役，IMAP 同步只剩 bes sync-imap（�
 不在本決定內：
 
 - readpst 匯入路徑照留（#4 已裁決）。
-- 每日排程工作與 log 檔名裡的 `mbsync` 是沿用的舊名，屬於現行的 native 同步，不改。
+- 每日排程工作、log 檔名與 `bes sync-imap` 輸出開頭的 `mbsync` 是沿用的舊名，屬於現行的 native 同步，不改。
 - WSL 寫入 `/mnt/<drive>` 的限制（[D-20260525-1](D-20260525-1-no-wsl-write-to-mnt-drive.md)）不變。
 
 ## Rejected alternatives

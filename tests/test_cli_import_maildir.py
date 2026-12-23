@@ -1,10 +1,10 @@
 """Tests for `bes import --maildir` (issue #154).
 
-The maildir ingestion path already exists and runs daily under `sync-imap`;
-this ticket only adds the CLI entry point. So these tests assert two things:
-the entry reaches the *same* `resolve_maildir_sources` / `import_maildir_sources`
-pair the IMAP path uses (dedup gate, attachment CAS and the discovery audit
-columns therefore come along for free), and that the ways an operator can hold
+The parse and persist step is the one `sync-imap` runs daily; this entry point
+only finds the files. So these tests assert two things: the entry reaches
+`resolve_maildir_sources` / `import_maildir_sources`, which share that step
+(dedup gate, attachment CAS and the discovery audit columns therefore come
+along for free), and that the ways an operator can hold
 unsupported or malformed inputs fail loudly rather than importing part of
 the archive and printing success.
 """

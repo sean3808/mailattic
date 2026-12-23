@@ -905,11 +905,12 @@ def _unreachable_message_files(
 
 
 def _handle_import_maildir(args: argparse.Namespace) -> int:
-    """Import a local maildir tree through the same path `sync-imap` uses.
+    """Import a local maildir tree, mail by mail, the way `sync-imap` does.
 
-    Nothing here parses mail: `resolve_maildir_sources` / `import_maildir_sources`
-    are the functions the IMAP runtime calls, so the dedup gate, the attachment
-    CAS and `ingest_failures` behave identically whichever entry point ran.
+    Nothing here parses mail: `import_maildir_sources` and the sync's
+    `import_maildir_message` share one parse and persist step, so the dedup gate,
+    the attachment CAS and `ingest_failures` behave identically whichever entry
+    point ran.
     """
     if args.directories or args.files:
         print(

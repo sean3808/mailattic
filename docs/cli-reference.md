@@ -89,7 +89,7 @@ Windows-native IMAP sync 從這次指定的 `--env-file` 讀取 `IMAP_SECURITY`�
 
 ### `--maildir`（平台中立入口，`#154`）
 
-- `--maildir <account-root>` 走的是每日 IMAP sync 天天在跑的同一組函式（`resolve_maildir_sources` + `import_maildir_sources`），**不另建解析邏輯**：dedup gate、`ingest_failures`、附件 CAS 一律沿用，所以 CLI 匯入與 sync 匯入不會漂開。
+- `--maildir <account-root>` 逐封走和每日 IMAP sync 相同的解析與寫入（`ingest._persist_extraction_results`；找檔的 `resolve_maildir_sources` + `import_maildir_sources` 只有本命令用），**不另建解析邏輯**：dedup gate、`ingest_failures`、附件 CAS 一律沿用，所以 CLI 匯入與 sync 匯入不會漂開。
 - **`<account-root>` 是帳號根目錄，不是散裝 `.eml` 目錄**：它的子目錄才是 folder，每個 folder 底下要有 `cur` / `new` / `tmp`（`<account-root>/<folder>/cur/<message>`）。
 - **匯入前會先對帳，對不上就不匯**：掃過你指定的整個目錄，任何看起來像信、卻不在 `cur` / `new` / `tmp` 底下的檔案都會被列出來並以非零結束，錯誤訊息點名是哪些檔（超過 10 個只列前 10 個加總數）。**這是量測不是預測**——不去猜 parser 會讀到什麼，而是數你給的目錄裡有什麼。三種會漏信的形狀（整個目錄散裝、好資料夾旁邊有壞資料夾、同一資料夾內 bucket 旁邊有散裝檔）都由這一條涵蓋。
 - **點開頭的檔案不算信**：`.uidvalidity` / `.mbsyncstate` / 本專案的 `.imap_watermarks.json` 是 maildir 的記帳檔，不列入對帳，否則每一棵真實的 mbsync 樹都會被擋下。
