@@ -9,15 +9,18 @@
 pwsh -ExecutionPolicy Bypass -File C:\IT_Projects\mailattic\scripts\install-global.ps1
 
 # 2. 在 config 指定中央 DB：沒有 config 才從範本複製，已有的不覆寫
-#    （有設 MAILATTIC_CONFIG 時，bes 讀的是它指的那個檔，改那一個）
-$config = Join-Path $env:APPDATA 'mailattic\config.toml'
+#    設了 MAILATTIC_CONFIG 時 bes 讀它指的檔，否則讀 APPDATA 底下那個
+$config = if ([string]::IsNullOrWhiteSpace($env:MAILATTIC_CONFIG)) { Join-Path $env:APPDATA 'mailattic\config.toml' } else { $env:MAILATTIC_CONFIG }
 if (-not (Test-Path $config)) {
     New-Item -ItemType Directory -Force (Split-Path $config) | Out-Null
     Copy-Item C:\IT_Projects\mailattic\config.example.toml $config
 }
 notepad $config   # 把 database 填成中央 DB 的絕對路徑；範本的其他佔位路徑一併改成實際值
+```
 
-# 3. 驗證（任意 cwd 開新 shell 跑；先照下方確認 MAILATTIC_DB 沒有設，否則驗到的不是 config 指的 DB）
+3. 存檔之後再驗證：任意 cwd 開新 shell 跑。先照[下方](#mailattic_db-的檢查與清除)確認 `MAILATTIC_DB` 沒有設，否則驗到的不是 config 指的 DB。
+
+```powershell
 bes search --keyword test --limit 1
 ```
 
@@ -40,9 +43,11 @@ foreach ($scope in 'Process', 'User', 'Machine') {
 }
 
 # 清除：只清有設值的範圍
-Remove-Item Env:MAILATTIC_DB -ErrorAction SilentlyContinue                  # 目前 process
-[Environment]::SetEnvironmentVariable('MAILATTIC_DB', $null, 'User')
-[Environment]::SetEnvironmentVariable('MAILATTIC_DB', $null, 'Machine')     # 需要系統管理員
+foreach ($scope in 'Process', 'User', 'Machine') {
+    if ([Environment]::GetEnvironmentVariable('MAILATTIC_DB', $scope)) {
+        [Environment]::SetEnvironmentVariable('MAILATTIC_DB', $null, $scope)   # Machine 有設值時要用系統管理員身分
+    }
+}
 ```
 
 清掉之後，已經開著的 shell 與程式（含 Claude Desktop）仍帶著舊值，要重開。
