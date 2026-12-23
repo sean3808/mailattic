@@ -244,8 +244,25 @@ if (Test-Path "$bak-shm") { Move-Item "$bak-shm" "$db-shm" }
 
 `message_attachments.storage_path` 指向 CAS，**CAS 必須跟 DB 一起換**，否則欄位有值但檔案不存在。
 
+目的地不寫死：向 `bes` 用的同一套解析查詢（`MAILATTIC_ATTACHMENT_ROOT` > 正式庫檔旁邊的 `attachments`）。這一步常在另一個 session 執行，所以正式庫路徑重新查，不沿用 3b 的 `$db`。**在 repo 根目錄跑**，先跑第一段、核對印出的兩條路徑，再跑第二段；第一段報錯就停下，什麼都不搬。
+
 ```powershell
-robocopy "<work-dir>\attachments" "C:\IT_Projects\mailattic\attachments" /E /Z /R:2 /W:2 /MT:8
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()   # 路徑含中文時，讀 Python 輸出要用 UTF-8
+$dest = $null   # 清掉同一個 session 上次查到的值
+# 空字串會被程式當成目前目錄，附件會搬進 repo
+if ($null -ne $env:MAILATTIC_ATTACHMENT_ROOT -and -not $env:MAILATTIC_ATTACHMENT_ROOT.Trim()) { throw 'MAILATTIC_ATTACHMENT_ROOT 是空字串，移除或填好再跑，什麼都還沒搬' }
+$db, $dest = uv run python -X utf8 -c "import os; from mailattic.storage import resolve_database_default as d; from mailattic.attachment_store import resolve_store_root as a; db = d().expanduser().resolve(); print(db); print(a(db, env_override=os.environ.get('MAILATTIC_ATTACHMENT_ROOT')))"
+if ($LASTEXITCODE -ne 0 -or -not $dest) { throw '查不到附件目的地（原因見上方訊息），什麼都還沒搬' }
+"正式庫：$db"
+"附件目的地：$dest"
+```
+
+核對無誤後，在**同一個 session** 搬檔並檢查：
+
+```powershell
+if (-not $dest) { throw '沒有附件目的地：先在這個 session 跑完第一段，什麼都還沒搬' }
+robocopy "<work-dir>\attachments" $dest /E /Z /R:2 /W:2 /MT:8
 bes db verify-cas
 ```
 

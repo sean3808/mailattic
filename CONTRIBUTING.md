@@ -15,8 +15,9 @@ Always run tests through the canonical launcher rather than invoking `pytest` di
 ```powershell
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Quick
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Targeted tests\test_query.py::test_x
-pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Full
 ```
+
+The full suite is not one of the local commands: the `hosted-full` job runs it on the pull request once the pull request is ready for review. See [Where the full suite runs](docs/agents/quality-gates.md#where-the-full-suite-runs).
 
 Run the static checks before pushing:
 

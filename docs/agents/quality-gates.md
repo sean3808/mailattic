@@ -9,7 +9,7 @@ flags are part of the gate, not decoration.
 
 ## Where the full suite runs
 
-- **A few targeted tests** may run on this computer (`-Route Targeted`).
+- **A few targeted tests** may run on this computer: day to day, use `-Route Targeted` and name the test files. Do not run `-Route Quick` here, because it takes the whole `tests` directory. A hook enforces the limits on file count and parallelism; they are defined in agent-workflow#105 and not repeated here.
 - **The full suite goes to CI first**: open a ready PR (or mark the draft ready), or run `gh workflow run ci.yml --ref <branch>` after pushing; pushing a feature branch alone does not run `hosted-full`. Do not run the full suite on this computer without a special reason.
 - **When CI is full, use the Test Runner**: commit first, then run this in the worktree:
 
@@ -95,9 +95,11 @@ options in indirectly.
 
 ### quick
 
-Run during ordinary implementation feedback and self-review. It excludes
-every audited `slow` and `release` node (`-m "not slow and not release"`), so
-it is not release evidence:
+Run during ordinary implementation feedback and self-review, on a machine
+other than this computer (see
+[Where the full suite runs](#where-the-full-suite-runs)). It excludes every
+audited `slow` and `release` node (`-m "not slow and not release"`), so it is
+not release evidence:
 
 ```powershell
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Quick
@@ -172,7 +174,8 @@ contract — it would invalidate the numbers.
 ## Choosing a route
 
 An agent uses targeted for current-task regression, quick for ordinary
-implementation feedback, full for medium/high closeout (from CI's
+implementation feedback on a machine other than this computer,
+full for medium/high closeout (from CI's
 `hosted-full`, not this computer), full-sequential
 for fallback and equivalence proof, and full-coverage only through
 `scripts\report-diff-coverage.ps1` (or the `measure-test-metrics` CI job). `quick` is not release evidence, and no
