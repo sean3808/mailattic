@@ -19,10 +19,11 @@ uv sync                                    # sync the venv (Python 3.13); first 
 uv run bes <subcommand> [flags]            # CLI, runs the working tree
 
 # The launcher is the only pytest entry (a contract test patrols raw calls outside it)
-pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Quick            # daily; not release evidence
+# Daily on this computer: Targeted with named test files. Quick runs all of tests\, so not here (limits: the hook's, agent-workflow#105)
+pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Targeted tests\test_query.py::test_x
+pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Quick            # not on this computer; not release evidence
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Full             # for CI and the Test Runner, not this computer; hosted-full on the PR is merge evidence
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route FullSequential   # when parallelism is suspect
-pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Targeted tests\test_query.py::test_x
 
 uv run --locked --exact ruff check --fix   # pre-commit runs it too
 uv run --locked --exact ruff format        # check only: add --check
