@@ -41,7 +41,7 @@
 
 **`running` 卡住不是 bug，是訊號**：狀態在 IMAP client 建構之前就寫下（連不上伺服器是排程最可能的死法），結束時才補上終態。所以 `last_sync_started_at` 是好幾小時前而 `last_sync_ended_at` 仍為 `null`，代表那趟同步死了。沒有任何機制會去回收它 —— 自動回收需要一個 timeout 門檻，而實測 run 長度從 2m43s 到 22m56s，沒有不武斷的值可選。
 
-**這個時間戳不是 `bes sync-imap --pre-task` 節流閘讀的那一個。** 節流閘讀的是同步 log 檔，語意是「最後一次*嘗試*結束」（不篩 exit status，失敗的 run 一樣會讓它跳過 15 分鐘）；本工具讀的是 DB 內的 run 記錄，帶明確終態。兩者在同一趟 run 內各自寫入，是兩個來源、不是同一個事實 —— 收斂成單一來源是後續工作。（節流閘的門檻仍只讀 log；但 skipped 輸出的失敗標示另外會讀本工具這列 run 記錄，抓出寫 log 前就中斷的 run，`#305`。）
+**與 `bes sync-imap --pre-task` 讀的是同一列紀錄，取的欄位不同（`#241`）。** 本工具回最近一次執行的原始事實；節流閘與 CLI 0 筆提示用的是同一列的 `last_success_ended_at` 與 `last_failure`，語意見 [cli-reference.md](cli-reference.md) 的「信庫有多新」一節。所以升級後、第一次新版同步之前，本工具可能回 `completed`，而 CLI 說沒有成功紀錄並多同步一次；這兩欄不經本工具回傳，四個欄位不變。同步 log 只給人看。
 
 舊 DB 沒有 `sync_state` 表時一律回 `never_synced`，不報資料庫錯誤：MCP server 唯讀開啟、永遠建不出那張表，在下一次同步把它建起來之前，「表不存在」與「沒有那筆記錄」是同一件事。
 

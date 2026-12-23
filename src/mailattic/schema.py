@@ -99,11 +99,17 @@ CREATE TABLE IF NOT EXISTS self_addresses (
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
+-- One row, reused by every run. The last two columns outlive the next run's
+-- start, and an older `bes` never writes them (#241): last_success_ended_at is
+-- NULL when no success is on record; last_failure is the newest failure since
+-- that success, as JSON {ended_at, stage, message}.
 CREATE TABLE IF NOT EXISTS sync_state (
     sync_key TEXT PRIMARY KEY,
     started_at TEXT NOT NULL,
     ended_at TEXT,
-    outcome TEXT NOT NULL CHECK (outcome IN ('running', 'completed', 'failed'))
+    outcome TEXT NOT NULL CHECK (outcome IN ('running', 'completed', 'failed')),
+    last_success_ended_at TEXT,
+    last_failure TEXT
 );
 
 -- IMAP sync progress lives in the DB so it travels with backup/restore: the

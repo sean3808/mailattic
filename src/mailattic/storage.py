@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import sqlite3
@@ -579,7 +580,8 @@ def record_sync_run_start(
     A second call overwrites the previous row rather than accumulating a
     history (design.md: "Persist one row of sync state, not a run history
     table"). ``ended_at`` is reset to NULL so a fresh run is never seen
-    carrying a stale end timestamp from a prior run.
+    carrying a stale end timestamp from a prior run; what the earlier runs left
+    in ``last_success_ended_at`` and ``last_failure`` stays (#241).
     """
     connection.execute(
         """
@@ -596,23 +598,42 @@ def record_sync_run_start(
 
 
 def record_sync_run_end(
-    connection: sqlite3.Connection, *, ended_at: datetime, outcome: str
+    connection: sqlite3.Connection,
+    *,
+    ended_at: datetime,
+    outcome: str,
+    failure_stage: str | None = None,
+    failure_message: str | None = None,
 ) -> None:
     """Stamp the sync_state row's end timestamp and terminal outcome.
 
     ``outcome`` must be ``completed`` or ``failed`` -- the terminal values
     per the imap-sync spec; ``running`` is only ever written by
-    ``record_sync_run_start``.
+    ``record_sync_run_start``. A failed run leaves the last success alone.
     """
     if outcome not in ("completed", "failed"):
         raise ValueError(
             "record_sync_run_end outcome must be 'completed' or 'failed', "
             f"got {outcome!r}"
         )
-    connection.execute(
-        "UPDATE sync_state SET ended_at = ?, outcome = ? WHERE sync_key = ?",
-        [ended_at.isoformat(), outcome, SYNC_STATE_KEY],
-    )
+    ended = ended_at.isoformat()
+    if outcome == "completed":
+        connection.execute(
+            "UPDATE sync_state SET ended_at = ?, outcome = ?, "
+            "last_success_ended_at = ?, last_failure = NULL WHERE sync_key = ?",
+            [ended, outcome, ended, SYNC_STATE_KEY],
+        )
+    else:
+        failure = {
+            "ended_at": ended,
+            "stage": failure_stage,
+            "message": failure_message,
+        }
+        connection.execute(
+            "UPDATE sync_state SET ended_at = ?, outcome = ?, last_failure = ? "
+            "WHERE sync_key = ?",
+            [ended, outcome, json.dumps(failure, ensure_ascii=False), SYNC_STATE_KEY],
+        )
     connection.commit()
 
 
@@ -685,6 +706,14 @@ _SCHEMA_MIGRATIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
             ("size_bytes", "INTEGER"),
             ("mime_type", "TEXT"),
             ("storage_path", "TEXT"),
+        ),
+    ),
+    (
+        "sync_state",
+        (
+            # #241: NULL on an existing row = no success on record, sync again.
+            ("last_success_ended_at", "TEXT"),
+            ("last_failure", "TEXT"),
         ),
     ),
 )

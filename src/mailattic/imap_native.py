@@ -723,7 +723,7 @@ def _write_sync_state_start(database_path: Path, started_at: datetime) -> bool:
 
 
 def _write_sync_state_end(
-    database_path: Path, ended_at: datetime, outcome: str
+    database_path: Path, ended_at: datetime, result: SyncExecutionResult
 ) -> None:
     """Stamp the sync_state row's end timestamp and terminal outcome.
 
@@ -733,7 +733,13 @@ def _write_sync_state_end(
     try:
         connection = connect_database(database_path)
         try:
-            _storage_record_sync_run_end(connection, ended_at=ended_at, outcome=outcome)
+            _storage_record_sync_run_end(
+                connection,
+                ended_at=ended_at,
+                outcome="failed" if result.failure_count > 0 else "completed",
+                failure_stage=result.failure_stage,
+                failure_message=result.failure_message,
+            )
         finally:
             connection.close()
     except Exception as exc:  # noqa: BLE001 -- bookkeeping must never fail the sync
@@ -982,9 +988,7 @@ def sync_native(
     # _write_sync_state_start's docstring for why a bare UPDATE after a failed
     # start would invent a run that never happened.
     if sync_state_opened:
-        _write_sync_state_end(
-            database_path, end_at, "failed" if total_failures > 0 else "completed"
-        )
+        _write_sync_state_end(database_path, end_at, result)
     _append_sync_log(log_dir=log_dir, start_at=start_at, end_at=end_at, result=result)
     return result
 
