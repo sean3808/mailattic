@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/sean3808/mailattic)](https://github.com/sean3808/mailattic/releases/latest)
 [![License: MIT](https://img.shields.io/github/license/sean3808/mailattic)](LICENSE)
 ![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078D6)
-![Python 3.13+](https://img.shields.io/badge/python-3.13%2B-3776AB)
+![Python 3.13.14+](https://img.shields.io/badge/python-3.13.14%2B-3776AB)
 
 [English](README.md)
 
@@ -24,7 +24,7 @@ uv run bes search --database .\mailattic.db --keyword '"PEN-100" AND quote' --se
 uv run bes thread 1 --database .\mailattic.db --format json
 ```
 
-需要 Windows 11、Python 3.13 與 [`uv`](https://docs.astral.sh/uv/)。上面匯入的是 maildir，用不到 Outlook；要匯入 PST 請先看[環境需求](#環境需求)。
+需要 Windows 11、Python 3.13.14 以上的 3.13 版本與 [`uv`](https://docs.astral.sh/uv/)。上面匯入的是 maildir，用不到 Outlook；要匯入 PST 請先看[環境需求](#環境需求)。
 
 ### 在任何目錄使用 `bes`
 
@@ -88,7 +88,7 @@ PST 匯入要經由執行中的 Outlook，測試啟動器是 PowerShell。maildi
 
 ## 環境需求
 
-- Windows 11、Python 3.13、[`uv`](https://docs.astral.sh/uv/)
+- Windows 11、Python 3.13.14 以上的 3.13 版本、[`uv`](https://docs.astral.sh/uv/)
 - 含 FTS5 的 SQLite
 - 只有 PST 匯入需要：執行中的 Outlook，且目標 PST 已經掛載。匯入器只讀取既有的 store，不會自行掛載、卸載或修改 PST。先拿最小的 PST 試跑；每次執行的帳目摘要與該停下來的條件見 [`docs/cli-reference.md`](docs/cli-reference.md)。
 

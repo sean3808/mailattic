@@ -4,7 +4,7 @@ Thank you for your interest in contributing to mailattic. This project keeps its
 
 ## Environment setup
 
-- **Platform**: Windows 11, Python 3.13, and [`uv`](https://docs.astral.sh/uv/) (see [Quick start](README.md#quick-start) and [Common commands](AGENTS.md#common-commands)).
+- **Platform**: Windows 11, Python 3.13.14 or a later 3.13 release, and [`uv`](https://docs.astral.sh/uv/) (see [Quick start](README.md#quick-start) and [Common commands](AGENTS.md#common-commands)).
 - Install dependencies with `uv sync --locked`.
 - Install commit hooks with `uv run --locked --exact pre-commit install` (see [Commit-time preconditions](docs/agents/quality-gates.md#commit-time-preconditions)).
 

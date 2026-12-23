@@ -1130,38 +1130,30 @@ def export_from_pst(
 def _verify_imap_rfc822(rfc822: bytes, message: Mapping[str, object]) -> bool:
     """Verify that fetched RFC822 bytes match the stored message.
 
-    A parse error propagates: the caller counts it as unreadable, so it can
-    never be read as "not this message" and end as not_found.
+    A header the stdlib parser raises on is compared as its raw string (#209).
+    Any other parse error propagates: the caller counts it as unreadable, so it
+    can never be read as "not this message" and end as not_found.
     """
     db_msg_id = message.get("message_id")
     # Ingest's own policy (field-tolerant, #288) decodes RFC 2047 words and
     # unfolds headers the same way the stored subject was decoded; only the
     # headers are parsed, never the MIME body.
-    try:
-        parsed = BytesHeaderParser(policy=_MAIL_POLICY).parsebytes(rfc822)
-        raw_msg_id = parsed.get("Message-ID")
-        if not db_msg_id:
-            raw_date = str(parsed.get("Date") or "")
-            raw_subject = str(parsed.get("Subject") or "")
-            raw_sender = str(parsed.get("From") or "")
-    except UnboundLocalError as exc:
-        # The stdlib header parser raises this on some malformed values, e.g.
-        # `Message-ID: <a@[ >`. Translated around the header reads only.
-        raise ValueError(f"unparsable mail header: {exc}") from exc
+    parsed = BytesHeaderParser(policy=_MAIL_POLICY).parsebytes(rfc822)
     if db_msg_id:
+        raw_msg_id = parsed.get("Message-ID")
         if not raw_msg_id:
             return False
         return normalize_message_id(str(raw_msg_id)) == normalize_message_id(
             str(db_msg_id)
         )
     try:
-        sent_at = parsedate_to_datetime(raw_date)
+        sent_at = parsedate_to_datetime(str(parsed.get("Date") or ""))
     except ValueError:
         sent_at = None
     return _matches_without_message_id(
         message,
-        subject=raw_subject,
-        sender=parseaddr(raw_sender)[1],
+        subject=str(parsed.get("Subject") or ""),
+        sender=parseaddr(str(parsed.get("From") or ""))[1],
         sent_at=sent_at,
     )
 
@@ -1185,8 +1177,9 @@ _IMAP_CLIENT_ERRORS = (
     ValueError,
 )
 
-# What invalid mail data makes the header parser raise: IndexError (a
-# LookupError) and RecursionError have been reproduced with malformed headers.
+# What invalid mail data can make verification raise. The parse policy degrades a
+# header the stdlib parser raises on (#209), but ``parseaddr`` on that raw string
+# still raises RecursionError on deeply nested comments.
 _IMAP_MAIL_DATA_ERRORS = (ValueError, LookupError, MessageError, RecursionError)
 
 
