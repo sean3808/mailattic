@@ -140,7 +140,7 @@ def main() -> int:
     """
 
     # --must is a literal keyword: escape LIKE wildcards (backslash first),
-    # same convention as core query._escape_like. --context stays a pattern.
+    # same convention as core models._escape_like. --context stays a pattern.
     def escape_like(value: str) -> str:
         return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 

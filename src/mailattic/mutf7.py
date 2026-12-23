@@ -1,7 +1,6 @@
 """Modified UTF-7 codec for IMAP mailbox names (RFC 3501 section 5.1.3).
 
-Standalone: no dependency on ``imaplib``, so it is unit-testable in isolation
-and reusable by the folder-metadata backfill script.
+Standalone: no dependency on ``imaplib``, so it is unit-testable in isolation.
 
 Modified UTF-7 differs from standard UTF-7 (RFC 2152) in two ways:
   - ``,`` (comma) replaces ``/`` (slash) in the modified base64 alphabet.
@@ -27,9 +26,8 @@ defensive fallback: per the Implementation Contract this decodes to the
 original wire string, unchanged, rather than raising — a sync run must never
 be stopped by an unparsable folder name, and a decoder that let malformed
 input through as a plausible-looking wrong name would be worse than one that
-refuses it, because this decoder's output is used to permanently rewrite
-folder metadata in the live database (see the folder-metadata backfill
-script).
+refuses it, because sync stores this decoder's output as the folder name of
+every mail it imports.
 """
 
 from __future__ import annotations
@@ -101,9 +99,7 @@ def decode_mutf7(name: str) -> str:
     This is checked with a single round-trip: re-encode the decoded result
     and compare it to the original input. A non-canonical wire form is not a
     string this decoder should treat as equivalent to its canonical form --
-    doing so risks the folder-metadata backfill script (which calls this
-    function) permanently rewriting a row based on a decoding the server
-    never actually meant.
+    doing so risks storing a folder name the server never actually meant.
     """
     try:
         decoded = _decode_mutf7_strict(name)
