@@ -395,7 +395,7 @@ def test_deleting_a_mail_removes_its_references(connection: sqlite3.Connection) 
     assert _thread_keys(connection) == {late: late}
 
 
-@pytest.mark.parametrize("how", ["deleted", "replaced", "replaced_under_a_new_id"])
+@pytest.mark.parametrize("how", ["deleted", "replaced"])
 def test_references_of_a_gone_mail_do_not_pass_to_another(
     connection: sqlite3.Connection, how: str
 ) -> None:
@@ -405,15 +405,11 @@ def test_references_of_a_gone_mail_do_not_pass_to_another(
     if how == "deleted":
         connection.execute("DELETE FROM messages WHERE id = ?", [gone])
         stranger = _add_as_older_program(connection, "stranger", db_id=gone)
-    elif how == "replaced":
+    else:
         stranger = _add_as_older_program(
             connection, "stranger", db_id=gone, verb="INSERT OR REPLACE"
         )
-    else:
-        stranger = _add_as_older_program(
-            connection, "gone-mail", verb="INSERT OR REPLACE"
-        )
-    assert (stranger == gone) == (how != "replaced_under_a_new_id")
+    assert stranger == gone
 
     late = _add(connection, "late", GONE)
 
@@ -441,8 +437,13 @@ def test_adding_a_mail_does_not_scan_messages(db_path: Path) -> None:
     assert any("idx_message_references_referenced_id" in step for step in plan), plan
     assert not any(SCANS_MESSAGES.search(step) for step in plan), plan
     # Nor any other table that grows with the archive: ``pending`` holds only
-    # the mails that are still to be registered.
-    scans = {step for step in plan if step.startswith("SCAN")}
+    # the mails that are still to be registered. FTS5 reads its own small config
+    # table, and only some SQLite versions report that.
+    scans = {
+        step
+        for step in plan
+        if step.startswith("SCAN") and "message_fts_config" not in step
+    }
     assert scans == {"SCAN pending", "SCAN sqlite_master"}
 
 

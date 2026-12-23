@@ -205,6 +205,9 @@ class _NoCloseConnection:
     def execute(self, *args, **kwargs):
         return self._connection.execute(*args, **kwargs)
 
+    def executemany(self, *args, **kwargs):
+        return self._connection.executemany(*args, **kwargs)
+
     def commit(self) -> None:
         self._connection.commit()
 

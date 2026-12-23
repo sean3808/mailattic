@@ -22,7 +22,7 @@ def plan_of_executed_sql(
 ) -> list[str]:
     """Run *lookup*, then explain every statement SQLite reports it executed.
 
-    Nothing *lookup* wrote is committed.
+    This helper does not commit; a *lookup* that commits keeps its own writes.
     """
     connection = connect_database(db_path, create=False)
     try:

@@ -114,8 +114,8 @@ def _is_installed(connection: sqlite3.Connection) -> bool:
 def _install(connection: sqlite3.Connection) -> None:
     for name in _TRIGGERS:
         connection.execute(f"DROP TRIGGER IF EXISTS {name}")
-    connection.execute("DROP TABLE IF EXISTS message_references")
-    connection.execute("DROP TABLE IF EXISTS message_references_pending")
+    for name in _TABLES:
+        connection.execute(f"DROP TABLE IF EXISTS {name}")
     for ddl in _TABLES.values():
         connection.execute(ddl)
     connection.execute("INSERT INTO message_references_pending SELECT id FROM messages")
