@@ -9,7 +9,10 @@ and says so; it never falls back silently.
 
 from __future__ import annotations
 
+import asyncio
 import imaplib
+import json
+import sqlite3
 from collections.abc import Mapping
 from email import message_from_bytes, policy
 from email.message import EmailMessage
@@ -18,7 +21,9 @@ from pathlib import Path
 import pytest
 from bs4 import BeautifulSoup
 
-from mailattic.cli import build_parser
+from mailattic.cli import build_parser, main
+from mailattic.imap_native import NativeImapClient
+from mailattic.mcp_server import create_server
 from mailattic.original_export import imap_original_fetcher
 from mailattic.outbound import (
     _prepare_draft_for_send,
@@ -1562,3 +1567,183 @@ def test_generic_binary_without_an_image_signature_is_not_attached(
 
     assert result.quote_source == "original"
     assert not any(p.get("Content-ID") for p in _draft(result).walk())
+
+
+# --- #249: the quote note never repeats what the IMAP server wrote ------------
+
+IMAP_LOGIN = "mailbox-owner@example.com"
+ECHO_ENV = {**IMAP_ENV, "IMAP_USER": IMAP_LOGIN}
+
+
+class _EchoingServer:
+    """An IMAP connection that repeats the login name when answering one command."""
+
+    def __init__(
+        self, command: str, reply: tuple[str, list[object]] | Exception
+    ) -> None:
+        self._command = command
+        self._reply = reply
+
+    def _answer(self, command: str, normal: tuple[str, list[object]]):
+        if command != self._command:
+            return normal
+        if isinstance(self._reply, Exception):
+            raise self._reply
+        return self._reply
+
+    def select(self, mailbox: str, readonly: bool = False):
+        return self._answer(f"SELECT {mailbox}", ("OK", [b"1"]))
+
+    def list(self):
+        return self._answer("LIST", ("OK", [b'() "/" "INBOX"', b'() "/" "Archive"']))
+
+    def uid(self, command: str, *_args: str):
+        normal = ("NO", [b"gone"]) if command == "FETCH" else ("OK", [b""])
+        return self._answer(command, normal)
+
+    def close(self) -> None: ...
+
+    def logout(self) -> None: ...
+
+
+@pytest.mark.parametrize(
+    ("command", "reply", "reason"),
+    [
+        pytest.param(
+            "SEARCH",
+            ("NO", [f"[NOPERM] {IMAP_LOGIN} may not search".encode()]),
+            "[NOPERM]",
+            id="search-refused",
+        ),
+        pytest.param(
+            "SEARCH",
+            imaplib.IMAP4.error(f"BAD {IMAP_LOGIN}"),
+            "IMAP4.error",
+            id="search-error",
+        ),
+        pytest.param(
+            "SEARCH",
+            imaplib.IMAP4.abort(f"BYE {IMAP_LOGIN}"),
+            "IMAP4.abort",
+            id="search-abort",
+        ),
+        pytest.param(
+            "FETCH",
+            imaplib.IMAP4.error(f"BAD {IMAP_LOGIN}"),
+            "IMAP4.error",
+            id="fetch-error",
+        ),
+        pytest.param(
+            'SELECT "INBOX"',
+            imaplib.IMAP4.error(f"BAD {IMAP_LOGIN}"),
+            "IMAP4.error",
+            id="select-error",
+        ),
+        pytest.param(
+            'SELECT "Archive"',
+            imaplib.IMAP4.abort(f"BYE {IMAP_LOGIN}"),
+            "IMAP4.abort",
+            id="select-other-abort",
+        ),
+        pytest.param(
+            "LIST",
+            imaplib.IMAP4.error(f"BAD {IMAP_LOGIN}"),
+            "IMAP4.error",
+            id="list-error",
+        ),
+        pytest.param(
+            "LIST",
+            ("OK", [f"unreadable {IMAP_LOGIN}".encode()]),
+            "could not be parsed",
+            id="list-line-unparseable",
+        ),
+        pytest.param(
+            "LIST",
+            ("OK", [(b'() "/" {27}', f"\xe9{IMAP_LOGIN}".encode())]),
+            "not ASCII",
+            id="list-name-not-ascii",
+        ),
+    ],
+)
+def test_fetcher_lookup_failure_gives_the_reason_without_the_servers_words(
+    command: str, reply: tuple[str, list[object]] | Exception, reason: str
+) -> None:
+    client = NativeImapClient(ECHO_ENV, _connection=_EchoingServer(command, reply))
+    fetch = imap_original_fetcher(ECHO_ENV, client_factory=lambda _env: client)
+
+    with pytest.raises(OriginalUnavailable) as exc_info:
+        fetch(IMAP_ANCHOR)
+
+    assert reason in str(exc_info.value)
+    assert "mailbox-owner" not in str(exc_info.value)
+    assert exc_info.value.category == "temporary"
+
+
+@pytest.mark.parametrize("entry", ["cli", "mcp"])
+@pytest.mark.parametrize(
+    ("login_error", "reason", "notice"),
+    [
+        pytest.param(
+            imaplib.IMAP4.error(f"[AUTHENTICATIONFAILED] {IMAP_LOGIN} rejected"),
+            "[AUTHENTICATIONFAILED]",
+            "regenerate the draft later",
+            id="login-refused",
+        ),
+        # imaplib raises this for a password that is not ASCII, and quotes it.
+        pytest.param(
+            UnicodeEncodeError("ascii", "\u5bc6", 0, 1, "ordinal not in range(128)"),
+            "UnicodeEncodeError",
+            "fix the send settings",
+            id="password-not-ascii",
+        ),
+    ],
+)
+def test_reply_draft_reports_a_failed_login_without_its_contents(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    login_error: Exception,
+    reason: str,
+    notice: str,
+    entry: str,
+) -> None:
+    class RefusingServer:
+        def __init__(self, **_kwargs: object) -> None: ...
+
+        def login(self, _user: str, _password: str) -> None:
+            raise login_error
+
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", RefusingServer)
+    db_path = _seed_message(tmp_path)
+    connection = sqlite3.connect(db_path)
+    connection.execute(
+        "UPDATE messages SET pst_source = 'imap:INBOX', source_input_mode = 'maildir',"
+        " folder_path = 'INBOX', logical_locator = 'INBOX/uid-7'"
+    )
+    connection.commit()
+    connection.close()
+    env_file = tmp_path / "placeholder.env"
+    imap_settings = "".join(f"{key}={value}\n" for key, value in ECHO_ENV.items())
+    env_file.write_text(PLACEHOLDER_SMTP_SETTINGS + imap_settings, encoding="utf-8")
+
+    if entry == "cli":
+        body = _write(tmp_path / "body.txt", b"Noted.")
+        command = ["draft-reply", SEEDED_MESSAGE_ID, "--body-from", str(body)]
+        options = ["--database", str(db_path), "--env-file", str(env_file)]
+        assert main([*command, *options]) == 0
+        captured = capsys.readouterr()
+        shown = captured.out + captured.err
+    else:
+        monkeypatch.setenv("MAILATTIC_SMTP_ENV_FILE", str(env_file))
+        result = asyncio.run(
+            create_server(database_path=db_path).call_tool(
+                "mail_draft_reply",
+                {"message_id": SEEDED_MESSAGE_ID, "body_text": "Noted."},
+            )
+        )
+        shown = json.dumps(result.structured_content, ensure_ascii=False)
+
+    assert reason in shown
+    assert notice in shown
+    for secret in ("mailbox-owner", "\u5bc6", "5bc6"):
+        assert secret not in shown
