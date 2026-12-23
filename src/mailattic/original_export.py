@@ -29,6 +29,7 @@ from .export_files import (
     sanitize_windows_filename,
     truncate_export_filename,
 )
+from .imap_native import imap_reply_code
 from .mutf7 import encode_mutf7
 from .outbound import (
     SENT_FOLDER_DISPLAY_NAME,
@@ -1389,19 +1390,12 @@ class _ImapConnectError(Exception):
     """The default IMAP client could not be created; the message is safe to show."""
 
 
-# Response codes a server gives for a refused login (RFC 5530, RFC 3501).
-_IMAP_RESPONSE_CODE_RE = re.compile(
-    r"\[(ALERT|AUTHENTICATIONFAILED|AUTHORIZATIONFAILED|CLIENTBUG|CONTACTADMIN"
-    r"|EXPIRED|INUSE|LIMIT|NOPERM|PRIVACYREQUIRED|SERVERBUG|UNAVAILABLE)\]"
-)
-
-
 def _describe_imap_failure(exc: Exception, env: Mapping[str, str]) -> str:
     """Say why an IMAP call failed without the account, password or host.
 
-    A server may repeat any part of the login command in its reply, in any
-    encoding, so nothing of an IMAP reply is shown except a known response code
-    (NativeImapClient raises RuntimeError with the reply for a non-OK answer).
+    Nothing of an IMAP reply is shown except a known response code, see
+    :func:`~.imap_native.imap_reply_code` (NativeImapClient raises RuntimeError
+    with the reply for a non-OK answer).
     A ValueError quotes the value it rejected, so only its class is shown. Other
     errors come from below IMAP, on this machine, and can name only the host.
     """
@@ -1409,8 +1403,7 @@ def _describe_imap_failure(exc: Exception, env: Mapping[str, str]) -> str:
     if isinstance(exc, ValueError):
         return name
     if isinstance(exc, (imaplib.IMAP4.error, RuntimeError)):
-        code = _IMAP_RESPONSE_CODE_RE.search(str(exc))
-        return f"{name}: {code.group(0) if code else 'the server gave no reason code'}"
+        return f"{name}: {imap_reply_code(exc)}"
     text = re.sub(re.escape(env["IMAP_HOST"]), "***", str(exc), flags=re.IGNORECASE)
     return _cap_failure_reason(name, text)
 

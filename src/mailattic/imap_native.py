@@ -310,6 +310,24 @@ class _MessageIngestFailedError(_PartialFolderSyncError):
         )
 
 
+# Response codes that say why a server refused (RFC 3501, RFC 5530).
+_IMAP_RESPONSE_CODE_RE = re.compile(
+    r"\[(ALERT|AUTHENTICATIONFAILED|AUTHORIZATIONFAILED|CLIENTBUG|CONTACTADMIN"
+    r"|EXPIRED|INUSE|LIMIT|NOPERM|OVERQUOTA|PRIVACYREQUIRED|SERVERBUG|TRYCREATE"
+    r"|UNAVAILABLE)\]"
+)
+
+
+def imap_reply_code(reply: object) -> str:
+    """The known response code in a server's *reply*, the only part safe to show.
+
+    A server may repeat any part of the command in its reply, the login or the
+    mail included, in any encoding.
+    """
+    code = _IMAP_RESPONSE_CODE_RE.search(str(reply))
+    return code.group(0) if code else "the server gave no reason code"
+
+
 class NativeImapClient:
     """Thin IMAP4 wrapper for Windows-native sync.
 
@@ -491,14 +509,17 @@ class NativeImapClient:
         """Append *rfc822* to *folder_wire_name* with the ``\\Seen`` flag set.
 
         ``folder_wire_name`` must be the wire name (design Decision 1).
-        Raises ``RuntimeError`` on a non-OK server response; does not swallow
+        Raises ``RuntimeError`` on a non-OK server response, naming only its
+        response code because the reply may repeat the mail; does not swallow
         failures itself -- best-effort handling is the caller's job (design
         Decision 3, add-mutf7-folder-codec).
         """
         quoted = _imap_quote(folder_wire_name)
         typ, data = self._conn.append(quoted, "(\\Seen)", None, rfc822)
         if typ != "OK":
-            raise RuntimeError(f"APPEND failed for {folder_wire_name!r}: {data!r}")
+            raise RuntimeError(
+                f"APPEND failed for {folder_wire_name!r}: {imap_reply_code(data)}"
+            )
 
     def close(self) -> None:
         import contextlib

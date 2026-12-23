@@ -22,6 +22,7 @@ import contextlib
 import copy
 import hashlib
 import html
+import imaplib
 import json
 import mimetypes
 import os
@@ -57,7 +58,7 @@ from .attachment_store import resolve_store_root, write_attachment
 from .config import path_for
 from .datetime_bounds import TAIPEI
 from .identity import extract_address, list_self_addresses
-from .imap_native import NativeImapClient
+from .imap_native import NativeImapClient, imap_reply_code
 from .imap_runtime import load_env_file
 from .models import (
     IngestFailure,
@@ -1841,10 +1842,14 @@ def _append_sent_copy(
         finally:
             client.close()
     except Exception as exc:  # noqa: BLE001 -- best-effort by design (Decision 3)
+        reason = str(exc)
+        if isinstance(exc, imaplib.IMAP4.error):
+            # The text is the server's reply, which may repeat the login (#249).
+            reason = f"{type(exc).__qualname__}: {imap_reply_code(exc)}"
         print(
             f"Warning: could not append draft_id={draft_id} "
             f"(message_id={message_id}) to the IMAP Sent folder "
-            f"{SENT_FOLDER_DISPLAY_NAME!r}: {exc}",
+            f"{SENT_FOLDER_DISPLAY_NAME!r}: {reason}",
             file=sys.stderr,
         )
 
