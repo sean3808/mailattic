@@ -1,5 +1,10 @@
 # Coverage evidence ledger
 
+> **Retired on 2026-12-23 (Sean).** No further rows are added, and the
+> three-row condition below no longer applies. The two rows stay as history.
+> Coverage remains report-only, with no threshold. To reconsider a threshold,
+> open an issue and decide there what evidence it needs.
+
 Schema version: 1
 
 The durable, canonical record of change-level diff-coverage observations. It
