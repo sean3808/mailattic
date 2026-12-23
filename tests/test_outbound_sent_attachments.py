@@ -1036,6 +1036,25 @@ def test_attachment_retry_picks_the_draft_by_message_id_when_both_folders_hold_t
     assert _stored_attachment_payload(db_path, message_id) == payload
 
 
+def test_attachment_retry_treats_identical_copies_as_one_draft(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#236: the same bytes in both folders leave nothing to decide."""
+    payload = b"payload of the sent mail"
+    db_path, draft_id, message_id, _smtp = _send_new_mail_with_failing_cas(
+        tmp_path, monkeypatch, channel="mcp", payload=payload
+    )
+    outbound_dir = db_path.parent / "outbound"
+    sent_draft = (outbound_dir / "mcp-drafts" / f"{draft_id}.eml").read_bytes()
+    (outbound_dir / "drafts").mkdir(exist_ok=True)
+    (outbound_dir / "drafts" / f"{draft_id}.eml").write_bytes(sent_draft)
+
+    result = _run_retry(db_path, tmp_path)
+
+    assert (result.recovered, result.still_failing, result.source_missing) == (1, 0, 0)
+    assert _stored_attachment_payload(db_path, message_id) == payload
+
+
 def test_attachment_retry_takes_neither_draft_when_the_message_id_cannot_decide(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

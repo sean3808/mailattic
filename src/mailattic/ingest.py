@@ -663,7 +663,12 @@ def _retry_outbound_draft_failures(
     """
     from email import message_from_bytes, policy
 
-    from .outbound import _draft_dir, _mcp_draft_dir, _normalized_from_draft
+    from .outbound import (
+        _draft_dir,
+        _is_draft_id,
+        _mcp_draft_dir,
+        _normalized_from_draft,
+    )
 
     db_file = connection.execute("PRAGMA database_list").fetchone()[2]
     if not db_file:
@@ -691,7 +696,7 @@ def _retry_outbound_draft_failures(
         count = connection.execute(open_sql, [locator]).fetchone()[0]
         draft_paths = (
             []
-            if not draft_id or "/" in draft_id or "\\" in draft_id
+            if not _is_draft_id(draft_id)
             else [
                 path
                 for folder in (_draft_dir(db_file), _mcp_draft_dir(db_file))
