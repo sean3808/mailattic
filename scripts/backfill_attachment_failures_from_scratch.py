@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import os
 import re
 import sqlite3
 import sys
@@ -63,6 +62,7 @@ if str(SRC_ROOT) not in sys.path:
 from mailattic.attachment_store import (  # noqa: E402
     read_attachment,
     resolve_store_root,
+    store_root_beside,
     write_attachment,
 )
 from mailattic.db_maintenance import backup_database  # noqa: E402
@@ -112,7 +112,7 @@ def open_scratch(path: Path) -> tuple[str, Scratch]:
     if len(names) != 1:
         connection.close()
         raise ValueError(f"{path} holds {len(names)} PSTs, expected exactly one")
-    return names.pop(), Scratch(connection, resolve_store_root(path))
+    return names.pop(), Scratch(connection, store_root_beside(path))
 
 
 def compute_plan(production: sqlite3.Connection, scratches: dict[str, Scratch]) -> Plan:
@@ -340,7 +340,6 @@ def run(
             store_root = resolve_store_root(
                 database,
                 cli_override=attachment_root,
-                env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
             )
             filled = apply_plan(production, plan.fills, store_root)
             production.commit()

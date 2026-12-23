@@ -5,7 +5,6 @@ import contextlib
 import imaplib
 import io
 import json
-import os
 import sqlite3
 import sys
 from collections.abc import Mapping, Sequence
@@ -694,7 +693,6 @@ def _handle_db_verify_cas(args: argparse.Namespace) -> int:
     attachment_root = resolve_store_root(
         db,
         cli_override=args.attachment_root,
-        env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
     )
     result: CasVerifyResult = verify_cas(attachment_root)
     try:
@@ -741,7 +739,6 @@ def _handle_db_prune_cas(args: argparse.Namespace) -> int:
     attachment_root = resolve_store_root(
         db,
         cli_override=args.attachment_root,
-        env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
     )
     result: CasVerifyResult = verify_cas(attachment_root)
     if result.non_cas_files:
@@ -988,7 +985,6 @@ def _handle_import_maildir(args: argparse.Namespace) -> int:
         attachment_root = resolve_store_root(
             args.database.resolve(),
             cli_override=args.attachment_root,
-            env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
         )
         summary = import_maildir_sources(
             database_path=args.database,
@@ -1040,7 +1036,6 @@ def _handle_import(args: argparse.Namespace) -> int:
         attachment_root = resolve_store_root(
             args.database.resolve(),
             cli_override=args.attachment_root,
-            env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
         )
         summary = import_pst_sources(
             database_path=args.database,
@@ -1168,7 +1163,6 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
             attachment_root = resolve_store_root(
                 args.database.resolve(),
                 cli_override=args.attachment_root,
-                env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
             )
             outcome = pre_task_sync_imap(
                 database_path=args.database,
@@ -1243,7 +1237,6 @@ def _handle_sync_imap(args: argparse.Namespace) -> int:
         attachment_root = resolve_store_root(
             args.database.resolve(),
             cli_override=args.attachment_root,
-            env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
         )
         resync = _FullResyncPrompt(args) if args.full_resync else None
         result = run_sync_imap(

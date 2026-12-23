@@ -208,10 +208,7 @@ class MailWriter:
         # else the ``attachments/`` directory next to the database.
         resolved_database_path = database_path.resolve()
         return cls(
-            attachment_root=resolve_store_root(
-                database_path,
-                env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
-            ),
+            attachment_root=resolve_store_root(database_path),
             database_path=resolved_database_path,
             draft_dir=resolved_database_path.parent / "outbound" / "mcp-drafts",
         )

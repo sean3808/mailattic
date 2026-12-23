@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import mimetypes
+import os
 import re
 import uuid
 from collections.abc import Callable, Mapping
@@ -16,6 +17,8 @@ from .export_files import (
     truncate_export_filename,
 )
 from .storage import connect_database
+
+ENV_VAR_ATTACHMENT_ROOT = "MAILATTIC_ATTACHMENT_ROOT"
 
 
 class AttachmentStoreError(FileNotFoundError):
@@ -130,16 +133,27 @@ def read_attachment(storage_path: str, store_root: Path) -> bytes:
     return file_path.read_bytes()
 
 
-def resolve_store_root(
-    database_path: Path,
-    cli_override: Path | None = None,
-    env_override: str | None = None,
-) -> Path:
-    """Resolve the attachments/ directory path."""
+def resolve_store_root(database_path: Path, cli_override: Path | None = None) -> Path:
+    """Return the attachment store using flag/env/beside-the-database precedence.
+
+    A blank ``MAILATTIC_ATTACHMENT_ROOT`` counts as unset, as ``MAILATTIC_DB``
+    does in :func:`storage.resolve_database_default`; read as a path it would be
+    the caller's current directory (#235).
+    """
     if cli_override is not None:
         return cli_override.expanduser().resolve()
-    if env_override is not None:
-        return Path(env_override).expanduser().resolve()
+    env_val = os.environ.get(ENV_VAR_ATTACHMENT_ROOT, "")
+    if env_val.strip():
+        return Path(env_val).expanduser().resolve()
+    return store_root_beside(database_path)
+
+
+def store_root_beside(database_path: Path) -> Path:
+    """Return this database's own store, whatever the environment says.
+
+    For a stage or scratch database: the variable names production's store, and
+    their attachments must stay apart from it.
+    """
     return database_path.expanduser().resolve().parent / "attachments"
 
 

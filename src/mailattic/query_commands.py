@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sqlite3
 import sys
 from collections import Counter
@@ -592,7 +591,6 @@ def _handle_attachments(args: argparse.Namespace) -> int:
     attachment_root = resolve_store_root(
         args.database,
         cli_override=args.attachment_root,
-        env_override=os.environ.get("MAILATTIC_ATTACHMENT_ROOT"),
     )
     try:
         export_result = export_attachments(
