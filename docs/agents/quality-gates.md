@@ -14,16 +14,16 @@ flags are part of the gate, not decoration.
 - **When CI is full, use the Test Runner**: commit first, then run this in the worktree:
 
 ```powershell
-test-executor -Lane 214-windows -NoWait
+test-executor -NoWait
 ```
 
-  On exit 75 (the lane is busy, unreachable or disabled) try `215-windows`, `91-windows` and `211-windows` in turn (`211-windows` takes work off-hours only). Always name `-Lane`: without it `accept_green_lanes` filters out every Windows lane. Do not use `-Snapshot`: it tests the working tree, not the commit.
+  It picks the first free lane that service-host-211 has registered for this project. Leave `-Lane` out: naming a remote lane is refused with exit 64. Exit 75 means no lane could take the run (all busy, unreachable or disabled): nothing was tested, so send it again later. Do not use `-Snapshot`: it tests the working tree, not the commit.
 
 A Test Runner green only gives an early result: `/closeout`, merge and release still accept only `hosted-full`.
 
 ## Reusing a hosted Full at closeout
 
-Before `/closeout`, run `uv run python scripts/record_ci_green_tree.py` to record a matching successful GitHub-hosted Full run. The script only reads existing CI results; it neither waits for nor triggers CI, so run it after the branch is pushed and its `hosted-full` job has finished. If no record matches, closeout does not run the full suite on this computer: it calls `test-executor` without `-Lane`, which `accept_green_lanes` leaves with no Windows lane, so the full-suite cell cannot pass that way. Wait for a green `hosted-full`, record it with the command above, and rerun closeout. A reused green tree does not run the gitignored local-only tests `tests/test_recipient_rebuild_audit.py` and `tests/test_recipient_rebuild_apply.py`; run them with `-Route Targeted` when a change touches recipient rebuild.
+Before `/closeout`, run `uv run python scripts/record_ci_green_tree.py` to record a matching successful GitHub-hosted Full run. The script only reads existing CI results; it neither waits for nor triggers CI, so run it after the branch is pushed and its `hosted-full` job has finished. If no record matches, closeout does not run the full suite on this computer: it calls `test-executor`, which occupies a Test Runner lane for a whole run, and the full-suite cell still does not pass because `accept_green_lanes` accepts only `gha-windows`. So wait for a green `hosted-full`, record it with the command above, and only then run closeout. A reused green tree does not run the gitignored local-only tests `tests/test_recipient_rebuild_audit.py` and `tests/test_recipient_rebuild_apply.py`; run them with `-Route Targeted` when a change touches recipient rebuild.
 
 ## Commit-time preconditions
 
