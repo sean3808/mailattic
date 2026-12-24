@@ -28,12 +28,19 @@ You need Windows 11, Python 3.13.14 or a later 3.13 release, and [`uv`](https://
 
 ### Use `bes` from any directory
 
-Agents in other projects call a global `bes`. Install it from the clone, then point it at your database:
+Agents in other projects call a global `bes`. Install it from the clone, then set `database` in its config file:
 
 ```powershell
 pwsh -ExecutionPolicy Bypass -File scripts\reinstall-global.ps1
-setx MAILATTIC_DB C:\path\to\mailattic.db
+$config = if ([string]::IsNullOrWhiteSpace($env:MAILATTIC_CONFIG)) { Join-Path $env:APPDATA 'mailattic\config.toml' } else { $env:MAILATTIC_CONFIG }
+if (-not (Test-Path $config)) {
+    New-Item -ItemType Directory -Force (Split-Path $config) | Out-Null
+    Copy-Item config.example.toml $config
+}
+notepad $config   # set database to the absolute path of your mailattic.db
 ```
+
+The config file is `%APPDATA%\mailattic\config.toml`, or the file `MAILATTIC_CONFIG` names. The other paths copied from [`config.example.toml`](config.example.toml) are placeholders; replace them before you sync or send. A `MAILATTIC_DB` environment variable overrides `database`, so if you set one earlier, [check and clear it](docs/global-install-and-release.md#mailattic_db-的檢查與清除).
 
 The global `bes` is a snapshot of the build, so run the script again after you pull new code. Removal and the database path order are in [`docs/global-install-and-release.md`](docs/global-install-and-release.md). To register the MCP server with Claude Desktop, add a stdio server to `claude_desktop_config.json` whose command is `uv run --project <repo> python -m mailattic.mcp_server` (quit Claude Desktop from the tray before editing the file, then restart it).
 

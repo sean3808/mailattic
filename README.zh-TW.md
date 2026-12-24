@@ -28,12 +28,19 @@ uv run bes thread 1 --database .\mailattic.db --format json
 
 ### 在任何目錄使用 `bes`
 
-其他專案的 agent 呼叫的是全域 `bes`。在 clone 下來的目錄安裝，再指向你的資料庫：
+其他專案的 agent 呼叫的是全域 `bes`。在 clone 下來的目錄安裝，再到設定檔填 `database`：
 
 ```powershell
 pwsh -ExecutionPolicy Bypass -File scripts\reinstall-global.ps1
-setx MAILATTIC_DB C:\path\to\mailattic.db
+$config = if ([string]::IsNullOrWhiteSpace($env:MAILATTIC_CONFIG)) { Join-Path $env:APPDATA 'mailattic\config.toml' } else { $env:MAILATTIC_CONFIG }
+if (-not (Test-Path $config)) {
+    New-Item -ItemType Directory -Force (Split-Path $config) | Out-Null
+    Copy-Item config.example.toml $config
+}
+notepad $config   # database 填你的 mailattic.db 的絕對路徑
 ```
+
+設定檔是 `%APPDATA%\mailattic\config.toml`，或 `MAILATTIC_CONFIG` 指定的檔案。從 [`config.example.toml`](config.example.toml) 複製來的其他路徑是佔位值，同步或寄信前要改成實際值。`MAILATTIC_DB` 環境變數會蓋過 `database`，以前設過的話請先[檢查並清除](docs/global-install-and-release.md#mailattic_db-的檢查與清除)。
 
 全域 `bes` 是建置當下的快照，拉了新程式碼要再跑一次腳本。移除方式與資料庫路徑的優先順序見 [`docs/global-install-and-release.md`](docs/global-install-and-release.md)；要把 MCP server 加進 Claude Desktop，在 `claude_desktop_config.json` 加一個 stdio server，指令是 `uv run --project <repo> python -m mailattic.mcp_server`（編輯前先從系統匣結束 Claude Desktop，改完再重開）。
 
