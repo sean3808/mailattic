@@ -61,6 +61,7 @@ def isolate_machine_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
     for name in (
         "MAILATTIC_DB",
         "MAILATTIC_ATTACHMENT_ROOT",
+        "MAILATTIC_READONLY",
         "MAILATTIC_SMTP_ENV_FILE",
         "MAIL_SERVER_ENV_PATH",
     ):
