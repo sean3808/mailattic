@@ -94,6 +94,12 @@ def load_blocklist() -> list[BlocklistEntry]:
     return usable_entries
 
 
+def matching_blocklist_lines(text: str, blocklist: list[BlocklistEntry]) -> list[int]:
+    """Line numbers of the blocklist entries found in text, ignoring case."""
+    text_lower = text.lower()
+    return [entry.line_no for entry in blocklist if entry.pattern in text_lower]
+
+
 def get_repo_root() -> Path:
     """Resolve the Git repository root."""
     res = subprocess.run(
@@ -150,16 +156,14 @@ def check_staged_paths(
 
     for path in staged_paths:
         normalized_path = path.replace("\\", "/")
-        path_lower = normalized_path.lower()
-        for entry in blocklist:
-            if entry.pattern in path_lower:
-                violation = PathViolation(
-                    path=normalized_path,
-                    blocklist_line=entry.line_no,
-                )
-                if violation not in seen:
-                    seen.add(violation)
-                    violations.append(violation)
+        for blocklist_line in matching_blocklist_lines(normalized_path, blocklist):
+            violation = PathViolation(
+                path=normalized_path,
+                blocklist_line=blocklist_line,
+            )
+            if violation not in seen:
+                seen.add(violation)
+                violations.append(violation)
     return violations
 
 
@@ -242,19 +246,16 @@ def check_staged_content(
             continue
 
         if line.startswith("+"):
-            added_content = line[1:]
-            added_content_lower = added_content.lower()
-            for entry in blocklist:
-                if entry.pattern in added_content_lower:
-                    normalized_path = (current_file or "<unknown>").replace("\\", "/")
-                    violation = ContentViolation(
-                        path=normalized_path,
-                        file_line=current_line_no,
-                        blocklist_line=entry.line_no,
-                    )
-                    if violation not in seen:
-                        seen.add(violation)
-                        violations.append(violation)
+            for blocklist_line in matching_blocklist_lines(line[1:], blocklist):
+                normalized_path = (current_file or "<unknown>").replace("\\", "/")
+                violation = ContentViolation(
+                    path=normalized_path,
+                    file_line=current_line_no,
+                    blocklist_line=blocklist_line,
+                )
+                if violation not in seen:
+                    seen.add(violation)
+                    violations.append(violation)
             current_line_no += 1
         elif line.startswith("-"):
             # Old deleted line does not advance line number in new file
@@ -280,11 +281,9 @@ def check_text_files(
         except (OSError, UnicodeDecodeError) as exc:
             raise BlocklistError(f"Text file cannot be read: '{path}' ({exc})") from exc
         for file_line, line in enumerate(content.split("\n"), start=1):
-            line_lower = line.lower()
             violations.extend(
-                ContentViolation(path, file_line, entry.line_no)
-                for entry in blocklist
-                if entry.pattern in line_lower
+                ContentViolation(path, file_line, blocklist_line)
+                for blocklist_line in matching_blocklist_lines(line, blocklist)
             )
     return violations
 

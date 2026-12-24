@@ -455,4 +455,6 @@ def test_unrecognised_argument_fails(
 
     result = _run_guard(git_repo, blocklist, args=args)
 
-    assert result.returncode != 0
+    # The files hold a hit, so exit 1 would only show that the check ran.
+    assert result.returncode == 2
+    assert f"unrecognized arguments: {' '.join(args)}" in result.stderr
