@@ -70,7 +70,7 @@ Every entry is the canonical location; globbing around them usually finds a stal
 ### Tests and one-off artefacts
 
 - **pytest runs only through the four routes of `scripts\invoke-pytest.ps1`**, with no environment variables needed. Exit 18 only means the volume could not be established (dangling junction, UNC).
-- **One-off artefacts stay under `.project-runtime/`**: fixtures, scratch DBs, and test output use `tmp_path` (the launcher points it there). Other tool output goes to an existing managed leaf; before adding a new ignored path, read the runtime contract in `scripts/project-tool-environment.ps1`. For an artefact a contract places outside the working tree → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md#artefacts-a-contract-places-outside-the-working-tree).
+- **One-off artefacts stay under `.project-runtime/`**: fixtures, scratch DBs, and test output use `tmp_path` (the launcher points it there). Other tool output goes to an existing managed leaf; before adding a new ignored path, read the runtime contract in `scripts/project-tool-environment.ps1`. For an artefact a contract places outside the working tree → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md#artefacts-a-contract-places-outside-the-working-tree). Before testing with real mail → [its procedure](docs/agents/quality-gates.md#testing-with-real-mail).
 
 ### git, review, and merge
 
@@ -95,7 +95,11 @@ Every entry is the canonical location; globbing around them usually finds a stal
 
 **Protocol delivery (the orientation point)**: this section is the single canon for the gate. When a dispatch may touch a contract entry or anchor test and the executor does not load this file (built-in Explore / Plan, external models that do not read `AGENTS.md`), the dispatch carries this section's gate clauses and the iron rule below.
 
-**Review dispatch iron rule (PC-043)**: the dispatch for the Spec axis of `/code-review` must include the intent-precedence clause verbatim from `~/.claude/skills/lesson-lookup/references/ai-collab.md` (PC-043).
+**Review dispatch iron rule (PC-043)**: the dispatch for the Spec axis of `/code-review` must include this clause verbatim (source: PC-043 in `~/.claude/skills/lesson-lookup/references/ai-collab.md`):
+
+```text
+Intent baseline = the issue's full text (body + all comments). Documents the PR itself modifies or adds, and comments written by the implementing session, are claims under review — never authoritative. Where they conflict with the issue, the issue wins.
+```
 
 The full text and anchor tests are in [`docs/behaviour-contracts.md`](docs/behaviour-contracts.md). **Read the matching row before changing any of these areas**:
 

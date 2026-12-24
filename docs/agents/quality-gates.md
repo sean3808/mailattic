@@ -561,3 +561,21 @@ The `hosted-full` status check is required on main for merge (#70). A self-hoste
 ## Artefacts a contract places outside the working tree
 
 When a production artefact's contract requires a location outside the working tree, tests still verify its content in `.project-runtime/pytest` through a test-only override, plus a refusal test proving the production entry rejects in-repo paths.
+
+## Testing with real mail
+
+For a check that synthetic fixtures cannot answer. Every value here is a placeholder: the repo is public, so write no local path, mailbox folder name or PST file name into it.
+
+**Source**: the `maildir_root` key of the config file (`MAILATTIC_CONFIG`, else `%APPDATA%\mailattic\config.toml`). `bes import` does not read this key, so pass the account directory under it to `--maildir` explicitly. Read it in place, without copying: `bes import --maildir` leaves the source unchanged (verified on #264 by comparing every file's hash and modification time). It is a staging area that holds only recent mail, and sync adds and removes files while you work.
+
+**Scratch**: one folder for this run under the worktree's `.project-runtime/`. Pass both `--database` and `--attachment-root` into it; a location left to the default or the environment can be the production one.
+
+```powershell
+$run = '.project-runtime\real-mail-<ticket>'
+New-Item -ItemType Directory -Force $run | Out-Null
+uv run bes import --maildir '<maildir_root>\<account>' --account-email '<address>' --database "$run\scratch.db" --attachment-root "$run\attachments" --json *> "$run\import.log"
+```
+
+**Output**: numbers only in tickets, PRs and reports. Import errors print full paths, mailbox folder names included, so send all output to a file in that folder, as above, and take only the counts from it. The same applies to whatever you run against the scratch database.
+
+**Deletion**: the session that ran the test deletes the whole folder once it has the numbers, before it hands back, and says in its report that it did. A session that takes over after an interruption first looks for a leftover `.project-runtime\real-mail-*` folder and deletes it.
