@@ -1070,6 +1070,77 @@ def test_mcp_draft_new_output_contains_familiarity_marks(
     assert SMTP_USER not in marks_by_addr
 
 
+def test_mcp_draft_reply_marks_recipients_added_by_the_caller(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """mail_draft_reply marks the addresses the caller added (#243): a mistyped
+    extra recipient has no original message to vouch for it.
+    """
+    db_path = initialize_database(tmp_path / "test.db")
+    msg_id = _seed_message(db_path)
+    env_file = _create_env_file(tmp_path / "smtp.env")
+    monkeypatch.setenv(ENV_VAR_SMTP_ENV_FILE, str(env_file))
+
+    server = create_server(database_path=db_path)
+    res = _call_tool(
+        server,
+        "mail_draft_reply",
+        {
+            "message_id": msg_id,
+            "body_text": "Hello all",
+            "to": ["external@example.com"],
+            "cc": ["new_user@example.com"],
+            "bcc": ["stranger@unknown-world.org"],
+        },
+    )
+    assert not res.is_error
+    data = res.structured_content
+    assert data is not None
+    assert data["recipient_checks"] == [
+        {
+            "address": "external@example.com",
+            "seen": True,
+            "domain_seen": False,
+            "mark": "seen",
+        },
+        {
+            "address": "new_user@example.com",
+            "seen": False,
+            "domain_seen": True,
+            "mark": "never seen (domain seen)",
+        },
+        {
+            "address": "stranger@unknown-world.org",
+            "seen": False,
+            "domain_seen": False,
+            "mark": "never seen",
+        },
+    ]
+
+
+def test_mcp_draft_reply_without_added_recipients_has_no_checks(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recipients carried over from the original are not listed (#243)."""
+    db_path = initialize_database(tmp_path / "test.db")
+    msg_id = _seed_message(db_path)
+    env_file = _create_env_file(tmp_path / "smtp.env")
+    monkeypatch.setenv(ENV_VAR_SMTP_ENV_FILE, str(env_file))
+
+    res = _call_tool(
+        create_server(database_path=db_path),
+        "mail_draft_reply",
+        {"message_id": msg_id, "body_text": "Hello"},
+    )
+    assert not res.is_error
+    data = res.structured_content
+    assert data is not None
+    assert "external@example.com" in data["to"]
+    assert data["recipient_checks"] == []
+
+
 def test_mcp_draft_new_ladder_reduces_large_body(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
