@@ -9,7 +9,7 @@ Turn what Sean remembers into specific mails, then answer the business question 
 Run the find to the end on your own: search, swap keywords, widen dates, cross-filter and read mails, then report once.
 
 - **Verify before naming a mail from Sean's clues.** Read its body and check it against every clue Sean gave (counterparty, topic, time, numbers). State any clue that does not match.
-- **Evidence.** Each mail named from his clues carries subject, sender, date, `message_id` and the matching snippet. `search --json`, the cross-filter and `show --format text` leave `message_id` out: take it from `bes show <db_id> --format json`, `bes thread` or `search --full-body --json`. A listing or contact history needs only subject, sender and date, plus `message_id` for a mail you cite.
+- **Evidence.** Each mail named from his clues carries subject, sender, date, `message_id` and the matching snippet. A listing or contact history needs only subject, sender and date, plus `message_id` for a mail you cite.
 - **Ask only in three cases while searching:** several mails fit every clue equally well (a tie); there is no searchable word; or a search returns over 200 hits, the clues Sean gave are used up and it still cannot be narrowed.
 - **A tie is Sean's to break.** List each tied mail with that evidence and what differs between them, and end the reply by asking which one. The newest wins only when Sean asked for the latest.
 

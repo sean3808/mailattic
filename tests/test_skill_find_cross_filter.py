@@ -352,3 +352,38 @@ def test_participants_domain_is_repeatable_or(customers_db: Path) -> None:
     )
     assert r.returncode == 0, r.stderr
     assert subjects(r.stdout) == {"other-in", "other-out", "lookalike-prefix"}
+
+
+def test_each_hit_prints_message_id_and_a_mail_without_one_still_prints(
+    db: Path, tmp_path: Path
+) -> None:
+    source = PstSource(
+        path=tmp_path / "s.pst", input_mode="file", requested_from=tmp_path / "s.pst"
+    )
+    conn = connect_database(db)
+    raw = {
+        "subject": "no-message-id",
+        "sender": {"email": "a@x.example"},
+        "to": [{"email": "b@x.example"}],
+        "sent_at": "2026-09-01T12:00:00+08:00",
+        "body_text": "must quote g",
+    }
+    persist_message(
+        conn,
+        build_normalized_message(
+            raw, source=source, folder_path="Inbox", logical_locator="no-message-id"
+        ),
+    )
+    conn.commit()
+    conn.close()
+
+    r = run(db)
+    assert r.returncode == 0
+    assert "no-message-id" in subjects(r.stdout)
+    printed = re.findall(r"^ +Message-ID: (.+)$", r.stdout, re.MULTILINE)
+    assert set(printed) == {
+        "<taipei-morning@t.example>",
+        "<utc-early@t.example>",
+        "<taipei-first-second@t.example>",
+        "<taipei-last-second@t.example>",
+    }
