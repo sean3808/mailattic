@@ -104,7 +104,7 @@
 
 ### new-thread draft (新信草稿)
 
-- **Definition**: An outbound draft that is anchored to no existing message: its recipients, subject and body all come from the caller, and once sent it starts a new conversation. Its counterpart is a reply draft, whose recipients and thread come from an existing message in the DB. It passes through the same authorization as a reply draft. Each recipient address is marked as either seen in the DB before or never seen.
+- **Definition**: An outbound draft that is anchored to no existing message: its recipients, subject and body all come from the caller, and once sent it starts a new conversation. Its counterpart is a reply draft, whose recipients and thread come from an existing message in the DB. It passes through the same authorization as a reply draft. Each recipient address is marked as either seen in the DB before or never seen; on a reply draft, only the addresses the caller adds are marked.
 - **Avoid**: compose, 新郵件, 從零發信 (compose is also what Outlook's own "New Email" is called, so it does not say which path produced the mail)
 - **Why**: A reply draft takes its recipients from an existing thread, and that is what protected against sending to the wrong person. A new-thread draft has no such anchor, so the safety net moves to the review step: the system itself (not the agent) checks every address against the DB, and flags the ones never seen before. It flags them instead of refusing them, so that a first contact with a new person stays possible. Owner: Sean; source: grilling session 2026-11-03.
 

@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, TypedDict, cast
+from typing import Annotated, Any, TypedDict, cast
 
 from mcp.server import MCPServer
 from mcp.types import CallToolResult, ToolAnnotations
@@ -239,9 +239,12 @@ _MAIL_DRAFT_REPLY_DESCRIPTION = (
     "(e.g. '<abc@example.com>') from mail_show, not the numeric id from "
     "mail_search. Returns its draft_id, content fingerprint "
     "(SHA-256), and full draft text for review. The draft is NOT sent. Present "
-    "the complete draft (Subject, To, Cc, Bcc, body, attachments, draft_id, "
-    "fingerprint, and the quote fields below) to the user for conversational "
-    "review before calling mail_send. Quote fields: quote_source='original' "
+    "the complete draft (Subject, To, Cc, Bcc, body, attachments, recipient "
+    "check marks, draft_id, fingerprint, and the quote fields below) to the user "
+    "for conversational review before calling mail_send. recipient_checks lists "
+    "only the addresses you passed in to, cc or bcc; recipients carried over from "
+    "the original message are not listed. Name every address marked never seen: "
+    "it may be mistyped. Quote fields: quote_source='original' "
     "means the HTML part quotes the customer's original HTML after cleaning: "
     "text, tables and images kept; scripts, forms, comments, background "
     "images and some layout styles removed (quote_note and quote_notice are "
@@ -1607,6 +1610,20 @@ def _shape_draft_attachments(
     ]
 
 
+def _shape_recipient_checks(
+    recipient_checks: Sequence[Any],
+) -> list[dict[str, object]]:
+    return [
+        {
+            "address": check.address,
+            "seen": check.seen,
+            "domain_seen": check.domain_seen,
+            "mark": check.mark,
+        }
+        for check in recipient_checks
+    ]
+
+
 def _draft_ladder_states(
     body_text: str,
     make_payload: Callable[..., dict[str, object]],
@@ -2618,6 +2635,7 @@ def create_server(
             ) from exc
 
         attachments_payload = _shape_draft_attachments(result.attachment_sources)
+        recipient_checks_payload = _shape_recipient_checks(result.recipient_checks)
 
         def _make_payload(body: str, *, truncated: bool = False) -> dict[str, object]:
             # A truncated body is not what the fingerprint covers, so the user
@@ -2634,6 +2652,7 @@ def create_server(
                 "bcc": result.bcc,
                 "body_text": body,
                 "attachments": attachments_payload,
+                "recipient_checks": recipient_checks_payload,
                 # #136: whether the HTML quotes the cleaned original, and if
                 # not, why and what it means for the customer; body_text is
                 # always the plain-text alternative.
@@ -2690,15 +2709,7 @@ def create_server(
 
         attachments_payload = _shape_draft_attachments(result.attachment_sources)
 
-        recipient_checks_payload: list[dict[str, object]] = [
-            {
-                "address": check.address,
-                "seen": check.seen,
-                "domain_seen": check.domain_seen,
-                "mark": check.mark,
-            }
-            for check in result.recipient_checks
-        ]
+        recipient_checks_payload = _shape_recipient_checks(result.recipient_checks)
 
         def _make_payload(body: str, *, truncated: bool = False) -> dict[str, object]:
             # A truncated body is not what the fingerprint covers, so the user
