@@ -1037,6 +1037,10 @@ def _handle_show(args: argparse.Namespace) -> int:
             )
         )
     else:
+        # Here, not in _print_message_text: thread shares that printer and
+        # already names the Message-ID on its separator line (#262).
+        if message["message_id"]:
+            print(f"Message-ID: {message['message_id']}")
         _print_message_text(message, new_only=args.new_only)
         _print_inline_image_block(message, inline)
     return 0

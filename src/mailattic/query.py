@@ -1392,6 +1392,7 @@ def search_messages(
 
     select_columns = [
         "m.id",
+        "m.message_id",
         "m.subject",
         "m.sender_name",
         "m.sender_email",
@@ -1425,7 +1426,6 @@ def search_messages(
     if full_body:
         select_columns.extend(
             [
-                "m.message_id",
                 "m.dedup_key",
                 "m.in_reply_to",
                 "m.references_header",
@@ -1528,6 +1528,7 @@ def search_messages(
                     match_in = _match_location(normalized_body, offset)
         result: dict[str, object] = {
             "id": row["id"],
+            "message_id": row["message_id"],
             "subject": row["subject"],
             "sender_name": row["sender_name"],
             "sender_email": row["sender_email"],
@@ -1563,7 +1564,6 @@ def search_messages(
             result.update(
                 {
                     "rendered_body_text": rendered_body,
-                    "message_id": row["message_id"],
                     "dedup_key": row["dedup_key"],
                     "in_reply_to": row["in_reply_to"],
                     "references": row["references_header"],

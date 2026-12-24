@@ -1,6 +1,6 @@
 # Capability C - Reply to a stored mail
 
-A reply needs the original's RFC822 `message_id`. Without it, find the mail first (`capability-b-find.md`): `bes search ... --full-body --json` returns it in each hit's `message_id` field, e.g. `<abc123@example.com>`. Pass that string verbatim; the integer `id` is not an anchor.
+A reply needs the original's RFC822 `message_id`. Without it, find the mail first (`capability-b-find.md`): `bes search ... --json` returns it in each hit's `message_id` field (`null` when the mail has none), e.g. `<abc123@example.com>`. Pass that string verbatim; the integer `id` is not an anchor.
 
 You write the body; `bes` assembles headers, quotes the original, and sends only what Sean reviewed.
 

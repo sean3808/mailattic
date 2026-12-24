@@ -143,7 +143,7 @@ def main() -> int:
         )
         where_domain = f"\n          AND ({clause})"
     sql = f"""
-        SELECT id, subject, sender_email, sent_at, body_text
+        SELECT id, message_id, subject, sender_email, sent_at, body_text
         FROM messages
         WHERE unixepoch(sent_at) BETWEEN ? AND ?
           AND (body_text LIKE ? ESCAPE '\\' OR subject LIKE ? ESCAPE '\\')
@@ -189,6 +189,8 @@ def main() -> int:
         snip = re.sub(r"\s+", " ", body[s:e])
         print(f"[{r['id']}] {r['sent_at'][:10]} | {r['sender_email']}")
         print(f"   Subject: {r['subject']}")
+        if r["message_id"]:
+            print(f"   Message-ID: {r['message_id']}")
         label = "" if m else "[anchor not found; body start] "
         print(f"   {label}...{snip}...\n")
         hits += 1

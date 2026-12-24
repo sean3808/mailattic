@@ -330,7 +330,7 @@ def test_reply_docs_require_rfc822_anchor_and_publish_parser_boundary() -> None:
     assert "<archive_rfc822_message_id>" in draft_recipe_lines[-1]
     assert all("db_id" not in line for line in draft_recipe_lines)
 
-    assert "--full-body --json" in reply_text
+    assert "bes search ... --json" in reply_text
     assert "message_id" in reply_text
     assert "malformed raw syntax" in reply_text
     assert "ASCII addr-spec" in reply_text
