@@ -1,11 +1,15 @@
 #!/usr/bin/env python3
 """Pre-commit check: refuse staged content or file paths matching a private blocklist.
 
+With --text-file, check the content of those files instead (issue, comment and
+PR body text before it is sent).
+
 See docs/agents/quality-gates.md for documentation and recovery steps.
 """
 
 from __future__ import annotations
 
+import argparse
 import os
 import re
 import subprocess
@@ -265,10 +269,59 @@ def check_staged_content(
     return violations
 
 
+def check_text_files(
+    paths: list[str], blocklist: list[BlocklistEntry]
+) -> list[ContentViolation]:
+    """Check the content (not the name) of UTF-8 text files against the blocklist."""
+    violations: list[ContentViolation] = []
+    for path in paths:
+        try:
+            content = Path(path).read_bytes().decode("utf-8-sig")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise BlocklistError(f"Text file cannot be read: '{path}' ({exc})") from exc
+        for file_line, line in enumerate(content.split("\n"), start=1):
+            line_lower = line.lower()
+            violations.extend(
+                ContentViolation(path, file_line, entry.line_no)
+                for entry in blocklist
+                if entry.pattern in line_lower
+            )
+    return violations
+
+
+def report(headline: str, violations: list[PathViolation | ContentViolation]) -> int:
+    """Print violation locations, never the matched literal; return the exit code."""
+    if not violations:
+        return 0
+    print(f"[commit-blocklist] {headline}", file=sys.stderr)
+    for violation in violations:
+        where = (
+            f"{violation.path}: file path"
+            if isinstance(violation, PathViolation)
+            else f"{violation.path}:{violation.file_line}:"
+        )
+        print(
+            f"  {where} matches blocklist line {violation.blocklist_line}",
+            file=sys.stderr,
+        )
+    return 1
+
+
 def main() -> int:
-    """Pre-commit entrypoint."""
+    """Pre-commit entrypoint; with --text-file, check only the named files."""
+    # An argument this script does not know must fail: ignoring it would exit 0
+    # and read as "the text is clean".
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--text-file", action="append", metavar="PATH")
+    args = parser.parse_args()
+
     try:
         blocklist = load_blocklist()
+        if args.text_file is not None:
+            return report(
+                "Text files violate the commit blocklist:",
+                check_text_files(args.text_file, blocklist),
+            )
         repo_root = get_repo_root()
         staged_paths = get_staged_paths(repo_root)
         path_violations = check_staged_paths(staged_paths, blocklist)
@@ -281,25 +334,10 @@ def main() -> int:
         print(f"[commit-blocklist] UNEXPECTED ERROR: {exc}", file=sys.stderr)
         return 1
 
-    if not path_violations and not content_violations:
-        return 0
-
-    print(
-        "[commit-blocklist] Commit blocked: staged changes violate "
-        "the commit blocklist:",
-        file=sys.stderr,
+    return report(
+        "Commit blocked: staged changes violate the commit blocklist:",
+        [*path_violations, *content_violations],
     )
-    for pv in path_violations:
-        print(
-            f"  {pv.path}: file path matches blocklist line {pv.blocklist_line}",
-            file=sys.stderr,
-        )
-    for cv in content_violations:
-        print(
-            f"  {cv.path}:{cv.file_line}: matches blocklist line {cv.blocklist_line}",
-            file=sys.stderr,
-        )
-    return 1
 
 
 if __name__ == "__main__":

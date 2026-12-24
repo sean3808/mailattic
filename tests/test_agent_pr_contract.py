@@ -96,9 +96,16 @@ def test_always_loaded_documents_stay_within_budget():
     names = " + ".join(f.relative_to(REPO_ROOT).as_posix() for f in files)
     assert size <= ALWAYS_LOADED_BUDGET, (
         f"{names} = {size} bytes, budget {ALWAYS_LOADED_BUDGET}. "
-        "Every session loads these: move what only some tasks need to src/AGENTS.md, "
-        "CODING_STANDARDS.md, or a docs/ file with a pointer."
+        "Every session loads these: slim AGENTS.md and the related docs with "
+        "`/skill-optimization`. Do not drop clauses to fit or raise the budget."
     )
+
+
+def test_budget_failure_says_to_slim_with_skill_optimization(monkeypatch):
+    """The agent that overruns reads only this message, so the way out is in it."""
+    monkeypatch.setitem(globals(), "ALWAYS_LOADED_BUDGET", 0)
+    with pytest.raises(AssertionError, match="/skill-optimization"):
+        test_always_loaded_documents_stay_within_budget()
 
 
 def test_agents_md_indexes_every_contract_title():

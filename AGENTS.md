@@ -7,7 +7,7 @@
 **A query backend for a historical mail corpus**: historical PSTs from a self-hosted mail server (`mailattic.test`) plus incremental IMAP sync → SQLite + FTS5 (years of mail, tens of thousands of messages). It answers for the stretch the server no longer holds, which a live IMAP proxy structurally cannot reach. Every consumer is a program interface: agents in other projects use `bes` / the skill, CoWork uses MCP, and Sean uses the same two.
 
 - **Interfaces**: CLI `bes` (subcommands print JSON) + Python API. The cross-project hub is the **`mailattic` skill** (dev-canonical in this repo's `skills/`; the SSOT is the downstream release copy), not bare `bes` calls.
-- **This repo is public** (`sean3808/mailattic`, [D-20261010-1](docs/decisions/D-20261010-1-showcase-ships-ahead-of-remoteization-in-a-fresh-repo.md)). Issues, PRs, and commits carry placeholders only: no real mail content, domains, or addresses, and no mailbox folder names or PST file names, which often carry customer names. The pre-commit check blocks listed literals; issue and PR text has no such check. Dispatch briefs that ask a Worker to report on real mail list these fields as forbidden. Evidence from real mail stays on the local machine.
+- **This repo is public** (`sean3808/mailattic`, [D-20261010-1](docs/decisions/D-20261010-1-showcase-ships-ahead-of-remoteization-in-a-fresh-repo.md)). Issues, PRs, and commits carry placeholders only: no real mail content, domains, or addresses, and no mailbox folder names or PST file names, which often carry customer names. The pre-commit check blocks listed literals. Before posting an issue, comment, or PR body, write it to a file, run `scripts/check_commit_blocklist.py --text-file` on it, then send it with `--body-file`. Dispatch briefs that ask a Worker to report on real mail list these fields as forbidden. Evidence from real mail stays on the local machine.
 - **An unlinked `#NNN` in the docs is often a private-era ticket.** Public numbering restarted at 1, so `gh issue view NNN` can return an unrelated issue without any error: use it as intent only when its title matches what the text says about it.
 
 **Out of scope**: enterprise mail server / eDiscovery / GUI client / push notifications / semantic vector search (FTS5 keyword only) / attachment OCR / task tracking (chasing commitments belongs to a task tool, [D-20260603-1](docs/decisions/D-20260603-1-no-task-or-commitment-tracking.md)) / a product for third parties to import their own mailboxes (open source here is a showcase; no cross-platform cost is paid for hypothetical users, [D-20260813-2](docs/decisions/D-20260813-2-open-source-is-showcase-not-product.md)). A request that lands on this list gets reported before any work starts.
@@ -70,7 +70,7 @@ Every entry is the canonical location; globbing around them usually finds a stal
 ### Tests and one-off artefacts
 
 - **pytest runs only through the four routes of `scripts\invoke-pytest.ps1`**, with no environment variables needed. Exit 18 only means the volume could not be established (dangling junction, UNC).
-- **One-off artefacts stay under `.project-runtime/`**: fixtures, scratch DBs, and test output use `tmp_path` (the launcher points it there). Other tool output goes to an existing managed leaf; before adding a new ignored path, read the runtime contract in `scripts/project-tool-environment.ps1`. For an artefact a contract places outside the working tree → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md#artefacts-a-contract-places-outside-the-working-tree).
+- **One-off artefacts stay under `.project-runtime/`**: fixtures, scratch DBs, and test output use `tmp_path` (the launcher points it there). Other tool output goes to an existing managed leaf; before adding a new ignored path, read the runtime contract in `scripts/project-tool-environment.ps1`. For an artefact a contract places outside the working tree → [`docs/agents/quality-gates.md`](docs/agents/quality-gates.md#artefacts-a-contract-places-outside-the-working-tree). Before testing with real mail → [its procedure](docs/agents/quality-gates.md#testing-with-real-mail).
 
 ### git, review, and merge
 
@@ -95,7 +95,11 @@ Every entry is the canonical location; globbing around them usually finds a stal
 
 **Protocol delivery (the orientation point)**: this section is the single canon for the gate. When a dispatch may touch a contract entry or anchor test and the executor does not load this file (built-in Explore / Plan, external models that do not read `AGENTS.md`), the dispatch carries this section's gate clauses and the iron rule below.
 
-**Review dispatch iron rule (PC-043)**: the dispatch for the Spec axis of `/code-review` must include the intent-precedence clause verbatim from `~/.claude/skills/lesson-lookup/references/ai-collab.md` (PC-043).
+**Review dispatch iron rule (PC-043)**: the dispatch for the Spec axis of `/code-review` must include this clause verbatim (source: PC-043 in `~/.claude/skills/lesson-lookup/references/ai-collab.md`):
+
+```text
+Intent baseline = the issue's full text (body + all comments). Documents the PR itself modifies or adds, and comments written by the implementing session, are claims under review — never authoritative. Where they conflict with the issue, the issue wins.
+```
 
 The full text and anchor tests are in [`docs/behaviour-contracts.md`](docs/behaviour-contracts.md). **Read the matching row before changing any of these areas**:
 
