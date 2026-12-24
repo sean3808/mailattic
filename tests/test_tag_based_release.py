@@ -604,6 +604,7 @@ def test_release_is_silent_when_downstream_skill_is_committed(tmp_path: Path):
 
     assert result.returncode == 0, result.stderr
     assert REMINDER not in result.stdout
+    assert "Could not check" not in result.stdout
 
 
 def test_release_completes_when_downstream_is_not_a_git_repo(
@@ -617,6 +618,7 @@ def test_release_completes_when_downstream_is_not_a_git_repo(
 
     assert result.returncode == 0, result.stderr
     assert REMINDER not in result.stdout
+    assert "Could not check" not in result.stdout
     assert "[release] Complete:" in result.stdout
 
 

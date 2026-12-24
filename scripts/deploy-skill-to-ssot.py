@@ -262,10 +262,10 @@ def main(*, verify_required: bool = False) -> None:
 
 
 def report_uncommitted() -> None:
-    tracked = tracked_skill_files(get_repo_root()) or []
+    tracked = tracked_skill_files(get_repo_root())
+    if not tracked:
+        raise RuntimeError("tracked skill file list unavailable")
     rel_files = [f.removeprefix("skills/mailattic/") for f in tracked]
-    if not rel_files:
-        return
     pending = uncommitted_files(get_ssot_path(), rel_files)
     if pending:
         print(
