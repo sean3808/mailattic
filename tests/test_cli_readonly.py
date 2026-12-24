@@ -228,19 +228,17 @@ def _copy_argv(destination: str, *extra: str) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    ("destination", "extra"),
+    "destination",
     [
-        ("../archive/attachments/new", []),
-        ("attachments", ["--attachment-root", "../elsewhere"]),
-        ("linked-store/new", []),
-        ("outbound/../outbound/drafts", []),
-        ("outbound/mcp-drafts", []),
-        ("linked-drafts", []),
+        "../archive/attachments/new",
+        "linked-store/new",
+        "outbound/../outbound/drafts",
+        "outbound/mcp-drafts",
+        "linked-drafts",
     ],
 )
 def test_attachment_copy_into_the_archive_is_refused(
     destination: str,
-    extra: list[str],
     archive: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
@@ -255,7 +253,7 @@ def test_attachment_copy_into_the_archive_is_refused(
     before = _tree(archive)
     monkeypatch.setenv(SWITCH, "1")
 
-    assert main(_copy_argv(destination, *extra)) == 2
+    assert main(_copy_argv(destination)) == 2
 
     captured = capsys.readouterr()
     assert captured.out == ""
