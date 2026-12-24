@@ -37,6 +37,7 @@ from .attachment_store import (
     export_attachments,
     resolve_store_root,
 )
+from .export_files import lands_in
 from .imap_runtime import load_env_file
 from .original_export import (
     OriginalExportResult,
@@ -143,28 +144,6 @@ def _auto_open_folders() -> tuple[Path, ...]:
     )
 
 
-def _lands_in(directory: Path, folder: Path) -> bool:
-    """Whether existing *directory* is *folder* or somewhere below it.
-
-    Spelling is compared the way Windows does (upper-cased), and identity is
-    compared on the file system, so a spelling Windows normalises away --
-    ``\\\\?\\`` prefixes, trailing dots or spaces, 8.3 short names --
-    still matches once the directory exists.
-    """
-    folder = folder.expanduser().resolve()
-    if Path(str(directory).upper()).is_relative_to(Path(str(folder).upper())):
-        return True
-    if not folder.is_dir():
-        return False
-    for candidate in (directory, *directory.parents):
-        try:
-            if os.path.samefile(candidate, folder):
-                return True
-        except OSError:
-            continue
-    return False
-
-
 def _load_mcp_smtp_env() -> tuple[dict[str, str], SmtpConfig]:
     """Load SMTP settings from ``MAILATTIC_SMTP_ENV_FILE`` only.
 
@@ -254,9 +233,9 @@ class MailWriter:
         # Created first so the checks below can compare file-system identity;
         # a refused call can leave an empty directory, never a file.
         resolved.mkdir(parents=True, exist_ok=True)
-        if _lands_in(resolved, self.attachment_root):
+        if lands_in(resolved, self.attachment_root):
             raise in_store
-        if any(_lands_in(resolved, folder) for folder in _auto_open_folders()):
+        if any(lands_in(resolved, folder) for folder in _auto_open_folders()):
             raise ValueError(
                 "files there open automatically or run macros without a prompt "
                 "(Startup, an Office startup folder, or Office Templates/"

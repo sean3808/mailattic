@@ -19,8 +19,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 
 from mailattic import attachment_store as attachment_store_module
 from mailattic.attachment_store import export_attachments, write_attachment
+from mailattic.export_files import lands_in
 from mailattic.mcp_server import create_server
-from mailattic.mcp_writer import MailWriter, _lands_in
+from mailattic.mcp_writer import MailWriter
 from tests.test_mcp_attachment_export import _attachment_ids, _export, _seed
 
 PAYLOAD = b"@echo off\r\necho payload\r\n"
@@ -245,8 +246,8 @@ def test_folder_identity_catches_spellings_that_differ_from_the_folder(
 
     for alias in aliases:
         assert str(alias) != str(folder)
-        assert _lands_in(alias / "nested", folder), alias
-    assert not _lands_in(tmp_path / "elsewhere", folder)
+        assert lands_in(alias / "nested", folder), alias
+    assert not lands_in(tmp_path / "elsewhere", folder)
 
 
 def test_ordinary_folder_under_appdata_still_exports_documents(

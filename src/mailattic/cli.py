@@ -23,6 +23,7 @@ from .attachment_store import (
 )
 from .config import ConfigError
 from .db_maintenance import backup_database, check_database, reindex_fts
+from .export_files import lands_in
 from .identity import (
     add_self_address,
     list_self_addresses,
@@ -44,7 +45,6 @@ from .ingest import (
     resolve_ingestion_sources,
     resolve_maildir_sources,
 )
-from .mcp_writer import _lands_in
 from .models import MaildirSource
 from .outbound import _draft_dir, _mcp_draft_dir
 from .outbound_commands import register_outbound_commands
@@ -97,6 +97,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mailattic",
         description="Local PST email evidence ingestion and query tool.",
+        epilog=(
+            f"Set the environment variable {ENV_VAR_READONLY}=1 to allow query "
+            "commands only; every other command is then refused with exit 2."
+        ),
     )
     subparsers = parser.add_subparsers(dest="command")
 
@@ -1436,7 +1440,7 @@ def _readonly_copy_refusal(args: argparse.Namespace) -> str | None:
         _draft_dir(args.database),
         _mcp_draft_dir(args.database),
     )
-    if not any(_lands_in(destination, folder) for folder in protected):
+    if not any(lands_in(destination, folder) for folder in protected):
         return None
     return (
         f"error: --copy-to {copy_to} was refused because {ENV_VAR_READONLY}=1 "

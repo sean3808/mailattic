@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import uuid
 from collections.abc import Callable
@@ -77,6 +78,29 @@ def format_sent_date_token(sent_at: object) -> str:
     if "T" in sent_at_text:
         return sent_at_text.split("T", 1)[0]
     return sent_at_text[:10] if len(sent_at_text) >= 10 else "unknown-date"
+
+
+def lands_in(directory: Path, folder: Path) -> bool:
+    """Whether resolved *directory* is *folder* or somewhere below it.
+
+    Spelling is compared the way Windows does (upper-cased), and identity is
+    compared on the file system, so a spelling Windows normalises away --
+    ``\\\\?\\`` prefixes, trailing dots or spaces, 8.3 short names --
+    still matches. Neither path has to exist, but identity needs *folder* and
+    the matching part of *directory* on disk; the rest goes by spelling alone.
+    """
+    folder = folder.expanduser().resolve()
+    if Path(str(directory).upper()).is_relative_to(Path(str(folder).upper())):
+        return True
+    if not folder.is_dir():
+        return False
+    for candidate in (directory, *directory.parents):
+        try:
+            if os.path.samefile(candidate, folder):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 def land_exported_file(

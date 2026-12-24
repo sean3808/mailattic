@@ -264,6 +264,27 @@ def test_attachment_copy_into_the_archive_is_refused(
     assert _tree(archive) == before
 
 
+@pytest.mark.parametrize("store", ["../flag-store", "../env-store", "attachments"])
+def test_each_attachment_store_is_protected_on_its_own(
+    store: str,
+    archive: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The flag, the environment and the database each name a different store."""
+    monkeypatch.setenv("MAILATTIC_ATTACHMENT_ROOT", "../env-store")
+    monkeypatch.setenv(SWITCH, "1")
+    before = _tree(archive.parent)
+
+    argv = _copy_argv(f"{store}/new", "--attachment-root", "../flag-store")
+    assert main(argv) == 2
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"--copy-to {Path(store, 'new')} was refused" in captured.err
+    assert _tree(archive.parent) == before
+
+
 @pytest.mark.parametrize("destination", ["attachments/new", "outbound/drafts"])
 def test_attachment_copy_into_the_archive_still_works_when_unset(
     destination: str, archive: Path
@@ -310,6 +331,12 @@ def test_unknown_value_stops_every_command(
     captured = capsys.readouterr()
     assert captured.out == ""
     assert f"{SWITCH} is set to {value!r}" in captured.err
+
+
+def test_top_level_help_names_the_switch(capsys: pytest.CaptureFixture[str]) -> None:
+    main([])
+
+    assert f"{SWITCH}=1" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("value", ["1", "0"])
