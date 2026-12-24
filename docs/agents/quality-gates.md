@@ -460,6 +460,14 @@ uv run python scripts/check_commit_blocklist.py
 
 **Network:** not required. Fully local.
 
+**Text that never gets committed** (issue, comment, and PR bodies):
+
+```bash
+uv run python scripts/check_commit_blocklist.py --text-file body.md
+```
+
+`--text-file` is repeatable. With it, only the content of the named UTF-8 files is checked (not their names, not the staged changes), and no git repository is needed. A hit prints the file, line, and blocklist line and exits 1; so does a file that cannot be read or a blocklist that is not configured. An unrecognised argument exits non-zero.
+
 **Configuration:** point the `MAILATTIC_COMMIT_BLOCKLIST` environment variable at a UTF-8 text file containing one blocked literal per line (blank lines and lines starting with `#` are ignored; matching is case-insensitive substring). The blocklist file must live outside the repository or be gitignored; there is no default path inside the repository.
 
 **Pre-commit hook:** registered as `check-commit-blocklist` in `.pre-commit-config.yaml` (`stages: [pre-commit]`, `always_run: true`, `pass_filenames: false`). It runs automatically on every commit attempt. If `MAILATTIC_COMMIT_BLOCKLIST` is unset, points to a missing file, points to an unreadable file, or points to a file with zero usable lines, the hook fails closed and refuses the commit.
@@ -561,3 +569,21 @@ The `hosted-full` status check is required on main for merge (#70). A self-hoste
 ## Artefacts a contract places outside the working tree
 
 When a production artefact's contract requires a location outside the working tree, tests still verify its content in `.project-runtime/pytest` through a test-only override, plus a refusal test proving the production entry rejects in-repo paths.
+
+## Testing with real mail
+
+For a check that synthetic fixtures cannot answer. Every value here is a placeholder: the repo is public, so write no local path, mailbox folder name or PST file name into it.
+
+**Source**: the `maildir_root` key of the config file (`MAILATTIC_CONFIG`, else `%APPDATA%\mailattic\config.toml`). `bes import` does not read this key, so pass the account directory under it to `--maildir` explicitly. Read it in place, without copying: `bes import --maildir` leaves the source unchanged (verified on #264 by comparing every file's hash and modification time). It is a staging area that holds only recent mail, and sync adds and removes files while you work.
+
+**Scratch**: one folder for this run under the worktree's `.project-runtime/`. Pass both `--database` and `--attachment-root` into it; a location left to the default or the environment can be the production one.
+
+```powershell
+$run = '.project-runtime\real-mail-<ticket>'
+New-Item -ItemType Directory -Force $run | Out-Null
+uv run bes import --maildir '<maildir_root>\<account>' --account-email '<address>' --database "$run\scratch.db" --attachment-root "$run\attachments" --json *> "$run\import.log"
+```
+
+**Output**: numbers only in tickets, PRs and reports. Import errors print full paths, mailbox folder names included, so send all output to a file in that folder, as above, and take only the counts from it. The same applies to whatever you run against the scratch database.
+
+**Deletion**: the session that ran the test deletes the whole folder once it has the numbers, before it hands back, and says in its report that it did. A session that takes over after an interruption first looks for a leftover `.project-runtime\real-mail-*` folder and deletes it.

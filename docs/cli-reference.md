@@ -12,9 +12,9 @@
 |---|---|---|
 | `init-db` | 建 schema（首次部署或新 DB） | `--database <path>` |
 | `import` | 透過已啟動 Outlook profile 的 recipient table，從已掛載 PST 匯入郵件到 DB；或用 `--maildir` 從本機 maildir 匯入（不需 Outlook / readpst） | `--file <file>`（可重複）/ `--directory <dir>`（可重複）/ `--maildir <account-root>` / `--account-email <addr>` / `--database <path>` / `--attachment-root <path>` / `--json` |
-| `search` | FTS5 + 結構化欄位混合查詢；`--full-body --json` 時升級成 ingestion-grade 輸出；零筆時 stderr 顯示最後成功同步時間及同步狀態警告，結果被 `--limit` 截斷時顯示提示 | `--keyword` / `--sender` / `--recipient` / `--sender-domain` / `--recipient-domain` / `--participants-domain` / `--from-date` / `--to-date` / `--attachment-name` / `--limit N` / `--json` / `--full-body` |
+| `search` | FTS5 + 結構化欄位混合查詢；`--full-body --json` 時升級成 ingestion-grade 輸出；`--json` 每筆帶 RFC `message_id`（沒有的信為 `null`）；零筆時 stderr 顯示最後成功同步時間及同步狀態警告，結果被 `--limit` 截斷時顯示提示 | `--keyword` / `--sender` / `--recipient` / `--sender-domain` / `--recipient-domain` / `--participants-domain` / `--from-date` / `--to-date` / `--attachment-name` / `--limit N` / `--json` / `--full-body` |
 | `attachments` | 附件優先查詢／匯出：一列一附件，支援檔名/副檔名/domain/date filter；加 `--copy-to` 走 CAS 匯出 | `--message <db_id>` / `--name-contains` / `--ext` / `--participants-domain` / `--sender-domain` / `--recipient-domain` / `--from-date` / `--to-date` / `--dedupe content-hash` / `--copy-to <dir>` / `--overwrite` / `--skip-existing` / `--json` / `--attachment-root` / `--new-inline-images`（需 `--message`） |
-| `show` | 取單封信完整內容（subject / body / recipients / attachments）；`--format text --new-only` 僅保留新內容（去除引用歷史；支援置頂回覆、下方回覆與夾敘回覆）；保守 fallback：無法識別邊界時回傳全文不截斷 | `<message_id>` / `--format raw\|json\|text` / `--json` (alias) / `--new-only`（僅 `--format text` 有效；搭配 `raw`/`json` exit 非 0） |
+| `show` | 取單封信完整內容（subject / body / recipients / attachments）；`--format text` 開頭印 `Message-ID:`（沒有的信不印該行）；`--format text --new-only` 僅保留新內容（去除引用歷史；支援置頂回覆、下方回覆與夾敘回覆）；保守 fallback：無法識別邊界時回傳全文不截斷 | `<message_id>` / `--format raw\|json\|text` / `--json` (alias) / `--new-only`（僅 `--format text` 有效；搭配 `raw`/`json` exit 非 0） |
 | `export-original` | 從原始來源取出原信（PST 經 Outlook 另存 `.msg`，IMAP 伺服器抓取 `.eml`），寫成檔案供 Outlook 打開核對表格與原始呈現；兩邊皆找不到時回報主旨、寄件人與日期，不報錯了事 | `<identifier>` / `--copy-to <dir>` / `--overwrite` / `--skip-existing` / `--json` / `--database <path>` |
 | `thread` | 重建同 thread 全部信件按時序排（走 in_reply_to + references_header）；`--format text --new-only` 每封只保留新內容；保守 fallback 同上 | `<message_id_or_db_id>` / `--format raw\|json\|text` / `--new-only` |
 | `sync-imap` | 從 IMAP server 增量同步（每日排程與手動同步都走這支） | `--account <name>` / `--database <path>` / `--folder <name>` / `--allow-bulk-fetch`（搭配 `--folder`，放行被大量保護擋下的資料夾，見下節）/ `--full-resync`（見下節）/ `--pre-task`（caller 任務前主動同步，含 15 分鐘最小間隔閘門：距上次同步 < 15min 則 skip，避免連續任務 burst sync；上次若失敗，skip 輸出會帶 `last sync failed`；之後有 run 沒記到完成帶 `last sync did not complete`；狀態讀不到帶 `last sync status unknown`；另一個同步正在跑時不看 15 分鐘閘門，回報進行中，見下節）/ `--json`（僅搭配 `--pre-task`：以 JSON 輸出結果；未帶 `--pre-task` 時 exit 2） |
@@ -32,6 +32,21 @@
 | `db verify-cas` | 驗證附件 CAS 完整性：重算每檔 SHA-256 與檔名 hash 比對，印 total/ok/bad/mismatched/read_error/non_cas，將損壞附件（bad files）與不符 CAS 形狀的非附件檔（non-CAS files）分開回報；另對帳 DB 所有非 NULL `storage_path` 引用是否存在於 CAS（只查存在、不讀 payload；印 referenced/missing_refs 與缺檔的 attachment_id/db_id/path）；唯讀、有壞檔、非 CAS 檔或缺檔 exit 1、DB 不存在 exit 2；跨平台 | `--attachment-root <path>` |
 | `db prune-cas` | 刪除 CAS 驗證標記的壞檔；僅刪除符合 CAS 形狀但內容雜湊不符的壞檔；若根目錄存在非 CAS 檔則拒絕執行 exit 1，絕不刪除資料庫或非附件檔。**破壞性**，要求顯式確認（非 TTY 且無 `--yes` 則拒絕刪除 exit 1） | `--attachment-root <path>` / `--yes` |
 | `rebuild` | 災難復原**深層 fallback** 編排（DB 連同所有備份皆失時才用；首選仍是還原 DB 備份＝restore）。phase-based：preflight guard（擋 /mnt、驗 PST 存在、**每顆 PST 都掛在執行中的 Outlook**）→ coverage-report → import（PST，走 `import` 的 Outlook 抽取層）→ backfill（IMAP 最近窗口）→ verify-cas → validate。正典程序見 [rebuild-db-from-pst.md](rebuild-db-from-pst.md) | `--all`（不加 `--resume` 即新的一輪，重寫 checkpoint）/ `--resume`（先核對 checkpoint 與 stage DB / `--pst` 同輪，不符 exit 1 並印復原動作；一律重跑 preflight）/ `<phase>` / `--work-dir <path>` / `--pst <file>`（多值）|
+
+## 唯讀開關 `MAILATTIC_READONLY`（公開 `#260`）
+
+評測或試驗時要求 agent「只讀信庫」，就在它的環境設 `MAILATTIC_READONLY=1`：`bes` 只准下表的查詢指令，其餘一律拒絕。沒設這個變數時，行為不變。
+
+| 放行 | 拒絕 |
+|---|---|
+| `search`、`attachments`（含 `--copy-to`）、`show`、`thread`、`contact-history`、`show-draft`、`list-drafts`、`identity list` | 其餘全部，含 `--dry-run`、`export-original`（會連伺服器或 Outlook）與 `db` 底下的每個指令 |
+
+- 放行的條件：不改信庫、附件庫與草稿，也不連郵件伺服器或 Outlook。清單是 `cli.py` 的 `_READONLY_COMMANDS`；新指令沒列進去就會被拒絕。
+- 被拒時 exit 2，原因寫到 stderr，stdout 不輸出（帶 `--json` 也一樣）。拒絕發生在開檔、連線與寫入之前。
+- 值只認 `1`。其他值（含空字串、`0`）一律報錯 exit 2，查詢指令也不跑；要關掉就移除變數。
+- `attachments --copy-to` 的目的地若在附件庫或草稿資料夾（`outbound/drafts`、`outbound/mcp-drafts`）裡面，一樣拒絕，不建任何檔案或資料夾；`..`、捷徑連結（symlink、junction）會先解開再判斷。其他目的地照常匯出。
+- `--help` 與不帶子指令時印的說明不受影響。
+- **管不到的範圍**：Python API、MCP server、不經 `bes` 的 skill 腳本（例如 `find-cross-filter.py`）。執行者自己能取消變數，所以這是防誤用，不是防惡意的安全邊界。
 
 ## `sync-imap` 附件重試與三個計數（`#255`）
 
@@ -132,8 +147,8 @@ Windows-native IMAP sync 從這次指定的 `--env-file` 讀取 `IMAP_SECURITY`�
 
 - 用途：agent / ingestion pipeline 一次取回可直接處理的完整本文與 thread linkage；**不用**再對每個 hit 做 N+1 `bes show`
 - JSON-only：未搭配 `--json` 直接 exit 2，避免把全文灌到人類終端
-- 額外欄位：`rendered_body_text`、`message_id`、`dedup_key`、`in_reply_to`、`references`、`to`、`cc`、`bcc`
-- 預設 `bes search`（未帶 `--full-body`）維持 lightweight summary shape；下游要穩定引用 message，優先用 `message_id` 或 `dedup_key`，不是 `id`
+- 額外欄位：`rendered_body_text`、`dedup_key`、`in_reply_to`、`references`、`to`、`cc`、`bcc`
+- 預設 `bes search`（未帶 `--full-body`）維持 lightweight summary shape（含 `message_id`，沒有的信為 `null`）；下游要穩定引用 message，優先用 `message_id` 或 `dedup_key`，不是 `id`
 
 ## `attachments` contract
 

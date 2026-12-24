@@ -5,15 +5,16 @@ Issues and specs for this repo live as GitHub issues in `sean3808/mailattic`. Us
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
+- **Check before sending** (this repo is public): write every issue, comment, or PR body to a file, run `uv run python scripts/check_commit_blocklist.py --text-file <file>`, and send that file with `--body-file` only after it exits 0. A `--title` is sent too: put it in a file and pass it as a second `--text-file`.
+- **Create an issue**: `gh issue create --title "..." --body-file <file>`.
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
-- **Comment on an issue**: `gh issue comment <number> --body "..."`
+- **Comment on an issue**: `gh issue comment <number> --body-file <file>`
 - **Apply / remove labels**: `gh issue edit <number> --add-label "..."` / `--remove-label "..."`
 - **Make a sub-issue**: `gh issue create --parent <parent> ...` or `gh issue edit <parent> --add-sub-issue <child>` (gh 2.94+). On older versions, use `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` with the child's numeric database ID. If unavailable, put `Part of #<parent>` at the top of the child body.
 - **Blocking**: use native issue dependencies: `gh issue create --blocked-by <n>,<n> ...` or `gh issue edit <child> --add-blocked-by <blocker>` (gh 2.94+). On older versions, use `gh api --method POST repos/<owner>/<repo>/issues/<child>/dependencies/blocked_by -F issue_id=<blocker-db-id>`; get the numeric database ID with `gh api repos/<owner>/<repo>/issues/<n> --jq .id`, not the issue number or node ID. If unavailable, put `Blocked by: #<n>, #<n>` at the top of the child body. All blockers must be closed before starting.
 - **Count open blockers**: `gh api repos/<owner>/<repo>/issues/<n> --jq .issue_dependencies_summary.blocked_by` counts open blockers only. Alternatively, `gh issue view <n> --json blockedBy --jq '[.blockedBy.nodes[] | select(.state == "OPEN")] | length'` filters out closed blockers to give the same count.
-- **Close**: post the explanation with `gh issue comment <number> --body "..."`, including the role marker below, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` can drop the comment while exiting successfully.
+- **Close**: post the explanation with `gh issue comment <number> --body-file <file>`, including the role marker below, then `gh issue close <number>`. On an already-closed issue, `gh issue close --comment` can drop the comment while exiting successfully.
 
 Infer the repo from `git remote -v` — `gh` does this automatically when run inside a clone. Always create issues with `--repo sean3808/mailattic`; never file in the upstream skills repo.
 
@@ -48,7 +49,7 @@ Dependabot PRs are **not** exempted from `.github/workflows/pr-contract.yml` and
 Because `scripts/check_pr_contract.py` unconditionally requires both `## Squash message` and a `Closes #<n>` line, Dependabot's generated PR body starts red on `PR Contract`. Before asking Sean to authorize the merge:
 
 1. Open a tracking issue for the dependency update (`gh issue create ...`) or find an existing tracking issue for it.
-2. Edit the PR body (`gh pr edit <number> --body ...`) to append `## Squash message` with the update rationale and `Closes #<that issue>` (per `AGENTS.md > Pull request delivery contract`). Editing the PR body triggers the `edited` event and re-runs `PR Contract`.
+2. Edit the PR body (`gh pr edit <number> --body-file <file>`) to append `## Squash message` with the update rationale and `Closes #<that issue>` (per `AGENTS.md > Pull request delivery contract`). Editing the PR body triggers the `edited` event and re-runs `PR Contract`.
 3. Wait for `PR Contract` and `hosted-full` to turn green, then present the PR and squash message to Sean to authorize the merge.
 
 ## When a skill says "publish to the issue tracker"
@@ -68,7 +69,7 @@ Used by `/wayfinder`. The **map** is a single issue with **child** issues as tic
 - **Blocking**: use **Blocking** and **Count open blockers** above.
 - **Frontier query**: list the map's open children (`gh issue list --state open`, scoped to the map's sub-issues / task list), drop any with an open blocker (see **Count open blockers** above, or check for an open issue in the `Blocked by` line) or an assignee; first in map order wins.
 - **Claim**: `gh issue edit <n> --add-assignee @me` — the session's first write.
-- **Resolve**: `gh issue comment <n> --body "<answer>"`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
+- **Resolve**: `gh issue comment <n> --body-file <file>`, then `gh issue close <n>`, then append a context pointer (gist + link) to the map's Decisions-so-far.
 
 ## 留言的角色標記
 

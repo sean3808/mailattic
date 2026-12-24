@@ -59,6 +59,7 @@ def _run_guard(
     repo_root: Path,
     blocklist_path: Path | None = None,
     extra_env: dict[str, str] | None = None,
+    args: tuple[str, ...] = (),
 ) -> subprocess.CompletedProcess[str]:
     """Execute the blocklist guard script in a target repository."""
     env = os.environ.copy()
@@ -70,7 +71,7 @@ def _run_guard(
         env.update(extra_env)
 
     return subprocess.run(
-        [sys.executable, str(SCRIPT_PATH)],
+        [sys.executable, str(SCRIPT_PATH), *args],
         cwd=repo_root,
         env=env,
         capture_output=True,
@@ -351,3 +352,109 @@ def test_external_diff_driver_does_not_bypass_the_check(
 
     assert result.returncode != 0
     assert "notes.txt:1: matches blocklist line 1" in result.stderr
+
+
+def _plain_dir(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """A directory git cannot resolve a repository from, plus the env for that."""
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    # tmp_path sits inside this checkout, so stop git's upward search there.
+    return plain, {"GIT_CEILING_DIRECTORIES": str(tmp_path)}
+
+
+def test_text_file_hit_prints_location_and_never_the_literal(tmp_path: Path) -> None:
+    """--text-file reports file, line and blocklist line, without a git repo."""
+    blocklist = tmp_path / "blocklist.txt"
+    blocklist.write_text("# comment\nBlocked.Example\n", encoding="utf-8")
+    plain, env = _plain_dir(tmp_path)
+    (plain / "body.md").write_bytes(
+        b"\xef\xbb\xbftitle\r\nsee nobody@blocked.example\r\n"
+    )
+
+    result = _run_guard(plain, blocklist, env, args=("--text-file", "body.md"))
+
+    assert result.returncode == 1
+    assert "body.md:2: matches blocklist line 2" in result.stderr
+    assert "blocked.example" not in (result.stdout + result.stderr).lower()
+
+
+def test_text_file_check_ignores_staged_changes_and_file_names(
+    git_repo: Path, tmp_path: Path
+) -> None:
+    """Only the content of the named files is checked."""
+    blocklist = tmp_path / "blocklist.txt"
+    blocklist.write_text("blocked.example\n", encoding="utf-8")
+    _stage_file(git_repo, "staged.txt", "dirty blocked.example\n")
+    (git_repo / "blocked.example.md").write_text("clean\n", encoding="utf-8")
+
+    result = _run_guard(git_repo, blocklist, args=("--text-file", "blocked.example.md"))
+
+    assert result.returncode == 0
+    assert result.stderr == ""
+
+
+def test_text_file_repeated_checks_every_file(tmp_path: Path) -> None:
+    """A hit in a later --text-file is not lost behind a clean earlier one."""
+    blocklist = tmp_path / "blocklist.txt"
+    blocklist.write_text("blocked.example\n", encoding="utf-8")
+    plain, env = _plain_dir(tmp_path)
+    (plain / "title.txt").write_text("clean\n", encoding="utf-8")
+    (plain / "body.md").write_text("blocked.example\n", encoding="utf-8")
+
+    result = _run_guard(
+        plain,
+        blocklist,
+        env,
+        args=("--text-file", "title.txt", "--text-file", "body.md"),
+    )
+
+    assert result.returncode == 1
+    assert "body.md:1: matches blocklist line 1" in result.stderr
+
+
+@pytest.mark.parametrize("content", [None, b"\xff\xfe\x80"], ids=["missing", "binary"])
+def test_text_file_that_cannot_be_read_fails(
+    tmp_path: Path, content: bytes | None
+) -> None:
+    """An unchecked file must never count as a clean one."""
+    blocklist = tmp_path / "blocklist.txt"
+    blocklist.write_text("blocked.example\n", encoding="utf-8")
+    plain, env = _plain_dir(tmp_path)
+    if content is not None:
+        (plain / "body.md").write_bytes(content)
+
+    result = _run_guard(plain, blocklist, env, args=("--text-file", "body.md"))
+
+    assert result.returncode == 1
+    assert "Text file cannot be read: 'body.md'" in result.stderr
+
+
+def test_text_file_without_blocklist_fails(tmp_path: Path) -> None:
+    """No blocklist configured means nothing was checked."""
+    plain, env = _plain_dir(tmp_path)
+    (plain / "body.md").write_text("clean\n", encoding="utf-8")
+
+    result = _run_guard(plain, None, env, args=("--text-file", "body.md"))
+
+    assert result.returncode == 1
+    assert "MAILATTIC_COMMIT_BLOCKLIST environment variable is not set" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "args",
+    [("--body-file", "body.md"), ("--text", "body.md"), ("body.md",)],
+    ids=["unknown-option", "abbreviation", "bare-path"],
+)
+def test_unrecognised_argument_fails(
+    git_repo: Path, tmp_path: Path, args: tuple[str, ...]
+) -> None:
+    """An ignored argument would read as a passed check."""
+    blocklist = tmp_path / "blocklist.txt"
+    blocklist.write_text("blocked.example\n", encoding="utf-8")
+    (git_repo / "body.md").write_text("blocked.example\n", encoding="utf-8")
+
+    result = _run_guard(git_repo, blocklist, args=args)
+
+    # The files hold a hit, so exit 1 would only show that the check ran.
+    assert result.returncode == 2
+    assert f"unrecognized arguments: {' '.join(args)}" in result.stderr

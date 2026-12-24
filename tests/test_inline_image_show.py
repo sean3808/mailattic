@@ -418,7 +418,7 @@ def _recorded_none(tmp_path: Path) -> Path:
 
 
 def test_recorded_none_output_is_unchanged(tmp_path, capsys) -> None:
-    """The literals are what base 2c719f1 prints for this mail."""
+    """Literals as base 2c719f1 prints them, plus the Message-ID in ``text`` (#262)."""
     database = _recorded_none(tmp_path)
     source = tmp_path / "account"
 
@@ -439,6 +439,7 @@ def test_recorded_none_output_is_unchanged(tmp_path, capsys) -> None:
         "純文字\n"
     )
     text = (
+        "Message-ID: <inline-1@example.com>\n"
         "From: None <sender@example.com>\n"
         "Sent: 2025-03-03T09:15:00+08:00\n"
         "PST: imap:operator@example.com:INBOX\n"
