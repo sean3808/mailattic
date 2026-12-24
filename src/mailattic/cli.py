@@ -5,6 +5,7 @@ import contextlib
 import imaplib
 import io
 import json
+import os
 import sqlite3
 import sys
 from collections.abc import Mapping, Sequence
@@ -16,6 +17,7 @@ from .attachment_store import (
     CasVerifyResult,
     prune_cas,
     resolve_store_root,
+    store_root_beside,
     verify_cas,
     verify_cas_references,
 )
@@ -42,7 +44,9 @@ from .ingest import (
     resolve_ingestion_sources,
     resolve_maildir_sources,
 )
+from .mcp_writer import _lands_in
 from .models import MaildirSource
+from .outbound import _draft_dir, _mcp_draft_dir
 from .outbound_commands import register_outbound_commands
 from .parser import MAILDIR_BUCKETS, iter_maildir_message_paths
 from .quarantine import (
@@ -68,6 +72,24 @@ from .storage import (
 )
 from .storage import (
     resolve_database_default as _resolve_database_default,
+)
+
+ENV_VAR_READONLY = "MAILATTIC_READONLY"
+
+# The commands MAILATTIC_READONLY=1 lets run: they leave the database, the
+# attachment store and the drafts alone, and contact neither the mail server nor
+# Outlook. A command missing here is refused, so a new one starts out refused.
+_READONLY_COMMANDS = frozenset(
+    {
+        "search",
+        "attachments",
+        "show",
+        "thread",
+        "contact-history",
+        "show-draft",
+        "list-drafts",
+        "identity list",
+    }
 )
 
 
@@ -1370,6 +1392,59 @@ def _parse_optional_date(value: str | None) -> date | None:
     return datetime.strptime(value, "%Y-%m-%d").date()
 
 
+def _readonly_refusal(args: argparse.Namespace) -> str | None:
+    """Return why MAILATTIC_READONLY stops this command, or None to let it run.
+
+    Only an absent variable counts as unset: a blank or unknown value may be a
+    mistyped attempt to turn the switch on.
+    """
+    value = os.environ.get(ENV_VAR_READONLY)
+    if value is None:
+        return None
+    if value != "1":
+        return (
+            f"error: {ENV_VAR_READONLY} is set to {value!r}, which is not "
+            "understood; nothing was run. Set it to 1 for query commands only, "
+            "or remove the variable."
+        )
+    subcommand = getattr(args, f"{args.command}_command", None)
+    command = f"{args.command} {subcommand}" if subcommand else args.command
+    if command in _READONLY_COMMANDS:
+        return None
+    return (
+        f"error: `bes {command}` was refused because {ENV_VAR_READONLY}=1 allows "
+        "query commands only; nothing was run. Whoever set the variable decides "
+        "when to remove it."
+    )
+
+
+def _readonly_copy_refusal(args: argparse.Namespace) -> str | None:
+    """Return why MAILATTIC_READONLY stops this `--copy-to`, or None.
+
+    Runs once the database path is known, on a command the switch lets through.
+    """
+    copy_to = getattr(args, "copy_to", None)
+    if ENV_VAR_READONLY not in os.environ or copy_to is None:
+        return None
+    destination = copy_to.expanduser().resolve()
+    # `--attachment-root` says where to read from; the store the environment
+    # names and the one beside the database stay protected whatever it says.
+    protected = (
+        resolve_store_root(args.database, cli_override=args.attachment_root),
+        resolve_store_root(args.database),
+        store_root_beside(args.database),
+        _draft_dir(args.database),
+        _mcp_draft_dir(args.database),
+    )
+    if not any(_lands_in(destination, folder) for folder in protected):
+        return None
+    return (
+        f"error: --copy-to {copy_to} was refused because {ENV_VAR_READONLY}=1 "
+        "keeps the attachment store and the drafts unchanged; nothing was "
+        "copied. Choose a folder outside them."
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, io.UnsupportedOperation):
@@ -1380,12 +1455,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     if handler is None:
         parser.print_help()
         return 2
+    if handler not in (_handle_db_no_subcommand, _handle_identity_no_subcommand):
+        refusal = _readonly_refusal(args)
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return 2
     # Apply three-layer database fallback only when the subcommand declared
     # `--database` and the user didn't pass it; subcommands without `--database`
     # are left untouched (no silent attribute injection).
     try:
         if hasattr(args, "database") and args.database is None:
             args.database = _resolve_database_default()
+        refusal = _readonly_copy_refusal(args)
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return 2
         return int(handler(args))
     except ConfigError as exc:
         if getattr(args, "json", False) and getattr(args, "pre_task", False):

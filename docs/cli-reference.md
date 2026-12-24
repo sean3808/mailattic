@@ -33,6 +33,21 @@
 | `db prune-cas` | 刪除 CAS 驗證標記的壞檔；僅刪除符合 CAS 形狀但內容雜湊不符的壞檔；若根目錄存在非 CAS 檔則拒絕執行 exit 1，絕不刪除資料庫或非附件檔。**破壞性**，要求顯式確認（非 TTY 且無 `--yes` 則拒絕刪除 exit 1） | `--attachment-root <path>` / `--yes` |
 | `rebuild` | 災難復原**深層 fallback** 編排（DB 連同所有備份皆失時才用；首選仍是還原 DB 備份＝restore）。phase-based：preflight guard（擋 /mnt、驗 PST 存在、**每顆 PST 都掛在執行中的 Outlook**）→ coverage-report → import（PST，走 `import` 的 Outlook 抽取層）→ backfill（IMAP 最近窗口）→ verify-cas → validate。正典程序見 [rebuild-db-from-pst.md](rebuild-db-from-pst.md) | `--all`（不加 `--resume` 即新的一輪，重寫 checkpoint）/ `--resume`（先核對 checkpoint 與 stage DB / `--pst` 同輪，不符 exit 1 並印復原動作；一律重跑 preflight）/ `<phase>` / `--work-dir <path>` / `--pst <file>`（多值）|
 
+## 唯讀開關 `MAILATTIC_READONLY`（公開 `#260`）
+
+評測或試驗時要求 agent「只讀信庫」，就在它的環境設 `MAILATTIC_READONLY=1`：`bes` 只准下表的查詢指令，其餘一律拒絕。沒設這個變數時，行為不變。
+
+| 放行 | 拒絕 |
+|---|---|
+| `search`、`attachments`（含 `--copy-to`）、`show`、`thread`、`contact-history`、`show-draft`、`list-drafts`、`identity list` | 其餘全部，含 `--dry-run`、`export-original`（會連伺服器或 Outlook）與 `db` 底下的每個指令 |
+
+- 放行的條件：不改信庫、附件庫與草稿，也不連郵件伺服器或 Outlook。清單是 `cli.py` 的 `_READONLY_COMMANDS`；新指令沒列進去就會被拒絕。
+- 被拒時 exit 2，原因寫到 stderr，stdout 不輸出（帶 `--json` 也一樣）。拒絕發生在開檔、連線與寫入之前。
+- 值只認 `1`。其他值（含空字串、`0`）一律報錯 exit 2，查詢指令也不跑；要關掉就移除變數。
+- `attachments --copy-to` 的目的地若在附件庫或草稿資料夾（`outbound/drafts`、`outbound/mcp-drafts`）裡面，一樣拒絕，不建任何檔案或資料夾；`..`、捷徑連結（symlink、junction）會先解開再判斷。其他目的地照常匯出。
+- `--help` 與不帶子指令時印的說明不受影響。
+- **管不到的範圍**：Python API、MCP server、不經 `bes` 的 skill 腳本（例如 `find-cross-filter.py`）。執行者自己能取消變數，所以這是防誤用，不是防惡意的安全邊界。
+
 ## `sync-imap` 附件重試與三個計數（`#255`）
 
 每次同步**開頭**（連線之前），對 `ingest_failures` 裡仍開著的附件失敗（`resolved_at IS NULL`）、且原始信還在本機 maildir 暫存區的信重試一次；只讀本機檔案、不連線。補回規則：只補目前是空的附件列，且檔名與位元組數都要對上帳上記的那筆；已完整的列與歷史上沒有失敗紀錄的空 placeholder 不動。重試失敗不停同步、不影響 watermark 與 exit code（契約 #5）。輸出多一行，三個計數各自獨立：
