@@ -54,5 +54,5 @@
 | [D-20261118-1](decisions/D-20261118-1-release-accepts-head-hosted-full.md) | 2026-11-18 | 發行改認 HEAD 的 hosted-full，不再重跑本機 Full *(partially superseded by `D-20261223-1`: Q1 的「查不到才退回跑本機 Full」與 Q3 前半的「沒跑完就退回本機 Full、不等」已取代)* | accepted |
 | [D-20261118-2](decisions/D-20261118-2-reply-quotes-fetched-original-html.md) | 2026-11-18 | 回信引用改用即時取回的原信 HTML（允許清單清洗），信庫仍不存 HTML | accepted |
 | [D-20261223-1](decisions/D-20261223-1-release-stops-without-green-hosted-full.md) | 2026-12-23 | 沒有綠的 hosted-full 就停止發行，全套測試不在本機跑 | accepted |
-| [D-20261224-1](decisions/D-20261224-1-retire-docker-mbsync-sync-path.md) | 2026-12-24 | Docker / mbsync 同步路徑退役，IMAP 同步只剩 bes sync-imap（暫定，待 Sean 確認） | accepted |
+| [D-20261224-1](decisions/D-20261224-1-retire-docker-mbsync-sync-path.md) | 2026-12-24 | Docker / mbsync 同步路徑退役，IMAP 同步只剩 bes sync-imap | accepted |
 <!-- END GENERATED ADR-INDEX -->

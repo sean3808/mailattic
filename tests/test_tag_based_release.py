@@ -565,6 +565,84 @@ def test_release_syncs_tracked_skill_only(tmp_path: Path, existing: str):
     assert not (ssot / "ignored.txt").exists()
 
 
+REMINDER = "Downstream skill copy has uncommitted files"
+
+
+def _make_downstream_repo(tmp_path: Path, content: str) -> Path:
+    """Make the deploy target its own git repo with one committed SKILL.md."""
+    ssot = tmp_path / "ssot"
+    ssot.mkdir()
+    _git(ssot, "init", "-b", "main")
+    _git(ssot, "config", "user.name", "Test")
+    _git(ssot, "config", "user.email", "test@example.com")
+    _git(ssot, "config", "core.autocrlf", "false")
+    (ssot / "SKILL.md").write_bytes(content.encode("utf-8"))
+    _git(ssot, "add", "SKILL.md")
+    _git(ssot, "commit", "-m", "previous release")
+    return ssot
+
+
+def test_release_lists_uncommitted_downstream_skill_files(tmp_path: Path):
+    repo, _ = _make_release_repo(tmp_path)
+    ssot = _make_downstream_repo(tmp_path, "old\n")
+    (ssot / "someone-elses.txt").write_text("not deployed", encoding="utf-8")
+
+    result = _run_release_driver(tmp_path, repo)
+
+    assert result.returncode == 0, result.stderr
+    reminder = result.stdout.partition(REMINDER)[2]
+    assert "SKILL.md" in reminder
+    assert "someone-elses.txt" not in result.stdout
+
+
+def test_release_is_silent_when_downstream_skill_is_committed(tmp_path: Path):
+    repo, _ = _make_release_repo(tmp_path)
+    released = (repo / "skills/mailattic/SKILL.md").read_bytes().decode("utf-8")
+    _make_downstream_repo(tmp_path, released)
+
+    result = _run_release_driver(tmp_path, repo)
+
+    assert result.returncode == 0, result.stderr
+    assert REMINDER not in result.stdout
+    assert "Could not check" not in result.stdout
+
+
+def test_release_completes_when_downstream_is_not_a_git_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    # tmp_path sits inside this repo, so stop git from finding it above the target.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", tmp_path.as_posix())
+    repo, _ = _make_release_repo(tmp_path)
+
+    result = _run_release_driver(tmp_path, repo)
+
+    assert result.returncode == 0, result.stderr
+    assert REMINDER not in result.stdout
+    assert "Could not check" not in result.stdout
+    assert "[release] Complete:" in result.stdout
+
+
+def test_release_completes_when_the_reminder_itself_fails(tmp_path: Path):
+    repo, _ = _make_release_repo(tmp_path)
+    deploy = repo / "scripts/deploy-skill-to-ssot.py"
+    deploy.write_text(
+        deploy.read_text(encoding="utf-8").replace(
+            'if __name__ == "__main__":',
+            "def report_uncommitted(): raise OSError('probe broke')\n\n"
+            'if __name__ == "__main__":',
+        ),
+        encoding="utf-8",
+    )
+    _git(repo, "add", "scripts/deploy-skill-to-ssot.py")
+    _git(repo, "commit", "-m", "inject reminder failure")
+
+    result = _run_release_driver(tmp_path, repo)
+
+    assert result.returncode == 0, result.stderr
+    assert "Could not check the downstream skill copy" in result.stdout
+    assert "[release] Complete:" in result.stdout
+
+
 @pytest.mark.parametrize(
     ("fault", "detail"),
     [

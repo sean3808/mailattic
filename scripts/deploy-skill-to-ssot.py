@@ -3,7 +3,8 @@ deploy-skill-to-ssot.py
 ========================
 由 `scripts/release.ps1` 在發行時呼叫（D-20261106-2；不再掛 git
 post-commit / post-merge hook）：把 repo dev-canonical skill 部署到 SSOT
-working tree（只 cp，不在 SSOT 跑任何 git 指令）。
+working tree（部署只 cp；SSOT 的 git 只由 --report-uncommitted 唯讀查詢，
+不 commit、不 push）。
 
 三道閘：
   1. main gate：當前分支是否為 main？（新流程語意：main = 已完成；
@@ -24,6 +25,7 @@ porcelain 看不見 ignored 檔，但整目錄複製會把 __pycache__ / .env �
 
 SSOT 路徑由環境變數 MAILATTIC_SKILL_SSOT 取；未設時 fallback 絕對預設路徑。
 正式 release 加 --verify-required：來源 gate 跳過即失敗，部署後再逐檔比對。
+推送後再以 --report-uncommitted 呼叫一次：部署過去的檔案還沒 commit 就列出來（#256）。
 """
 
 from __future__ import annotations
@@ -173,6 +175,38 @@ def deploy(src: Path, dst: Path, rel_files: list[str]) -> None:
         raise
 
 
+def uncommitted_files(dst: Path, rel_files: list[str]) -> list[str]:
+    """
+    唯讀查詢 dst 所在 repo，回傳清單內還沒 commit 的檔案（相對於該 repo root）。
+    只看部署清單：同目錄別人的改動不該被提醒去 commit。
+    dst 不在 git repo 裡 → 空清單；git 因其他原因失敗 → raise，不當成「沒有要提交的」。
+    """
+    result = subprocess.run(
+        [
+            "git",
+            "--no-optional-locks",
+            "-C",
+            str(dst),
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--",
+            *rel_files,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        env={**os.environ, "LC_ALL": "C"},
+    )
+    if result.returncode != 0:
+        if "not a git repository" in result.stderr:
+            return []
+        raise RuntimeError(f"git status failed: {result.stderr.strip()}")
+    return [entry[3:] for entry in result.stdout.split("\0") if entry]
+
+
 # ── 主流程 ───────────────────────────────────────────────────────────────────
 
 
@@ -227,7 +261,28 @@ def main(*, verify_required: bool = False) -> None:
     print("[deploy-skill-to-ssot] 部署完成。")
 
 
+def report_uncommitted() -> None:
+    tracked = tracked_skill_files(get_repo_root())
+    if not tracked:
+        raise RuntimeError("tracked skill file list unavailable")
+    rel_files = [f.removeprefix("skills/mailattic/") for f in tracked]
+    pending = uncommitted_files(get_ssot_path(), rel_files)
+    if pending:
+        print(
+            "[release] Downstream skill copy has uncommitted files; "
+            "commit exactly these in the downstream repo:"
+        )
+        for path in pending:
+            print(f"  {path}")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--verify-required", action="store_true")
-    main(verify_required=parser.parse_args().verify_required)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--verify-required", action="store_true")
+    mode.add_argument("--report-uncommitted", action="store_true")
+    args = parser.parse_args()
+    if args.report_uncommitted:
+        report_uncommitted()
+    else:
+        main(verify_required=args.verify_required)
