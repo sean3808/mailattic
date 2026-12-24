@@ -2,10 +2,8 @@
 id: D-20261224-1
 date: 2026-12-24
 status: accepted
-title: Docker / mbsync 同步路徑退役，IMAP 同步只剩 bes sync-imap（暫定，待 Sean 確認）
+title: Docker / mbsync 同步路徑退役，IMAP 同步只剩 bes sync-imap
 ---
-
-> **暫定**：這是 PM 判定（issue #237，選項 A），Sean 還沒確認。Sean 確認後刪掉這段與標題的「（暫定，待 Sean 確認）」；要保留這條路徑，就還原帶進本決定的那一個 PR，再補上 Context 列的三個缺口。
 
 ## Context
 

@@ -7,7 +7,7 @@ superseded_by: D-20261224-1
 supersede_note: 「Docker / mbsync 路徑保留，但只供 PST backfill / 歷史匯入」一句已取代
 ---
 
-> **2026-12-24 更新**：Decision 最後一句「Docker / mbsync 路徑保留，但只供 PST backfill / 歷史匯入這類手動、重型、一次性的作業」已由 [D-20261224-1](D-20261224-1-retire-docker-mbsync-sync-path.md) 取代（暫定，待 Sean 確認）：該路徑已刪除。其餘決定仍有效。
+> **2026-12-24 更新**：Decision 最後一句「Docker / mbsync 路徑保留，但只供 PST backfill / 歷史匯入這類手動、重型、一次性的作業」已由 [D-20261224-1](D-20261224-1-retire-docker-mbsync-sync-path.md) 取代：該路徑已刪除。其餘決定仍有效。
 
 ## Context
 

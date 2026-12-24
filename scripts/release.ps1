@@ -576,6 +576,27 @@ function Sync-ReleaseSkill {
     }
 }
 
+function Show-UncommittedSkillCopy {
+    # Reminder only (#256): the release is already pushed, so nothing here may fail it.
+    param([Parameter(Mandatory)][string]$RepoRoot)
+
+    Push-Location -LiteralPath $RepoRoot
+    $previousEncoding = $env:PYTHONIOENCODING
+    try {
+        $env:PYTHONIOENCODING = 'utf-8'
+        & uv run --locked --exact python scripts/deploy-skill-to-ssot.py --report-uncommitted
+        if ($LASTEXITCODE -ne 0) {
+            throw "exit code $LASTEXITCODE"
+        }
+    } catch {
+        Write-Host "[release] Could not check the downstream skill copy for uncommitted files: $($_.Exception.Message)"
+    } finally {
+        $global:LASTEXITCODE = 0
+        $env:PYTHONIOENCODING = $previousEncoding
+        Pop-Location
+    }
+}
+
 function New-ReleaseTag {
     param(
         [Parameter(Mandatory)]
@@ -723,6 +744,9 @@ function Invoke-BesRelease {
             "Retry with: $retry. Cause: $($_.Exception.Message)"
         )
     }
+
+    # Before stage 9: a failed GitHub Release is retried by hand, not by this script.
+    Show-UncommittedSkillCopy -RepoRoot $resolvedRoot
 
     Write-ReleaseStage -Number 9 -Message 'Create GitHub Release'
     try {
