@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import socket
+import subprocess
 from pathlib import Path
 from typing import NoReturn
 
@@ -217,6 +218,62 @@ def test_attachment_copy_only_adds_the_requested_files(
     (copied,) = (tmp_path / "out").iterdir()
     assert copied.read_bytes() == b"payload"
     assert _tree(archive) == before
+
+
+def _copy_argv(destination: str, *extra: str) -> list[str]:
+    return [
+        *["attachments", "--copy-to", destination, "--json"],
+        *["--database", "evidence.db", *extra],
+    ]
+
+
+@pytest.mark.parametrize(
+    ("destination", "extra"),
+    [
+        ("../archive/attachments/new", []),
+        ("attachments", ["--attachment-root", "../elsewhere"]),
+        ("linked-store/new", []),
+        ("outbound/../outbound/drafts", []),
+        ("outbound/mcp-drafts", []),
+        ("linked-drafts", []),
+    ],
+)
+def test_attachment_copy_into_the_archive_is_refused(
+    destination: str,
+    extra: list[str],
+    archive: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    for link, target in (
+        ("linked-store", "attachments"),
+        ("linked-drafts", "outbound\\drafts"),
+    ):
+        subprocess.run(
+            ["cmd", "/c", "mklink", "/J", link, target], check=True, capture_output=True
+        )
+    before = _tree(archive)
+    monkeypatch.setenv(SWITCH, "1")
+
+    assert main(_copy_argv(destination, *extra)) == 2
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f"{SWITCH}=1" in captured.err
+    assert "--copy-to" in captured.err
+    assert _tree(archive) == before
+
+
+@pytest.mark.parametrize("destination", ["attachments/new", "outbound/drafts"])
+def test_attachment_copy_into_the_archive_still_works_when_unset(
+    destination: str, archive: Path
+) -> None:
+    before = _tree(archive)
+
+    assert main(_copy_argv(destination)) == 0
+
+    added = _tree(archive).keys() - before.keys()
+    assert any((archive / name).is_file() for name in added)
 
 
 @pytest.mark.parametrize("command", REFUSED)

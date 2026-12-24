@@ -17,6 +17,7 @@ from .attachment_store import (
     CasVerifyResult,
     prune_cas,
     resolve_store_root,
+    store_root_beside,
     verify_cas,
     verify_cas_references,
 )
@@ -43,7 +44,9 @@ from .ingest import (
     resolve_ingestion_sources,
     resolve_maildir_sources,
 )
+from .mcp_writer import _lands_in
 from .models import MaildirSource
+from .outbound import _draft_dir, _mcp_draft_dir
 from .outbound_commands import register_outbound_commands
 from .parser import MAILDIR_BUCKETS, iter_maildir_message_paths
 from .quarantine import (
@@ -1415,6 +1418,33 @@ def _readonly_refusal(args: argparse.Namespace) -> str | None:
     )
 
 
+def _readonly_copy_refusal(args: argparse.Namespace) -> str | None:
+    """Return why MAILATTIC_READONLY stops this `--copy-to`, or None.
+
+    Runs once the database path is known, on a command the switch lets through.
+    """
+    copy_to = getattr(args, "copy_to", None)
+    if ENV_VAR_READONLY not in os.environ or copy_to is None:
+        return None
+    destination = copy_to.expanduser().resolve()
+    # `--attachment-root` says where to read from; the store the environment
+    # names and the one beside the database stay protected whatever it says.
+    protected = (
+        resolve_store_root(args.database, cli_override=args.attachment_root),
+        resolve_store_root(args.database),
+        store_root_beside(args.database),
+        _draft_dir(args.database),
+        _mcp_draft_dir(args.database),
+    )
+    if not any(_lands_in(destination, folder) for folder in protected):
+        return None
+    return (
+        f"error: --copy-to {copy_to} was refused because {ENV_VAR_READONLY}=1 "
+        "keeps the attachment store and the drafts unchanged; nothing was "
+        "copied. Choose a folder outside them."
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         with contextlib.suppress(AttributeError, io.UnsupportedOperation):
@@ -1436,6 +1466,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if hasattr(args, "database") and args.database is None:
             args.database = _resolve_database_default()
+        refusal = _readonly_copy_refusal(args)
+        if refusal is not None:
+            print(refusal, file=sys.stderr)
+            return 2
         return int(handler(args))
     except ConfigError as exc:
         if getattr(args, "json", False) and getattr(args, "pre_task", False):

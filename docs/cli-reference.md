@@ -44,8 +44,9 @@
 - 放行的條件：不改信庫、附件庫與草稿，也不連郵件伺服器或 Outlook。清單是 `cli.py` 的 `_READONLY_COMMANDS`；新指令沒列進去就會被拒絕。
 - 被拒時 exit 2，原因寫到 stderr，stdout 不輸出（帶 `--json` 也一樣）。拒絕發生在開檔、連線與寫入之前。
 - 值只認 `1`。其他值（含空字串、`0`）一律報錯 exit 2，查詢指令也不跑；要關掉就移除變數。
+- `attachments --copy-to` 的目的地若在附件庫或草稿資料夾（`outbound/drafts`、`outbound/mcp-drafts`）裡面，一樣拒絕，不建任何檔案或資料夾；`..`、捷徑連結（symlink、junction）會先解開再判斷。其他目的地照常匯出。
 - `--help` 與不帶子指令時印的說明不受影響。
-- **管不到的範圍**：Python API、MCP server、不經 `bes` 的 skill 腳本（例如 `find-cross-filter.py`）。`attachments --copy-to` 會照寫使用者指定的資料夾，不檢查它是不是附件庫或草稿資料夾。執行者自己能取消變數，所以這是防誤用，不是防惡意的安全邊界。
+- **管不到的範圍**：Python API、MCP server、不經 `bes` 的 skill 腳本（例如 `find-cross-filter.py`）。執行者自己能取消變數，所以這是防誤用，不是防惡意的安全邊界。
 
 ## `sync-imap` 附件重試與三個計數（`#255`）
 

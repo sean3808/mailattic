@@ -17,7 +17,7 @@ Run the released global `bes` from the current project; the database resolves fr
 - Call `bes` directly, with the current project as the working directory, never with `uv run bes` or from inside the mailattic repo: both bind the call to the mailattic development environment, which breaks independently of the released tool.
 - Drop an inherited `VIRTUAL_ENV` before the call.
 
-When Sean wants an evaluation or trial run that only reads the archive, set `MAILATTIC_READONLY=1` in that run's environment: `bes` then runs query commands and refuses everything else (sync, drafts, sends, `export-original`, all of `bes db`) with exit 2. If a call of yours is refused because of this variable, leave the variable set, skip that step and report it. It covers only `bes`, not the Python API, the MCP server or scripts that open the database themselves.
+When Sean wants an evaluation or trial run that only reads the archive, set `MAILATTIC_READONLY=1` in that run's environment: `bes` then runs query commands and refuses everything else (sync, drafts, sends, `export-original`, all of `bes db`, and `bes attachments --copy-to` into the attachment store or a drafts folder) with exit 2. If a call of yours is refused because of this variable, leave the variable set, skip that step and report it. It covers only `bes`, not the Python API, the MCP server or scripts that open the database themselves.
 
 Writing a program that calls `bes` → read `references/calling-from-code.md`.
 
