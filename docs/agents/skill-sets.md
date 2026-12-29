@@ -12,7 +12,7 @@
 改了行為的分支都要過，結果寫在票上。純文件、錯字、已知的一行修正只需要「全套」。
 
 1. **全套**：分支已併入最新的 `main`，PR 上的 `hosted-full` 與 `PR Contract` 都綠。全套只送遠端，子代理也一樣；這台電腦只跑點名的少數測試檔（[quality-gates.md](quality-gates.md#where-the-full-suite-runs)）。
-2. **實際操作**：用真資料跑真程式，走一遍使用者的路徑。真實信件與跑出來的證據只留本機，票上只寫檢查名稱與結果。
+2. **實際操作**：改了 `src/` 就跑 `uv run python -X utf8 scripts/verify_real_mail.py`，結束碼要是 0；它沒涵蓋的部分照 [`verify-mailattic`](../../.claude/skills/verify-mailattic/SKILL.md) 另外走一遍。改別的程式就實際執行那支程式。真實信件與跑出來的證據只留本機，票上只寫檢查名稱與結果。
 3. **審查**：改動會覆寫或刪除檔案與資料（同步、匯入、重建、遷移、回補、匯出），或會對外寄送時，由沒寫這段程式的 agent 審（`interrogate`）。別家模型審比較好；沒有就派新的 agent，票上寫明是同一家，不擋合併。修了嚴重問題才複審。
 4. **行為契約**：動到契約條目或它的錨點測試，照 [`AGENTS.md` 的行為契約段](../../AGENTS.md#behaviour-contracts-行為契約)。
 

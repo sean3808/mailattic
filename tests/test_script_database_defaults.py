@@ -28,6 +28,9 @@ NOT_A_MAIL_DATABASE_DEFAULT = {
     ("scripts/build_probe_fixture_db.py", "probe-fixture.db"): (
         "synthetic fixture that this script generates"
     ),
+    ("scripts/verify_real_mail.py", "scratch.db"): (
+        "scratch store in the run's own folder, deleted when the run ends"
+    ),
 }
 
 

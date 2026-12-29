@@ -570,7 +570,7 @@ When a production artefact's contract requires a location outside the working tr
 
 ## Testing with real mail
 
-For a check that synthetic fixtures cannot answer. Every value here is a placeholder: the repo is public, so write no local path, mailbox folder name or PST file name into it.
+For a check that synthetic fixtures cannot answer. The routine check before a merge is `scripts/verify_real_mail.py` (skill `verify-mailattic`), which copies a sample and deletes it by itself; the steps below are for a question that script does not answer. Every value here is a placeholder: the repo is public, so write no local path, mailbox folder name or PST file name into it.
 
 **Source**: the `maildir_root` key of the config file (`MAILATTIC_CONFIG`, else `%APPDATA%\mailattic\config.toml`). `bes import` does not read this key, so pass the account directory under it to `--maildir` explicitly. Read it in place, without copying: `bes import --maildir` leaves the source unchanged (verified on #264 by comparing every file's hash and modification time). It is a staging area that holds only recent mail, and sync adds and removes files while you work.
 
