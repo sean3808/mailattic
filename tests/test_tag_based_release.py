@@ -1409,7 +1409,7 @@ def _write_status_script_stub(
             "run_attempt": 1 if url else None,
         }
     )
-    (scripts_dir / "record_ci_green_tree.py").write_text(
+    (scripts_dir / "hosted_full_status.py").write_text(
         "import sys\n"
         f"if {exit_code} != 0:\n"
         f"    print({stderr_message!r}, file=sys.stderr)\n"

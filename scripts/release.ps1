@@ -412,7 +412,7 @@ function Get-HostedFullStatus {
         [string]$Commit
     )
 
-    $statusScript = Join-Path $RepoRoot 'scripts\record_ci_green_tree.py'
+    $statusScript = Join-Path $RepoRoot 'scripts\hosted_full_status.py'
     if (-not (Test-Path -LiteralPath $statusScript -PathType Leaf)) {
         return [pscustomobject]@{
             Ok = $false
@@ -421,7 +421,7 @@ function Get-HostedFullStatus {
         }
     }
 
-    $args = @('--locked', '--exact', 'python', $statusScript, '--status-json')
+    $args = @('--locked', '--exact', 'python', $statusScript)
     if ($Commit) {
         $args += @('--commit', $Commit)
     }
@@ -453,7 +453,7 @@ function Get-HostedFullStatus {
         }
         return [pscustomobject]@{
             Ok = $false
-            Error = "record_ci_green_tree.py --status-json failed (exit $exitCode): $detail"
+            Error = "hosted_full_status.py failed (exit $exitCode): $detail"
             Payload = $null
         }
     }
@@ -464,7 +464,7 @@ function Get-HostedFullStatus {
     } catch {
         return [pscustomobject]@{
             Ok = $false
-            Error = "record_ci_green_tree.py --status-json returned invalid JSON: $jsonText"
+            Error = "hosted_full_status.py returned invalid JSON: $jsonText"
             Payload = $null
         }
     }
@@ -483,7 +483,7 @@ function Invoke-ReleaseTests {
       always run the local-only recipient rebuild tests via -Route Targeted.
 
     .DESCRIPTION
-      Release queries `scripts/record_ci_green_tree.py --status-json` for HEAD.
+      Release queries `scripts/hosted_full_status.py` for HEAD.
       Only a successful `hosted-full` lets the release continue. When it is
       queued, in progress, not found, or failed, or when the lookup itself
       fails, the release stops; this computer never runs the full suite instead.
