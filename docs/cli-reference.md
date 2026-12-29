@@ -134,6 +134,7 @@ Windows-native IMAP sync 從這次指定的 `--env-file` 讀取 `IMAP_SECURITY`�
 
 ## `--keyword` boolean syntax
 
+- `bes search "X"` 等同 `bes search --keyword "X"`，兩個都給會 exit 2；有空白時要加引號
 - 支援大寫 `AND` / `OR` / `NOT`、括號分組、雙引號 phrase；例如 `A AND (B OR C OR D)`
 - Operator 大小寫敏感：小寫 `and` / `or` / `not` 是 literal term，不是 operator
 - CJK 查詢仍會逐字 segment；含 hyphen 的料號請用 phrase quote（例：`'"PEN-100"'`）

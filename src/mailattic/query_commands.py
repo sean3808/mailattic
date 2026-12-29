@@ -131,7 +131,15 @@ def register_message_commands(subparsers: argparse._SubParsersAction) -> None:  
         ),
     )
     add_database_argument(search_parser)
-    search_parser.add_argument(
+    keyword = search_parser.add_mutually_exclusive_group()
+    keyword.add_argument(
+        "bare_keyword",
+        nargs="?",
+        default=None,
+        metavar="KEYWORD",
+        help="Same as --keyword KEYWORD. Quote it when it holds spaces.",
+    )
+    keyword.add_argument(
         "--keyword",
         default=None,
         help=(
@@ -485,7 +493,7 @@ def _handle_search(args: argparse.Namespace) -> int:
         return 2
     try:
         filters = SearchFilters(
-            keyword=args.keyword,
+            keyword=args.keyword if args.bare_keyword is None else args.bare_keyword,
             sender=args.sender,
             recipient=args.recipient,
             sender_domain=args.sender_domain,
