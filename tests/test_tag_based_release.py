@@ -1361,7 +1361,7 @@ def test_release_stops_before_reinstall_on_any_nonzero_launcher_exit(
 def test_disposable_repos_disable_git_auto_maintenance_for_direct_and_nested_git(
     tmp_path: Path,
 ):
-    """See the companion check in tests/test_report_diff_coverage.py.
+    """The disposable repositories must not start a background git process.
 
     The nested hop goes through this module's real PowerShell entry point
     rather than a bare ``pwsh`` call, so it proves the override survives the
