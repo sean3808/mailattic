@@ -15,7 +15,7 @@ from pathlib import Path
 
 KEYWORDS = re.compile(
     r"契約|anchor\s*test|reconcile|behaviou?r\s+contract"
-    r"|contract[\s-](?:gate|unruled|authorize|decision)",
+    r"|contract\s+gate",
     re.IGNORECASE,
 )
 ANCHOR_TESTS = {
@@ -34,13 +34,10 @@ CONTRACT_TABLE = "behaviour-contracts.md"  # docs/ 下的契約表
 MODULE_MAP = re.compile(r"src[/\\]+AGENTS\.md")
 MSG = (
     "本操作觸及行為契約領域（非強制提醒）。本專案規則："
-    "動到行為契約條目或其 anchor test 節點"
-    "的變更由 /closeout 的 contract gate 把關，"
-    "列出每處改動與授權票據原句，未授權者等 Sean 裁決；"
-    "意圖由 /code-review 的 Spec 軸檢查；跨模型審查"
-    "（destructive-test 格）只在 High 風險等級執行。"
+    "動到行為契約條目或其 anchor test 節點，要在票上列出每處改動與授權它的票據原句，"
+    "沒有授權就等 Sean 裁決；合併前把最終 squash 訊息給 Sean 看。"
     f"契約全文：docs/{CONTRACT_TABLE}；把關規則：{GATE_DOC} 的 "
-    "## Behaviour contracts (行為契約) 段（D-20260820-3）。"
+    "## Behaviour contracts (行為契約) 段（D-20261229-1）。"
     "與契約無關的操作可忽略本提醒。"
 )
 

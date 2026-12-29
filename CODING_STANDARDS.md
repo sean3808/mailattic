@@ -1,9 +1,9 @@
 # Coding Standards — mailattic
 
-Checklist for the **Standards axis of code review** (`/code-review` reads this file). Every rule comes from a defect that actually happened in this repo, with its source cited.
+Checklist for writing and reviewing code and tests. Every rule comes from a defect that actually happened in this repo, with its source cited.
 Real-world use: `docs/real-world-context.md` (who uses this work, how much data, what is unsupported, which errors matter). Judge Speculative Generality against it: code built for a need the real use does not have is a finding.
 
-**Mechanical rules live in `ruff.toml` and `.pre-commit-config.yaml` (plus `pyright` per `pyproject.toml`) and are not repeated here.** Behaviour contracts #1–#7 in `docs/behaviour-contracts.md` are guarded by their anchor tests and `/closeout`'s contract gate; `/code-review`'s Spec axis checks intent. This file does not supersede that gate.
+**Mechanical rules live in `ruff.toml` and `.pre-commit-config.yaml` (plus `pyright` per `pyproject.toml`) and are not repeated here.** Behaviour contracts #1–#7 in `docs/behaviour-contracts.md` are guarded by their anchor tests and the contract gate in `AGENTS.md`. This file does not supersede that gate.
 
 **How to apply**: walk all sections, not only the rules that jump out. On a hit, cite the rule ID and the offending line.
 

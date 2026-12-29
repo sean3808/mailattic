@@ -116,7 +116,7 @@ PST import reads through a running Outlook profile, and the test launcher is Pow
 
 ## Acknowledgements
 
-The development workflow uses Matt Pocock's [skills](https://github.com/mattpocock/skills).
+The development workflow uses [pstack](https://github.com/cursor/plugins), shipped in `.claude/` under its own [licence](.claude/docs/harness/LICENSE-pstack). Earlier work used Matt Pocock's [skills](https://github.com/mattpocock/skills).
 
 ## License
 

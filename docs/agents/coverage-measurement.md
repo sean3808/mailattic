@@ -4,7 +4,7 @@ How to produce and read diff coverage, and what the scheduled CI measurement job
 
 ## Diff coverage evidence
 
-Answers one question at closeout: **which executable lines and branches that
+Answers one question before a merge: **which executable lines and branches that
 this change added or modified were never exercised by a test?** It is not a
 global percentage chase and it does not replace a spec's acceptance tests.
 

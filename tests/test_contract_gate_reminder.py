@@ -148,13 +148,11 @@ def test_agents_md_english_contract_heading_reminds(tmp_path):
     _assert_reminder(_run(payload, tmp_path))
 
 
-@pytest.mark.parametrize(
-    "term",
-    ["contract gate", "contract-unruled", "--contract-authorize", "contract-decision"],
-)
-def test_agents_md_closeout_gate_terms_remind(tmp_path, term):
-    """Gate 條文只寫 /closeout 的用詞、不含「契約」時，編輯也要響。"""
-    payload = _post_edit(str(tmp_path / "AGENTS.md"), new_string=f"edited {term}")
+def test_agents_md_contract_gate_paragraph_reminds(tmp_path):
+    """把關條文是英文、不含「契約」；真的改到那一段時也要響。"""
+    section = (_REPO_ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    gate = next(line for line in section.splitlines() if "**Contract gate**" in line)
+    payload = _post_edit(str(tmp_path / "AGENTS.md"), old_string=gate)
     _assert_reminder(_run(payload, tmp_path))
 
 

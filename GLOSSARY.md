@@ -1,6 +1,6 @@
 # Project Vocabulary
 
-> The single canonical vocabulary for mailattic. It lives at the repo root so the matt-family skills (`/domain-modeling`, `/grilling`, `/grill-with-docs`, `/wait-what`) read it natively.
+> The single canonical vocabulary for mailattic. It lives at the repo root so the skills that maintain a glossary (`/domain-modeling`, `/grill-with-docs`) read it natively.
 >
 > Use the canonical term in contract entries, docs, issues/PRs, and test names. When an `Avoid` synonym shows up in discussion, that is vocabulary drift: name it in the conclusion summary and switch back to the canonical term.
 >

@@ -6,10 +6,10 @@
 | [coverage-evidence.md](agents/coverage-evidence.md) | Coverage evidence ledger |
 | [coverage-measurement.md](agents/coverage-measurement.md) | Coverage and test-duration measurement |
 | [domain.md](agents/domain.md) | Domain Docs |
-| [external-skill-routing.md](agents/external-skill-routing.md) | External Skill Routing |
 | [issue-tracker.md](agents/issue-tracker.md) | Issue tracker: GitHub |
 | [pytest-marker-ledger.md](agents/pytest-marker-ledger.md) | Pytest marker ledger |
 | [quality-gates.md](agents/quality-gates.md) | Agent quality gates |
+| [skill-sets.md](agents/skill-sets.md) | 工作流程用哪一套 skill，與合併前要過什麼 |
 | [triage-labels.md](agents/triage-labels.md) | Triage Labels |
 | [trigger-resolution-detail.md](agents/trigger-resolution-detail.md) | Trigger→Resolution 完整紀錄 |
 | [trigger-resolution.md](agents/trigger-resolution.md) | Trigger→Resolution hot |

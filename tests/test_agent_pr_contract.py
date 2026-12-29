@@ -129,11 +129,11 @@ def test_agents_md_indexes_every_contract_title():
 
 
 def test_contract_section_links_to_the_table():
-    """/closeout 的契約閘只從這一段的連結找到契約表；連結移走，閘就靜默瞎掉。"""
+    """把關規則在這一段、契約全文在另一份；連結移走，讀規則的人就找不到全文。"""
     section = _section(AGENTS, "behaviour-contracts")
     assert "](docs/behaviour-contracts.md)" in section, (
         "keep the link to docs/behaviour-contracts.md inside this section: "
-        "/closeout's contract gate finds the table only through it"
+        "it is how a reader of the gate finds the contracts"
     )
 
 

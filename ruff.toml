@@ -1,6 +1,6 @@
 line-length = 88
 target-version = "py313"
-extend-exclude = [".tmp", ".review-tmp", "skills/", "scripts/gen_doc_index.py"]
+extend-exclude = [".tmp", ".review-tmp", ".claude/skills", ".claude/docs", "skills/", "scripts/gen_doc_index.py"]
 cache-dir = ".project-runtime/ruff-cache"
 
 [lint]

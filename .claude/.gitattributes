@@ -1,0 +1,8 @@
+# Written by pstack-accounts/scripts/install.mjs. Scripts with CRLF line ends fail in WSL.
+/skills/poteto-mode/scripts/watch-pr/watch-pr text eol=lf
+/skills/poteto-mode/scripts/worktree-audit.sh text eol=lf
+/skills/pstack-accounts/scripts/install.mjs text eol=lf
+/skills/pstack-accounts/scripts/peer-seats.mjs text eol=lf
+/skills/show-me-your-work/scripts/log.sh text eol=lf
+/skills/statechart/scripts/statechart text eol=lf
+/skills/statechart/scripts/statechart.ts text eol=lf

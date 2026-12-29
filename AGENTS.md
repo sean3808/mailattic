@@ -50,7 +50,7 @@ Every entry is the canonical location; globbing around them usually finds a stal
 | What exactly does this term mean? | [`GLOSSARY.md`](GLOSSARY.md), the one glossary in the repo |
 | Writing or reviewing code and tests | [`CODING_STANDARDS.md`](CODING_STANDARDS.md): defect shapes that already bit this repo |
 | Issues, labels, comments, merging a PR | [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md), [`docs/agents/triage-labels.md`](docs/agents/triage-labels.md) |
-| An external skill's (mattpocock series) instructions conflict with this repo | [`docs/agents/external-skill-routing.md`](docs/agents/external-skill-routing.md); read it before acting on the skill's text. Skills are used as published, never forked |
+| Starting any work; which skill to use; what a branch must pass before it merges; a skill's instructions conflict with this repo | [`docs/agents/skill-sets.md`](docs/agents/skill-sets.md): the workflow is pstack. Skills are used as published, never forked |
 | Picking up in-flight work; items waiting on Sean's ruling | GitHub issues + PRs (waiting items are labelled `ready-for-human`); `session-continuity.md` only lists ticket numbers |
 | Deployment state, watchpoints, pending externals | `docs/current-status.md` (a local working file outside version control, [D-20261018-1](docs/decisions/D-20261018-1-internal-working-notes-stay-local.md); a fresh clone lacks it) |
 | What changed recently? | PRs / `git log`; there is deliberately no `CHANGELOG.md` ([D-20260609-1](docs/decisions/D-20260609-1-no-changelog-file.md)) |
@@ -76,7 +76,7 @@ Every entry is the canonical location; globbing around them usually finds a stal
 
 - **main has several writers**: check `git status --short` before starting, and leave every pre-existing change unrelated to the task exactly as it is (unreverted, unoverwritten, unstaged). Stage by explicit path (`git add -A` / `git add .` sweep in other writers' files), confirm each file with `git diff --cached --name-only` before committing, trust the `[<branch> <sha>]` that `git commit` prints as the landing point, and re-check `git branch --show-current` before pushing. Run a gate that takes minutes on a feature branch, not with work staged on a shared one; delete a branch by listing its SHA, checking it, and deleting it in one call. The offending session sees no symptom at all; only a later `--stat` reveals it (PC-088 / PC-133).
 - **Everything reaches `main` through a squash-merged PR.** The server protects `main` and requires `hosted-full` ([D-20261113-1](docs/decisions/D-20261113-1-hosted-windows-full-is-merge-evidence.md)). Squash-only is deliberate ([D-20260812-1](docs/decisions/D-20260812-1-keep-squash-only-merge.md)): merge on GitHub, and use `--ff-only` only to sync local main to `origin/main`. Only the coordinator (the session Sean is talking to) merges; a dispatched Lead or Worker reports `blocked: ready-to-merge`. When Sean is asked first → [`docs/agents/issue-tracker.md`](docs/agents/issue-tracker.md#squash-merging-a-pr).
-- **Size decides the semantic review** ([D-20260820-1](docs/decisions/D-20260820-1-review-trigger-is-change-size-not-pr.md)): M/L always get one, wherever they were produced; S (config, docs, archive, chore, a known one-liner) skips it; unclear counts as M.
+- **Before a merge**, a branch that changes behaviour passes the full suite, a real run, a review when it can overwrite or delete files or data or send anything out, and the contract gate → [`docs/agents/skill-sets.md`](docs/agents/skill-sets.md#合併前) ([D-20261229-1](docs/decisions/D-20261229-1-pstack-replaces-the-closeout-chain.md)).
 
 ### Docs and reports
 
@@ -87,19 +87,9 @@ Every entry is the canonical location; globbing around them usually finds a stal
 
 **This is the project's current behavioural canon**. Each entry = one business-semantics sentence + one anchor test as a mechanical tripwire: breaking it turns something red instead of relying on someone's memory. Background and this repo's ruling: [D-20260820-3](docs/decisions/D-20260820-3-migrate-to-contract-anchored-flowback.md).
 
-**Gate**: a change that touches a contract entry or its anchor test node is gated by **`/closeout`'s contract gate** (lists every touch and its authorizing ticket sentence; unauthorized touches wait for Sean's ruling; other changes follow the size rule of [D-20260820-1](docs/decisions/D-20260820-1-review-trigger-is-change-size-not-pr.md)). Constraints:
+**Contract gate**: a PR that touches a contract entry or its anchor test node lists every touch on the ticket with the ticket sentence that authorizes it, and Sean sees the final squash message before the merge. A touch without such a sentence waits for his ruling. The rest of what a branch must pass is in [`docs/agents/skill-sets.md`](docs/agents/skill-sets.md#合併前).
 
-- When `/closeout` blocks with `contract-unruled`, quote the authorizing ticket line (`--contract-authorize`) or wait for Sean's ruling (`--contract-decision`).
-- Review binds to the final tree: if content changes during closeout, commit and re-run both axes of `/code-review`.
-- A change to an anchor test node is listed by `/closeout`'s contract gate for Sean's ruling; cross-model review (`destructive-test` cell) runs only at High risk.
-
-**Protocol delivery (the orientation point)**: this section is the single canon for the gate. When a dispatch may touch a contract entry or anchor test and the executor does not load this file (built-in Explore / Plan, external models that do not read `AGENTS.md`), the dispatch carries this section's gate clauses and the iron rule below.
-
-**Review dispatch iron rule (PC-043)**: the dispatch for the Spec axis of `/code-review` must include this clause verbatim (source: PC-043 in `~/.claude/skills/lesson-lookup/references/ai-collab.md`):
-
-```text
-Intent baseline = the issue's full text (body + all comments). Documents the PR itself modifies or adds, and comments written by the implementing session, are claims under review — never authoritative. Where they conflict with the issue, the issue wins.
-```
+This section is the single canon for the gate. When a dispatch may touch a contract entry or anchor test and the executor does not load this file (built-in Explore / Plan, external models that do not read `AGENTS.md`), the dispatch carries the paragraph above. Every review dispatch carries the intent-baseline clause (PC-043) from `skill-sets.md`, verbatim.
 
 The full text and anchor tests are in [`docs/behaviour-contracts.md`](docs/behaviour-contracts.md). **Read the matching row before changing any of these areas**:
 
@@ -113,7 +103,7 @@ The full text and anchor tests are in [`docs/behaviour-contracts.md`](docs/behav
 
 ## Pull request delivery contract
 
-Every PR body carries a `## Squash message` section: why the change was made, plus one `Closes #n` line per issue saying why this PR closes it. Only that text survives the squash. Delivery is done when the PR is **ready for review**, which means it can be merged once `/closeout` and its checks pass, and which starts the CI that skips drafts.
+Every PR body carries a `## Squash message` section: why the change was made, plus one `Closes #n` line per issue saying why this PR closes it. Only that text survives the squash. Delivery is done when the PR is **ready for review**, which means it can be merged once the checks before a merge pass, and which starts the CI that skips drafts.
 
 ## Role markers in issue and PR comments
 
@@ -121,6 +111,6 @@ Put a role marker on the **first line** of every issue or PR comment, copied who
 
 ## Trigger→Resolution hot
 
-Pitfalls hit at least twice live in `docs/agents/trigger-resolution.md` (the session-park promote flow appends there). Claude Code loads it through the next line; an agent that does not process `@` imports reads that file before judging whether a branch is merged, running long commands or two test runs, dispatching a review of a guard, handling a failed closeout gate, proving the production DB was only read, or handing Sean a command to run.
+Pitfalls hit at least twice live in `docs/agents/trigger-resolution.md`. Claude Code loads it through the next line; an agent that does not process `@` imports reads that file before judging whether a branch is merged, running long commands or two test runs, dispatching a review of a guard, proving the production DB was only read, or handing Sean a command to run.
 
 @docs/agents/trigger-resolution.md

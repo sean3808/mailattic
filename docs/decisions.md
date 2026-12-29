@@ -55,4 +55,5 @@
 | [D-20261118-2](decisions/D-20261118-2-reply-quotes-fetched-original-html.md) | 2026-11-18 | 回信引用改用即時取回的原信 HTML（允許清單清洗），信庫仍不存 HTML | accepted |
 | [D-20261223-1](decisions/D-20261223-1-release-stops-without-green-hosted-full.md) | 2026-12-23 | 沒有綠的 hosted-full 就停止發行，全套測試不在本機跑 | accepted |
 | [D-20261224-1](decisions/D-20261224-1-retire-docker-mbsync-sync-path.md) | 2026-12-24 | Docker / mbsync 同步路徑退役，IMAP 同步只剩 bes sync-imap | accepted |
+| [D-20261229-1](decisions/D-20261229-1-pstack-replaces-the-closeout-chain.md) | 2026-12-29 | 工作流程改用 pstack，/closeout 退場，審查看範圍不看大小 | accepted |
 <!-- END GENERATED ADR-INDEX -->
