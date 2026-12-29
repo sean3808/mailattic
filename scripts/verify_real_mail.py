@@ -48,7 +48,8 @@ class Mail:
     message_id: str
     epoch: int | None
     sender: str
-    recipients: set[str]
+    to: set[str]
+    cc: set[str]
     subject: str | None  # None: the header does not decode cleanly, so no verdict
     parent: str
     files: set[str] = field(default_factory=set)
@@ -96,7 +97,8 @@ def read_mail(path: Path) -> Mail | None:
         message_id=message_id,
         epoch=epoch,
         sender=next(iter(_addresses(message, "From")), ""),
-        recipients=_addresses(message, "To", "Cc"),
+        to=_addresses(message, "To"),
+        cc=_addresses(message, "Cc"),
         subject=_subject(message),
         parent=str(message.get("In-Reply-To", "")).strip(),
     )
@@ -215,8 +217,8 @@ def check_fields(run: Run, truth: dict[str, list[Mail]]) -> dict[str, dict]:
         wrong = [1 for copies, row in rows if not any(same(m, row) for m in copies)]
         run.check(name, len(rows), len(wrong))
 
-    def recipients(row: dict) -> set[str]:
-        return {(x["email"] or "").lower() for f in ("to", "cc") for x in row[f]}
+    def listed(row: dict, name: str) -> set[str]:
+        return {(x["email"] or "").lower() for x in row[name]}
 
     compare("sent time", lambda m: m.epoch, lambda m, r: r["sent_at_epoch"] == m.epoch)
     compare(
@@ -229,9 +231,8 @@ def check_fields(run: Run, truth: dict[str, list[Mail]]) -> dict[str, dict]:
         lambda m: m.subject,
         lambda m, r: _clean(r["subject"] or "") == m.subject,
     )
-    compare(
-        "recipients", lambda m: m.recipients, lambda m, r: recipients(r) == m.recipients
-    )
+    compare("To", lambda m: m.to, lambda m, r: listed(r, "to") == m.to)
+    compare("Cc", lambda m: m.cc, lambda m, r: listed(r, "cc") == m.cc)
     compare(
         "attachment bytes",
         lambda m: m.files,
@@ -282,9 +283,11 @@ def check_queries(run: Run, truth: dict[str, Mail], by_id: dict[str, dict]) -> N
 
     none = run.bes("search", "--json", "--keyword", "qzxvnotinanymail")
     good = (
-        none.returncode == 0 and json.loads(none.stdout) == [] and none.stderr.strip()
+        none.returncode == 0
+        and json.loads(none.stdout) == []
+        and "last successful sync:" in none.stderr
     )
-    run.check("no hits is said out loud", 1, 0 if good else 1)
+    run.check("no hits says how fresh the archive is", 1, 0 if good else 1)
 
     replies = [
         m for m in truth.values() if m.parent in truth and m.parent != m.message_id
@@ -354,17 +357,24 @@ def check_drafts(run: Run, truth: dict[str, Mail]) -> None:
             name == "draft-new" or eml["In-Reply-To"] == anchor.message_id,
         ]
         run.check(f"{name} says what it wrote", len(facts), facts.count(False))
+        # Another error also exits non-zero, so the reason has to be the right one.
         refusals = [
-            run.bes("send-draft", shown["draft_id"]),
-            run.bes("send-draft", shown["draft_id"], "--fingerprint", "0" * 64),
+            (("send-draft", shown["draft_id"]), "authorization required"),
+            (
+                ("send-draft", shown["draft_id"], "--fingerprint", "0" * 64),
+                "fingerprint mismatch",
+            ),
         ]
-        sent = sum(r.returncode == 0 for r in refusals)
+        wrong = 0
+        for command, reason in refusals:
+            answer = run.bes(*command)
+            wrong += answer.returncode != 1 or reason not in answer.stderr
         markers = (
             list((outbound / "markers").glob("*"))
             if (outbound / "markers").is_dir()
             else []
         )
-        run.check(f"{name}: unreviewed send is refused", 2, sent + len(markers))
+        run.check(f"{name}: unreviewed send is refused", 2, wrong + len(markers))
 
 
 async def _mcp_answers(run: Run, sender: str) -> tuple[set[str], set[int]]:
@@ -475,7 +485,7 @@ def main() -> int:
                 ["git", "rev-parse", "HEAD"], cwd=REPO, capture_output=True, text=True
             ).stdout.strip()
             summary = {"commit": commit, "exit": status, "checks": run.results}
-            place = WORK / f"summary-{stamp}.json"
+            place = WORK / f"summary-{stamp}-{os.getpid()}.json"
             place.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
             print(f"evidence: {place.relative_to(REPO).as_posix()}")
         if args.keep:

@@ -19,7 +19,7 @@
 Preconditions: 樣本裡有回信，主旨裡有英數代號。
 
 - **條件**：`search by day`、`search by sender`、`search by keyword`。
-- **零筆**：`no hits is said out loud`。
+- **零筆**：`no hits says how fresh the archive is`。
 - **對話串**：`thread holds a reply and its parent`。
 
 ## Gotchas
