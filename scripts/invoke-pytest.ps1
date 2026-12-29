@@ -14,20 +14,9 @@
      launcher behaves the same regardless of the caller's working directory.
   3. Maps -Route to the exact accepted `uv run --locked --exact pytest`
      argument vector -- these MUST stay byte-for-byte identical to the
-     documented contract, which is versioned, not frozen forever: version 2
-     (#75's report-only diff coverage change) added one fixed --junitxml
-     element to the Full and FullCoverage tails only, so both routes produce
-     comparable (nodeid, outcome) evidence. Version 3 (#75 round 4) removes
-     that element from Full's DEFAULT vector again: Full writes a junit
-     report only when given -CoverageRunId, and then it lives in that run's
-     own staging directory, never at a shared fixed path -- that report has
-     exactly one reader (scripts/report-diff-coverage.ps1's comparison
-     read), and a writer with no reader is exactly the shared-path shape
-     this version exists to eliminate. A plain Full invocation with no
-     -CoverageRunId is therefore identical to version 1 (before #75), not to
-     version 2. Every other element of every route is unchanged. An
-     explicit -RuntimeRoot also appends a basetemp argument pointing at that
-     root's pytest leaf (see the -RuntimeRoot note below).
+     documented contract. An explicit -RuntimeRoot also appends a basetemp
+     argument pointing at that root's pytest leaf (see the -RuntimeRoot note
+     below).
   4. Delegates to Invoke-InProjectToolEnvironment (scripts/project-tool-environment.ps1),
      which resolves/validates the runtime root, creates the seven managed
      runtime leaves, acquires the cross-process pytest lock, points
@@ -45,7 +34,7 @@
   the single-entry-point contract, it would invalidate the numbers.
 
 .PARAMETER CoverageRunId
-  Required with -Route FullCoverage; optional with -Route Full; rejected for
+  Required with -Route FullCoverage; rejected for
   every other route. A run ID, NOT a path. The launcher resolves the coverage
   artifact root itself from the repository-owned runtime-root configuration
   and derives the staging directory by joining this ID beneath it. A
@@ -53,21 +42,8 @@
   cannot tell which ancestor is the approved root, nor whether the directory
   belongs to this run, another run, or a forged sibling.
 
-  FullCoverage and Full are the two routes that participate in one comparison
-  run, so both accept this grant -- but they validate the derived staging
-  directory differently. FullCoverage is the first writer: the directory must
-  be freshly created and hold only an enumerated whitelist -- exactly one
-  run-descriptor.json (required) plus, optionally, launcher-stdout.log and/or
-  launcher-stderr.log, the two redirection files the calling entry point
-  necessarily creates before this launcher process starts. Full runs second,
-  into a directory that legitimately already holds FullCoverage's output, so
-  it verifies the volume/reparse decision, path containment, and the run
-  descriptor's identity, but does not require the directory to be otherwise
-  restricted to that whitelist. A plain -Route Full invocation that supplies
-  no -CoverageRunId writes NO junit report at all: that report exists solely
-  for scripts/report-diff-coverage.ps1's own comparison read, which always
-  supplies a run ID, so an unbound Full invocation has no reader to produce
-  one for.
+  The derived directory must be freshly created and hold exactly one entry,
+  the run-descriptor.json its creator wrote.
 
 .PARAMETER Target
   One or more explicit paths or pytest node IDs. Required when -Route is
@@ -120,8 +96,8 @@
 
 .EXAMPLE
   # Callers do not invoke this route by hand: the staging directory and its run
-  # descriptor must already exist. scripts/report-diff-coverage.ps1 creates both
-  # and then calls this.
+  # descriptor must already exist. The measure-test-metrics job in
+  # .github/workflows/ci.yml creates both and then calls this.
   pwsh -NoProfile -File scripts/invoke-pytest.ps1 -Route FullCoverage -CoverageRunId a1b2c3d4
 
 .OUTPUTS
@@ -129,23 +105,11 @@
   for an invalid -Route/-Target/-CoverageRunId combination (rejected before
   any tool launch). Exits 17 on pytest-lock contention and 18 for an unsafe
   (unestablishable-volume or reparse-escaping) runtime root or coverage
-  artifact path, or -- for Full only -- when its own full-junit.xml
-  destination's occupancy cannot be verified (a permission denial, a
-  disconnected volume, or any other I/O error querying the entry; distinct
-  from "already exists" below, both in exit code and in message). Exits 19
-  covers several staging-directory conditions, and which apply depends on the
-  route: the derived coverage staging directory is missing (Full and
-  FullCoverage, both with -CoverageRunId); it holds an entry outside the
-  enumerated whitelist of run-descriptor.json plus the two optional launcher
-  log files (FullCoverage only -- Full's second-writer grant deliberately
-  does not apply this whitelist rule, since it runs into a directory
-  FullCoverage already populated); its descriptor's identity does not match
-  the invocation (Full and FullCoverage); or, for Full only, its own
-  full-junit.xml destination already exists (file, directory, or reparse
-  point, including a dangling one) before pytest would write it. All of these
-  are raised before uv or pytest ever starts, and -- for the staging-directory
-  shape/descriptor checks -- while the project pytest lock is held,
-  immediately before pytest launches.
+  artifact path. Exits 19 when the derived coverage staging directory is
+  missing, holds anything besides its run descriptor, or its descriptor's
+  identity does not match the invocation. All of these are raised before uv
+  or pytest ever starts, and the staging-directory checks run while the
+  project pytest lock is held, immediately before pytest launches.
 #>
 # This script declares NO param block on purpose: every argument arrives
 # unparsed in $args and is classified manually below.
@@ -258,33 +222,24 @@ if ($Route -eq 'Targeted') {
     exit 2
 }
 
-if ($Route -eq 'FullCoverage' -or $Route -eq 'Full') {
-    # Required for FullCoverage (the first writer into a run's staging
-    # directory); optional for Full (the second, comparison-run writer --
-    # see the -CoverageRunId parameter documentation above). A plain -Route
-    # Full invocation with no -CoverageRunId is valid and keeps its previous
-    # behavior unchanged.
-    if ($Route -eq 'FullCoverage' -and -not $CoverageRunId) {
+if ($Route -eq 'FullCoverage') {
+    if (-not $CoverageRunId) {
         [Console]::Error.WriteLine(
             '[invoke-pytest] -CoverageRunId is required when -Route FullCoverage is used.'
         )
         exit 2
     }
-    if ($CoverageRunId) {
-        # The run ID is joined into a filesystem path below, so its shape is
-        # the first line of defence: no separators, no drive letters, no dot
-        # segments. Rejecting everything outside this alphabet is cheaper
-        # than trying to detect traversal after the fact.
-        if ($CoverageRunId -notmatch '^[A-Za-z0-9][A-Za-z0-9-]*$') {
-            [Console]::Error.WriteLine(
-                "[invoke-pytest] -CoverageRunId '$CoverageRunId' is invalid; it must match ^[A-Za-z0-9][A-Za-z0-9-]*$."
-            )
-            exit 2
-        }
+    # The run ID becomes one path segment below the artifact root, so it may
+    # hold nothing that can leave that segment.
+    if ($CoverageRunId -notmatch '^[A-Za-z0-9][A-Za-z0-9-]*$') {
+        [Console]::Error.WriteLine(
+            "[invoke-pytest] -CoverageRunId '$CoverageRunId' is invalid; it must match ^[A-Za-z0-9][A-Za-z0-9-]*$."
+        )
+        exit 2
     }
 } elseif ($CoverageRunId) {
     [Console]::Error.WriteLine(
-        "[invoke-pytest] -CoverageRunId is only valid together with -Route FullCoverage or -Route Full (received -Route $Route)."
+        "[invoke-pytest] -CoverageRunId is only valid together with -Route FullCoverage (received -Route $Route)."
     )
     exit 2
 }
@@ -298,9 +253,7 @@ function Get-CoverageArtifactRoot {
       The one coverage artifact root, derived from the same repository-owned
       runtime-root configuration every other managed path uses.
     .DESCRIPTION
-      Deliberately NOT a caller parameter. scripts/report-diff-coverage.ps1
-      calls this same function, so the reporting script and the launcher can
-      never disagree about where a run's staging directory lives. It is also
+      Deliberately NOT a caller parameter. It is also
       not one of the seven managed leaves: coverage evidence outlives a single
       tool invocation, so it must not be swept with the per-run leaves.
     #>
@@ -351,39 +304,22 @@ function Assert-CoverageStagingDirectory {
       real path rather than its spelling. Returns the resolved path.
 
     .DESCRIPTION
-      -RequireFreshDirectory selects between the two routes' distinct grants
-      (design.md > "Bind collection evidence to the run that produced it"):
-      FullCoverage is the first writer into a run's staging directory and
-      passes this switch, so the directory must hold only an enumerated
-      whitelist, closed by exact name: exactly one run-descriptor.json
-      (required), plus optionally launcher-stdout.log and/or
-      launcher-stderr.log -- the two redirection files the calling entry
-      point (scripts/report-diff-coverage.ps1) necessarily creates before
-      this launcher process even starts, so a sole-entry rule would refuse
-      every coverage run. Full runs second, into a directory that
-      legitimately already holds FullCoverage's output, so it omits the
-      switch: the volume/reparse decision, path containment, and the
-      descriptor's run/owner/lease identity are still verified, but the
-      directory is not required to be otherwise restricted to that
-      whitelist.
+      The directory must hold exactly one entry, run-descriptor.json: this
+      run is its first writer.
 
       This function performs the actual I/O (existence check, Win32 real-path
       resolution, directory listing, descriptor read) every time it is
       called. Callers that need the derived path merely for composing an
       argument string before validation is possible (e.g. before the pytest
       lock is held) MUST derive it with a plain Join-Path instead of calling
-      this function early -- see the call site notes near this function's
-      two callers below, both of which now run only inside the lock-held
-      -PreLaunchValidation closure.
+      this function early.
     #>
     param(
         [Parameter(Mandatory)]
         [string]$ArtifactRoot,
 
         [Parameter(Mandatory)]
-        [string]$RunId,
-
-        [switch]$RequireFreshDirectory
+        [string]$RunId
     )
 
     foreach ($candidate in @($ArtifactRoot, (Join-Path $ArtifactRoot $RunId))) {
@@ -424,41 +360,14 @@ function Assert-CoverageStagingDirectory {
     }
     $realStaging = $realStaging.Path
 
-    if ($RequireFreshDirectory) {
-        # FullCoverage's whitelist rule: it is the first writer, but the
-        # calling entry point (scripts/report-diff-coverage.ps1) necessarily
-        # creates its own stdout/stderr redirection files before this
-        # launcher process even starts, so a sole-entry rule would refuse
-        # every spawn made with in-staging log redirection. The directory may
-        # therefore hold, in addition to the required run descriptor, at most
-        # one launcher-stdout.log and at most one launcher-stderr.log --
-        # closed by exact name, never a pattern: a near-miss like
-        # launcher-other.log or launcher-stdout.log.bak is still refused.
-        $allowedLogNames = @('launcher-stdout.log', 'launcher-stderr.log')
-        $entries = @(Get-ChildItem -LiteralPath $realStaging -Force)
-        $descriptorEntries = @($entries | Where-Object { $_.Name -eq 'run-descriptor.json' })
-        $unexpectedEntries = @($entries | Where-Object {
-            $_.Name -ne 'run-descriptor.json' -and $allowedLogNames -notcontains $_.Name
-        })
-        if ($descriptorEntries.Count -ne 1 -or $unexpectedEntries.Count -gt 0) {
-            [Console]::Error.WriteLine(
-                "[invoke-pytest] Coverage staging directory must contain only the whitelisted entries -- run-descriptor.json (required), launcher-stdout.log (optional), launcher-stderr.log (optional): $realStaging"
-            )
-            exit 19
-        }
-        $descriptorPath = $descriptorEntries[0].FullName
-    } else {
-        # Full's grant: this directory legitimately already holds
-        # FullCoverage's output, so only the descriptor's presence and
-        # identity are checked here -- not exclusivity.
-        $descriptorPath = Join-Path $realStaging 'run-descriptor.json'
-        if (-not (Test-Path -LiteralPath $descriptorPath -PathType Leaf)) {
-            [Console]::Error.WriteLine(
-                "[invoke-pytest] Coverage staging directory is missing its run descriptor: $realStaging"
-            )
-            exit 19
-        }
+    $entries = @(Get-ChildItem -LiteralPath $realStaging -Force)
+    if ($entries.Count -ne 1 -or $entries[0].Name -ne 'run-descriptor.json') {
+        [Console]::Error.WriteLine(
+            "[invoke-pytest] Coverage staging directory must contain only run-descriptor.json: $realStaging"
+        )
+        exit 19
     }
+    $descriptorPath = $entries[0].FullName
 
     try {
         $descriptor = Get-Content -LiteralPath $descriptorPath -Raw | ConvertFrom-Json
@@ -499,205 +408,33 @@ function Assert-CoverageStagingDirectory {
     return $realStaging
 }
 
-function Get-ProjectPathOccupancy {
-    <#
-    .SYNOPSIS
-      Classify what is at $Path as 'Occupied' (a file, a directory, or a
-      reparse point of any kind, including a dangling one whose target does
-      not resolve), 'Absent', or 'Unverifiable'.
-
-    .DESCRIPTION
-      [IO.File]::GetAttributes reports the entry itself without following a
-      reparse point (unlike Test-Path, which resolves through a symlink or
-      junction to its target and would therefore miss a dangling one). This
-      is the same idiom Get-ProjectRuntimeRootRejectionReason above already
-      relies on for the identical reason.
-
-      Only FileNotFoundException/DirectoryNotFoundException -- the .NET-typed
-      equivalents of the ERROR_FILE_NOT_FOUND/ERROR_PATH_NOT_FOUND codes that
-      same function's own not-found check keys on -- justify 'Absent': the
-      entry genuinely does not exist (or an ancestor segment does not).
-      Every other failure (a permission denial, a disconnected volume, any
-      other I/O error) means this guard cannot see the entry, which is
-      'Unverifiable', not 'Absent': a guard that cannot see must not wave
-      the caller through.
-    #>
-    param(
-        [Parameter(Mandatory)]
-        [string]$Path
-    )
-
-    try {
-        [void][IO.File]::GetAttributes($Path)
-        return 'Occupied'
-    } catch [System.IO.FileNotFoundException] {
-        return 'Absent'
-    } catch [System.IO.DirectoryNotFoundException] {
-        return 'Absent'
-    } catch {
-        return 'Unverifiable'
-    }
-}
-
-# FullCoverage always needs a location to write a junit XML report: the
-# machine-readable (nodeid, outcome) population that
-# scripts/report-diff-coverage.ps1 compares across the instrumented and
-# uninstrumented runs for full collection/subtest identity (design.md >
-# "Bind collection evidence to the run that produced it"). Full needs one
-# ONLY when it is given a run ID -- that report has exactly one consumer,
-# scripts/report-diff-coverage.ps1's own comparison read, and that consumer
-# always supplies a run ID now. A junit report with no reader is exactly the
-# shared-writable-path shape this route contract exists to eliminate, so a
-# plain `Full` invocation writes no junit report at all.
-#
-# The staging-directory path below is derived with a plain Join-Path -- no
-# I/O, no safety check -- purely so it can be woven into the pytest argument
-# vector a few lines down. That derivation is a convenience for argument
-# assembly ONLY; it is not, and must not be treated as, the validation the
-# requirement demands. The actual checks (volume/reparse safety, the
-# directory's existence, its whitelist shape or descriptor presence, the
-# descriptor's identity, and -- for Full -- its own full-junit.xml
-# occupancy) all run once, together, inside $coveragePreLaunchValidation
-# below, which Invoke-InProjectToolEnvironment invokes after the project
-# pytest lock is held and immediately before pytest launches (see the call
-# near the bottom of this file). Running the derivation early and the
-# validation lock-held means a directory that changes in the window between
-# the two is still caught, because nothing here is trusted until the
-# lock-held check re-establishes it.
-$fullRouteStagingDirectory = $null
-$fullRouteJunitXmlPath = $null
-if ($Route -eq 'Full' -and $CoverageRunId) {
-    # Full's second-writer grant (design.md > "Bind collection evidence to
-    # the run that produced it"): still a run ID, never a caller-supplied
-    # path, with the location derived the same way FullCoverage's is -- but
-    # this directory legitimately already holds FullCoverage's output, so
-    # the whitelist rule is not applied (see -RequireFreshDirectory on
-    # Assert-CoverageStagingDirectory above).
-    $fullRouteStagingDirectory = Join-Path `
-        (Get-CoverageArtifactRoot -RepositoryRoot $repositoryRoot -RuntimeRoot $RuntimeRoot) `
-        $CoverageRunId
-
-    # Bound to this comparison run: nothing else is ever pointed at this
-    # directory, so no unrelated later invocation can overwrite this file
-    # between this route returning and report-diff-coverage.ps1's read of it.
-    $fullRouteJunitXmlPath = Join-Path $fullRouteStagingDirectory 'full-junit.xml'
-}
-
-# One combined lock-held pre-launch validation for both coverage-participant
-# routes. Built here (after both routes' staging paths are known) and passed
-# to Invoke-InProjectToolEnvironment's -PreLaunchValidation near the bottom
-# of this file, which invokes it after the project pytest lock is held and
-# immediately before pytest launches -- never before. This is the single
-# ordering guarantee the requirement demands: whichever route is active, the
-# staging-directory shape/descriptor validation (and, for Full, its own
-# full-junit.xml occupancy check) happens once, atomically with the launch it
-# guards, so no other launcher invocation can interleave between the check
-# and the run it protects.
+# The checks run inside the project pytest lock, immediately before pytest
+# launches, so no other launcher invocation fits between them and the run they
+# guard. Paths derived earlier with Join-Path only assemble arguments.
 $coveragePreLaunchValidation = $null
-if ($Route -eq 'Full' -and $CoverageRunId) {
+if ($Route -eq 'FullCoverage') {
     $capturedArtifactRoot = Get-CoverageArtifactRoot -RepositoryRoot $repositoryRoot -RuntimeRoot $RuntimeRoot
     $capturedRunId = $CoverageRunId
-    $capturedFullRouteJunitXmlPath = $fullRouteJunitXmlPath
     $coveragePreLaunchValidation = {
-        # Full's own grant: volume/reparse safety, existence, and descriptor
-        # identity, but NOT the whitelist rule -- this directory legitimately
-        # already holds FullCoverage's output.
         [void](Assert-CoverageStagingDirectory `
             -ArtifactRoot $capturedArtifactRoot `
             -RunId $capturedRunId)
-
-        # This destination must be a fresh write, not merely a writable one:
-        # the evidence this route exists to produce (design.md > "Bind
-        # collection evidence to the run that produced it") is only
-        # trustworthy if it was actually produced by THIS invocation of
-        # pytest. If pytest dies before writing here, a pre-existing
-        # full-junit.xml -- file, directory, or reparse point -- would
-        # otherwise be read afterward as this run's collection evidence.
-        # Full deliberately does not apply the whitelist rule to the rest of
-        # the staging directory (see -RequireFreshDirectory above), so this
-        # is the one entry name it does still own exclusively, and it is
-        # checked here rather than folded into Assert-CoverageStagingDirectory
-        # because 'full-junit.xml' is this route's own output name, not a
-        # property of the staging directory FullCoverage populated. Exit 19,
-        # not 18: this is a staging-directory shape/identity failure like
-        # every other check above it, not an unsafe-path failure
-        # (volume/reparse-escape) like Assert-CoverageStagingDirectory's own
-        # exit-18 checks. An Unverifiable classification (permission denial,
-        # disconnected volume, any other I/O error querying the entry) is
-        # instead exit 18, matching Assert-CoverageStagingDirectory's own
-        # "cannot resolve" checks above: a guard that cannot see the
-        # destination must not wave the caller through, and its message is
-        # deliberately distinct from the "already exists" one so the two
-        # failure modes are never confused.
-        $occupancy = Get-ProjectPathOccupancy -Path $capturedFullRouteJunitXmlPath
-        if ($occupancy -eq 'Occupied') {
-            [Console]::Error.WriteLine(
-                "[invoke-pytest] Full's JUnit destination already exists and must not be reused: $capturedFullRouteJunitXmlPath"
-            )
-            exit 19
-        } elseif ($occupancy -eq 'Unverifiable') {
-            [Console]::Error.WriteLine(
-                "[invoke-pytest] Full's JUnit destination occupancy could not be verified: $capturedFullRouteJunitXmlPath"
-            )
-            exit 18
-        }
-    }.GetNewClosure()
-} elseif ($Route -eq 'FullCoverage') {
-    $capturedArtifactRoot = Get-CoverageArtifactRoot -RepositoryRoot $repositoryRoot -RuntimeRoot $RuntimeRoot
-    $capturedRunId = $CoverageRunId
-    $coveragePreLaunchValidation = {
-        # FullCoverage's grant: volume/reparse safety, existence, the
-        # whitelist shape check, and descriptor identity -- it is the first
-        # writer into this run's staging directory.
-        [void](Assert-CoverageStagingDirectory `
-            -ArtifactRoot $capturedArtifactRoot `
-            -RunId $capturedRunId `
-            -RequireFreshDirectory)
     }.GetNewClosure()
 }
 
-# Exact accepted argument vectors -- version 3 (see #75's report-only diff
-# coverage change, round 4): version 2 added a fixed --junitxml element to
-# both the Full and FullCoverage tails so the two routes produced comparable
-# collection/subtest identity evidence. Version 3 removes that element from
-# Full's default vector entirely: Full's junit report exists ONLY when
-# -CoverageRunId is supplied, and then it lives in that run's own staging
-# directory, never at a shared fixed path. A plain `Full` invocation with no
-# -CoverageRunId is therefore deliberately identical to version 1 (before
-# #75), not to version 2 -- it carries no --junitxml element at all.
-# FullCoverage's own tail is unaffected either way. #37 and the documented
-# route contracts depend on every other element of every route staying
-# byte-for-byte identical to the previously manual invocations.
+# Exact accepted argument vectors. The documented route contracts depend on
+# every element staying as it is.
 $pytestArguments = switch ($Route) {
     'Targeted' { @('-q') + $Target }
     'Quick' { @('-n', '3', '--dist=load', '-q', '-m', 'not slow and not release', 'tests') }
-    'Full' {
-        if ($fullRouteJunitXmlPath) {
-            @('-n', '3', '--dist=load', '-q', 'tests', "--junitxml=$fullRouteJunitXmlPath")
-        } else {
-            @('-n', '3', '--dist=load', '-q', 'tests')
-        }
-    }
+    'Full' { @('-n', '3', '--dist=load', '-q', 'tests') }
     'FullSequential' { @('-n', '0', '-q', 'tests') }
-    # Byte-for-byte the Full vector's non-junit elements; the coverage
-    # options (including its OWN junit path, distinct from Full's) are
-    # appended below so the inheritance stays visible here rather than being
-    # retyped.
+    # Byte-for-byte the Full vector; the coverage options are appended below.
     'FullCoverage' { @('-n', '3', '--dist=load', '-q', 'tests') }
 }
 
 $coverageStagingDirectory = $null
 if ($Route -eq 'FullCoverage') {
-    # Plain Join-Path derivation only -- see the comment above
-    # $coveragePreLaunchValidation's construction for why the actual
-    # whitelist/descriptor validation is deferred to that lock-held closure
-    # rather than performed here. No pre-existing-destination check is
-    # needed for junit.xml/coverage.xml either, unlike Full's full-junit.xml
-    # check: the whitelist check already enforced by that closure tolerates
-    # nothing beyond run-descriptor.json and the two optional launcher log
-    # files, so a pre-existing junit.xml or coverage.xml already fails that
-    # check; adding a second check for the same fact would be redundant, not
-    # additional coverage.
     $coverageStagingDirectory = Join-Path `
         (Get-CoverageArtifactRoot -RepositoryRoot $repositoryRoot -RuntimeRoot $RuntimeRoot) `
         $CoverageRunId

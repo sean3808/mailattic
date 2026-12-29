@@ -103,10 +103,6 @@ not release evidence:
 pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Quick
 ```
 
-Because Quick skips `tests/test_report_diff_coverage.py` (marked `slow`, #12),
-a change to `scripts/report-diff-coverage.ps1` runs
-`-Route Targeted tests\test_report_diff_coverage.py` before the merge.
-
 ### full
 
 The full suite, run by `hosted-full` and by the Test Runner (see
@@ -129,40 +125,17 @@ pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route FullSequential
 
 Emits the `full` vector byte-for-byte and appends only coverage
 instrumentation and reporting. Do not invoke it by hand: it requires a staging
-directory and run descriptor that `scripts\report-diff-coverage.ps1` (for
-diff coverage) or the `measure-test-metrics` job in `.github/workflows/ci.yml`
-(for scheduled/manual CI measurement) creates. Use `scripts\report-diff-coverage.ps1`
-locally — see [Diff coverage evidence](coverage-measurement.md#diff-coverage-evidence).
+directory and run descriptor that the `measure-test-metrics` job in
+`.github/workflows/ci.yml` creates (see
+[Test duration and coverage measurement](coverage-measurement.md#test-duration-and-coverage-measurement)).
 
 It takes a run **ID**, never a path. The launcher resolves the coverage
 artifact root itself and derives `<runtime root>/coverage/<run id>` beneath it.
 A caller-supplied path could not be validated: from one path the launcher
 cannot tell which ancestor is the approved root, nor whether the directory
-belongs to this run, to another run, or to a forged sibling.
-
-`full` accepts the same run ID, and only for the same reason: proving that
-instrumentation did not change test semantics requires comparing both runs'
-collected test identities, so each run writes its machine-readable report into
-its own staging directory. Evidence that lives at a name shared between runs
-can be replaced between the run that wrote it and the read that consumes it —
-the launcher releases the project pytest lock when its pytest child exits,
-which is before the reporting script has read anything, so invocation
-serialization says nothing about that read. The two routes are validated
-differently: `full-coverage` writes first among evidence producers and
-requires a freshly created directory holding nothing outside an enumerated
-whitelist — the run descriptor, plus optionally one or both of the launcher
-log files (`launcher-stdout.log`, `launcher-stderr.log`) that the reporting
-script's spawn-time stream redirection creates — while `full` writes second
-into a directory that legitimately already holds the instrumented run's output.
-Because `full` cannot demand a whitelist-clean directory, it demands the next
-best thing — its own report destination must not already exist. Both rules say
-the same thing from each writer's position: what this run will read must not
-predate this run. Those checks run under the pytest lock immediately before
-launch, so no other launcher invocation fits between the check and the run it
-guards, and they refuse rather than proceed when a status cannot be determined
-at all. It does not claim to stop a third party writing into the staging
-directory; nothing here does. A plain `full` invocation supplies no run ID,
-produces no report, and is unchanged.
+belongs to this run, to another run, or to a forged sibling. The directory must
+hold only the run descriptor. The launcher checks this under the pytest lock
+immediately before it starts pytest, and refuses when it cannot tell.
 
 Coverage lives inside the launcher rather than beside it because coverage is
 precisely the case where the measured population must be the execution the
@@ -176,7 +149,7 @@ implementation feedback on a machine other than this computer,
 full for merge evidence (from CI's
 `hosted-full`, not this computer), full-sequential
 for fallback and equivalence proof, and full-coverage only through
-`scripts\report-diff-coverage.ps1` (or the `measure-test-metrics` CI job). `quick` is not release evidence, and no
+the `measure-test-metrics` CI job. `quick` is not release evidence, and no
 route reproduces a raw canonical pytest command by hand outside the
 launcher. Release accepts a green `hosted-full` for `HEAD` and otherwise stops;
 there is no hidden sixth pytest variant. A new worker count requires a new immutable

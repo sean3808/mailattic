@@ -52,16 +52,11 @@ dev = [
     # between two runs of the same commit is not a gate.
     "deptry>=0.25.1",
     "pip-audit>=2.9.0",
-    # Report-only diff coverage (#75). Locked here rather than supplied by
-    # `uv run --with` for the same reason as the gates above, plus one measured
-    # this change: an ephemeral overlay environment sets VIRTUAL_ENV to a temp
-    # path, and uv's resulting mismatch warning is emitted where callers parse
-    # its output -- which broke two release-installer tests that pass under the
-    # locked route. The overlay is not the path that ships, so it must not be
-    # the path that is qualified.
+    # Coverage for the CI job measure-test-metrics. Locked here rather than supplied
+    # by `uv run --with`: an ephemeral overlay sets VIRTUAL_ENV to a temp path, and
+    # uv's mismatch warning lands in output that two release-installer tests parse.
     "pytest-cov>=7.0.0",
     "coverage>=7.11.3",
-    "diff-cover>=9.7.1",
 ]
 
 [tool.pytest.ini_options]
