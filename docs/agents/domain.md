@@ -5,7 +5,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 This is a **single-context** repo: one glossary, decisions under `docs/decisions/`. There is no `GLOSSARY-MAP.md` and no per-package context.
 
-**The glossary lives at the repo root: `GLOSSARY.md`.** That is exactly the file the engineering skills (`/domain-modeling`, `/grilling`, `/grill-with-docs`, `/wait-what`) read and maintain natively. There is exactly one glossary — never create a second one.
+**The glossary lives at the repo root: `GLOSSARY.md`.** That is exactly the file the engineering skills (`/domain-modeling`, `/grill-with-docs`) read and maintain natively. There is exactly one glossary — never create a second one.
 
 ## Before exploring, read these
 

@@ -22,7 +22,7 @@ threshold is justified can be made from real observations instead of intuition.
 **Three later completed changes must each contribute a valid row before
 that decision may be proposed.** The third qualifying row authorizes a separate,
 reviewed proposal to *evaluate* the question — it does
-not automatically set a threshold, alter closeout status, or pre-authorize any
+not automatically set a threshold, alter what a merge needs, or pre-authorize any
 outcome.
 
 ## What must not enter this ledger

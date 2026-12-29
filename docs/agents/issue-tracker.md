@@ -20,13 +20,13 @@ Infer the repo from `git remote -v` — `gh` does this automatically when run in
 
 ## What an issue is in this repo
 
-The issue is where intent lives, from first report through to done: what to do, why, and what counts as finished. Its full text, comments included, is the intent baseline for `/code-review`'s Spec axis and `/closeout`'s contract gate — so read the comments, not just the body.
+The issue is where intent lives, from first report through to done: what to do, why, and what counts as finished. Its full text, comments included, is the intent baseline for the review and the contract gate before a merge — so read the comments, not just the body.
 
 An issue is not the behavioral canon. What the system must do lives in `docs/behaviour-contracts.md` plus the code.
 
 ## Pull requests as a triage surface
 
-**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests; `/triage` reads this flag.)_
+**PRs as a request surface: no.** _(Set to `yes` if this repo treats external PRs as feature requests.)_
 
 When set to `yes`, PRs run through the same labels and states as issues, using the `gh pr` equivalents:
 
@@ -38,7 +38,7 @@ GitHub shares one number space across issues and PRs, so a bare `#42` may be eit
 
 ## Squash-merging a PR
 
-Once `/closeout` passes and every check on the PR is green (`hosted-full` and `PR Contract` included), the coordinator squash-merges it without asking Sean, then reports the squash message and the PR link. The coordinator is the session Sean is talking to; a dispatched Lead or Worker never merges and reports `blocked: ready-to-merge` instead. Ask Sean first, showing the final squash message, in three cases: the PR touches a behaviour contract entry or an anchor test; `/closeout` reports something that needs his ruling (`contract-unruled` included); or it is a Dependabot PR (below).
+Once the branch passes [every check before a merge](skill-sets.md#合併前) and every check on the PR is green (`hosted-full` and `PR Contract` included), the coordinator squash-merges it without asking Sean, then reports the squash message and the PR link. The coordinator is the session Sean is talking to; a dispatched Lead or Worker never merges and reports `blocked: ready-to-merge` instead. Ask Sean first, showing the final squash message, in three cases: the PR touches a behaviour contract entry or an anchor test; a check before the merge turns up something that needs his ruling; or it is a Dependabot PR (below).
 
 Supply the intended squash message explicitly: use `gh pr merge --squash --subject <subject> --body-file <file>`, with the file containing only the body of the `## Squash message` section (per `AGENTS.md > Pull request delivery contract`). Without `--body`, GitHub uses the PR title and entire PR body for the squash commit, including sections outside that message.
 

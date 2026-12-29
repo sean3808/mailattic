@@ -140,9 +140,9 @@ The round document contains one row per question and both client A trials, prese
 
 Tool-description explanations remain hypotheses until a controlled description change removes the observed behavior.
 
-## CoWork closeout
+## CoWork acceptance check
 
-Reopening Claude Desktop or CoWork is a closeout-only acceptance check, not a per-round step. The headless loop supplies iterative evidence; closeout confirms the long-running application still loads the final working-tree server configuration.
+Reopening Claude Desktop or CoWork is a check for the end of the work, not a per-round step. The headless loop supplies iterative evidence; this check confirms the long-running application still loads the final working-tree server configuration.
 
 ## 已知陷阱（2026-10-23 自 lesson-lookup 搬入）
 

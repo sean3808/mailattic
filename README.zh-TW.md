@@ -116,7 +116,7 @@ PST 匯入要經由執行中的 Outlook，測試啟動器是 PowerShell。maildi
 
 ## 致謝
 
-開發流程使用 Matt Pocock 的 [skills](https://github.com/mattpocock/skills)。
+開發流程使用 [pstack](https://github.com/cursor/plugins)，檔案在 `.claude/`，依它自己的[授權](.claude/docs/harness/LICENSE-pstack)。先前使用 Matt Pocock 的 [skills](https://github.com/mattpocock/skills)。
 
 ## 授權
 

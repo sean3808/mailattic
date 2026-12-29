@@ -312,7 +312,7 @@ def test_quality_gate_document_publishes_four_routes() -> None:
     assert "is not release evidence" in normalized_document.lower()
     assert "current-task regression" in normalized_document
     assert "ordinary implementation feedback" in normalized_document
-    assert "full for medium/high closeout" in normalized_document
+    assert "full for merge evidence" in normalized_document
     assert "full-sequential for fallback and equivalence proof" in normalized_document
     assert RAW_PYTEST_COMMAND not in document
 

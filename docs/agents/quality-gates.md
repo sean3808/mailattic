@@ -19,11 +19,9 @@ test-executor -NoWait
 
   It picks the first free lane that service-host-211 has registered for this project. Leave `-Lane` out: naming a remote lane is refused with exit 64. Exit 75 means no lane could take the run (all busy, unreachable or disabled): nothing was tested, so send it again later. Do not use `-Snapshot`: it tests the working tree, not the commit.
 
-A Test Runner green only gives an early result: `/closeout`, merge and release still accept only `hosted-full`.
+A Test Runner green only gives an early result: merge and release still accept only `hosted-full`.
 
-## Reusing a hosted Full at closeout
-
-Before `/closeout`, run `uv run python scripts/record_ci_green_tree.py` to record a matching successful GitHub-hosted Full run. The script only reads existing CI results; it neither waits for nor triggers CI, so run it after the branch is pushed and its `hosted-full` job has finished. If no record matches, closeout does not run the full suite on this computer: it calls `test-executor`, which occupies a Test Runner lane for a whole run, and the full-suite cell still does not pass because `accept_green_lanes` accepts only `gha-windows`. So wait for a green `hosted-full`, record it with the command above, and only then run closeout. A reused green tree does not run the gitignored local-only tests `tests/test_recipient_rebuild_audit.py` and `tests/test_recipient_rebuild_apply.py`; run them with `-Route Targeted` when a change touches recipient rebuild.
+The hosted run does not have the gitignored local-only tests `tests/test_recipient_rebuild_audit.py` and `tests/test_recipient_rebuild_apply.py`; run them with `-Route Targeted` when a change touches recipient rebuild.
 
 ## Commit-time preconditions
 
@@ -45,7 +43,7 @@ whether a commit is prepared from an AI agent or a plain terminal.
 
 Run every route from the repository root through the canonical launcher,
 `scripts\invoke-pytest.ps1`. It is the single public interface for agent
-feedback, closeout, and release — do not hand-assemble the underlying
+feedback, merge evidence, and release — do not hand-assemble the underlying
 locked, exact `uv run` pytest invocation anywhere else. The launcher
 resolves the repository root regardless of the caller's working directory,
 points TEMP/TMP/TMPDIR/UV_CACHE_DIR/XDG_CACHE_HOME/PRE_COMMIT_HOME at
@@ -107,7 +105,7 @@ pwsh -NoProfile -File scripts\invoke-pytest.ps1 -Route Quick
 
 Because Quick skips `tests/test_report_diff_coverage.py` (marked `slow`, #12),
 a change to `scripts/report-diff-coverage.ps1` runs
-`-Route Targeted tests\test_report_diff_coverage.py` before closeout.
+`-Route Targeted tests\test_report_diff_coverage.py` before the merge.
 
 ### full
 
@@ -175,7 +173,7 @@ contract — it would invalidate the numbers.
 
 An agent uses targeted for current-task regression, quick for ordinary
 implementation feedback on a machine other than this computer,
-full for medium/high closeout (from CI's
+full for merge evidence (from CI's
 `hosted-full`, not this computer), full-sequential
 for fallback and equivalence proof, and full-coverage only through
 `scripts\report-diff-coverage.ps1` (or the `measure-test-metrics` CI job). `quick` is not release evidence, and no
@@ -448,7 +446,7 @@ under review.
 **This gate is not a release precondition.** `scripts/release.ps1` stays
 runnable while the advisory service is unreachable; a release must not become
 impossible because someone else's host is down. Run this gate during dependency
-updates and at closeout instead.
+updates and before merging a dependency change instead.
 
 ### Commit blocklist guard
 

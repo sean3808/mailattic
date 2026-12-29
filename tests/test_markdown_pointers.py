@@ -96,7 +96,17 @@ def dead_pointers(root: Path, files: list[Path]) -> set[tuple[str, str]]:
 
 def _tracked_markdown() -> list[Path]:
     names = subprocess.run(
-        ["git", "-c", "core.quotepath=false", "ls-files", "-z", "*.md"],
+        # .claude/ holds pstack as published: its links assume the plugin layout,
+        # and an edited file stops being updated (docs/agents/skill-sets.md).
+        [
+            "git",
+            "-c",
+            "core.quotepath=false",
+            "ls-files",
+            "-z",
+            "*.md",
+            ":!.claude/",
+        ],
         cwd=REPO_ROOT,
         check=True,
         capture_output=True,
