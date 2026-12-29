@@ -41,7 +41,7 @@ uv run python -X utf8 scripts/verify_real_mail.py     # 約半分鐘
 
 ## 證據
 
-`.project-runtime/verify-mailattic/summary-<時間>.json`：commit、結束碼、每項比了幾筆錯幾筆。清理不會刪它。票上只寫檢查名稱與結果。
+`.project-runtime/verify-mailattic/summary-<時間>-<PID>.json`：commit、結束碼、每項比了幾筆錯幾筆。清理不會刪它。票上只寫檢查名稱與結果。
 
 ## 涵蓋的功能
 

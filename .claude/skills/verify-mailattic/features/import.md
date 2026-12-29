@@ -18,7 +18,7 @@
 Preconditions: `maildir_root` 有最近的信。
 
 - **匯入**：`import accounts for every file`、`import has no failures`、`every message is stored`。
-- **欄位**：`sent time`、`sender`、`subject`、`recipients`。
+- **欄位**：`sent time`、`sender`、`subject`、`To`、`Cc`。
 - **附件**：`attachment bytes`。
 
 ## Gotchas
