@@ -94,6 +94,8 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
       - name: Build the wheel
+        env:
+          MAILATTIC_BUILD_LABEL: ci-build-${{ github.sha }}
         run: uv build
 
       # Installs the wheel that was just built -- not the working tree -- so a
@@ -114,6 +116,8 @@ jobs:
           $env:PATH = "$binDir;$env:PATH"
           bes --help
           bes-mcp --help
+          $version = bes --version
+          if ($version -cne "ci-build-$env:GITHUB_SHA") { throw "bes --version printed '$version'" }
 
   hosted-full:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false

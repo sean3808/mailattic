@@ -262,12 +262,24 @@ function Assert-InstalledRelease {
         [string]$SourceRoot,
         [Parameter(Mandatory)]
         [string]$InstalledPackageRoot,
-        [string]$BesExecutable = 'bes'
+        [Parameter(Mandatory)]
+        [string]$Tag,
+        [Parameter(Mandatory)]
+        [string]$BesExecutable
     )
 
     @(& $BesExecutable --help 2>&1) | Out-Null
     if ($LASTEXITCODE -ne 0) {
         throw "Global bes --help failed with exit code $LASTEXITCODE."
+    }
+
+    $versionOutput = @(& $BesExecutable --version 2>&1)
+    if ($LASTEXITCODE -ne 0) {
+        throw "Global bes --version failed with exit code $LASTEXITCODE."
+    }
+    $installedVersion = (($versionOutput | ForEach-Object { $_.ToString() }) -join [Environment]::NewLine).Trim()
+    if ($installedVersion -cne $Tag) {
+        throw "Global bes --version reports '$installedVersion', expected '$Tag'."
     }
 
     $manifestParameters = @{
@@ -543,7 +555,9 @@ function Invoke-ReleaseTests {
 function Invoke-GlobalReinstall {
     param(
         [Parameter(Mandatory)]
-        [string]$RepoRoot
+        [string]$RepoRoot,
+        [Parameter(Mandatory)]
+        [string]$Tag
     )
 
     $reinstallPath = [IO.Path]::GetFullPath(
@@ -553,7 +567,7 @@ function Invoke-GlobalReinstall {
         throw "Global reinstall script was not found: $reinstallPath"
     }
 
-    & $reinstallPath
+    & $reinstallPath -Tag $Tag
     if (-not $?) {
         throw 'reinstall-global.ps1 failed.'
     }
@@ -673,7 +687,7 @@ function Invoke-BesRelease {
     Invoke-ReleaseTests -RepoRoot $resolvedRoot -Commit $releaseCommit
 
     Write-ReleaseStage -Number 3 -Message 'Reinstall global bes'
-    Invoke-GlobalReinstall -RepoRoot $resolvedRoot
+    Invoke-GlobalReinstall -RepoRoot $resolvedRoot -Tag $Tag
 
     Write-ReleaseStage -Number 4 -Message 'Verify installed snapshot'
     $installedPackage = Get-InstalledPackagePath
@@ -681,6 +695,11 @@ function Invoke-BesRelease {
     $verificationParameters = @{
         SourceRoot = $sourcePackage
         InstalledPackageRoot = $installedPackage
+        Tag = $Tag
+        # The bes of this very install: PATH may find another one first.
+        BesExecutable = [IO.Path]::GetFullPath(
+            (Join-Path $installedPackage '..\..\..\Scripts\bes.exe')
+        )
     }
     $manifestHash = Assert-InstalledRelease @verificationParameters
     Assert-ReleaseSnapshot -RepoRoot $resolvedRoot -ExpectedCommit $releaseCommit

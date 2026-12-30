@@ -93,6 +93,15 @@ _READONLY_COMMANDS = frozenset(
 )
 
 
+def _build_label() -> str:
+    """What `bes --version` prints: the label hatch_build.py put into this wheel."""
+    try:
+        label = Path(__file__).with_name("build_label.txt").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return "unreleased (no build record)"
+    return label.strip()
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="mailattic",
@@ -101,6 +110,12 @@ def build_parser() -> argparse.ArgumentParser:
             f"Set the environment variable {ENV_VAR_READONLY}=1 to allow query "
             "commands only; every other command is then refused with exit 2."
         ),
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=_build_label(),
+        help="Print the release this bes was built from and exit.",
     )
     subparsers = parser.add_subparsers(dest="command")
 

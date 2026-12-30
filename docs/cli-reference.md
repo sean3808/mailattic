@@ -33,6 +33,19 @@
 | `db prune-cas` | 刪除 CAS 驗證標記的壞檔；僅刪除符合 CAS 形狀但內容雜湊不符的壞檔；若根目錄存在非 CAS 檔則拒絕執行 exit 1，絕不刪除資料庫或非附件檔。**破壞性**，要求顯式確認（非 TTY 且無 `--yes` 則拒絕刪除 exit 1） | `--attachment-root <path>` / `--yes` |
 | `rebuild` | 災難復原**深層 fallback** 編排（DB 連同所有備份皆失時才用；首選仍是還原 DB 備份＝restore）。phase-based：preflight guard（擋 /mnt、驗 PST 存在、**每顆 PST 都掛在執行中的 Outlook**）→ coverage-report → import（PST，走 `import` 的 Outlook 抽取層）→ backfill（IMAP 最近窗口）→ verify-cas → validate。正典程序見 [rebuild-db-from-pst.md](rebuild-db-from-pst.md) | `--all`（不加 `--resume` 即新的一輪，重寫 checkpoint）/ `--resume`（先核對 checkpoint 與 stage DB / `--pst` 同輪，不符 exit 1 並印復原動作；一律重跑 preflight）/ `<phase>` / `--work-dir <path>` / `--pst <file>`（多值）|
 
+## `bes --version`
+
+印出這個 `bes` 是哪一次建出來的，只印一行。不需要 git、網路、信庫或設定，`MAILATTIC_READONLY=1` 時也能用。
+
+| 輸出 | 意思 |
+|---|---|
+| `bes-v2026.07.18.1` | 正式發行的編號；或用安裝腳本從乾淨、正好在該 tag 上的 checkout 裝的 |
+| `unreleased (commit <sha>)` | 用安裝腳本裝的未發行版本 |
+| `unreleased (commit <sha>, uncommitted changes)` | 同上，建置時 working tree 有未提交或未追蹤的檔 |
+| `unreleased (no build record)` | 建置時沒有給編號：`uv run bes`（working tree）、直接 `uv build` 等 |
+
+編號在建置時寫進安裝檔，來源見 [global-install-and-release.md](global-install-and-release.md#版本編號)。
+
 ## 唯讀開關 `MAILATTIC_READONLY`（公開 `#260`）
 
 評測或試驗時要求 agent「只讀信庫」，就在它的環境設 `MAILATTIC_READONLY=1`：`bes` 只准下表的查詢指令，其餘一律拒絕。沒設這個變數時，行為不變。

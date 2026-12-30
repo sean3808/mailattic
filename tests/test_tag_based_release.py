@@ -256,17 +256,40 @@ def test_package_manifest_excludes_cache_files(tmp_path: Path):
 def test_installed_release_requires_bes_help_and_matching_package(tmp_path: Path):
     source, installed = _make_matching_package_trees(tmp_path)
     fake_bes = tmp_path / "bes.cmd"
-    fake_bes.write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+    fake_bes.write_text(
+        '@echo off\r\nif "%1"=="--version" echo bes-v2026.07.18.1\r\nexit /b 0\r\n',
+        encoding="utf-8",
+    )
 
     result = _run_release_function(
         "Assert-InstalledRelease "
         f"-SourceRoot {ps_quote(source)} "
         f"-InstalledPackageRoot {ps_quote(installed)} "
+        "-Tag bes-v2026.07.18.1 "
         f"-BesExecutable {ps_quote(fake_bes)}"
     )
 
     assert result.returncode == 0, result.stderr
     assert len(result.stdout.strip()) == 64
+
+
+def test_installed_release_rejects_a_bes_of_another_version(tmp_path: Path):
+    source, installed = _make_matching_package_trees(tmp_path)
+    fake_bes = tmp_path / "bes.cmd"
+    fake_bes.write_text(
+        "@echo off\r\necho unreleased\r\nexit /b 0\r\n", encoding="utf-8"
+    )
+
+    result = _run_release_function(
+        "Assert-InstalledRelease "
+        f"-SourceRoot {ps_quote(source)} "
+        f"-InstalledPackageRoot {ps_quote(installed)} "
+        "-Tag bes-v2026.07.18.1 "
+        f"-BesExecutable {ps_quote(fake_bes)}"
+    )
+
+    assert result.returncode != 0
+    assert "reports 'unreleased'" in result.stderr
 
 
 def test_installed_release_rejects_failed_bes_help(tmp_path: Path):
@@ -278,6 +301,7 @@ def test_installed_release_rejects_failed_bes_help(tmp_path: Path):
         "Assert-InstalledRelease "
         f"-SourceRoot {ps_quote(source)} "
         f"-InstalledPackageRoot {ps_quote(installed)} "
+        "-Tag bes-v2026.07.18.1 "
         f"-BesExecutable {ps_quote(fake_bes)}"
     )
 
@@ -430,8 +454,8 @@ function New-GitHubRelease {
 {tests_override}
 {github_release_override}
 function Invoke-GlobalReinstall {{
-    param([string]$RepoRoot)
-    Write-Host 'OVERRIDE_REINSTALL'
+    param([string]$RepoRoot, [string]$Tag)
+    Write-Host "OVERRIDE_REINSTALL $Tag"
 }}
 function Get-InstalledPackagePath {{
     return {ps_quote(installed_path)}
@@ -442,7 +466,7 @@ function Assert-InstalledRelease {{
         [string]$InstalledPackageRoot,
         [string]$BesExecutable = 'bes'
     )
-    Write-Host 'OVERRIDE_VERIFY'
+    Write-Host "OVERRIDE_VERIFY $BesExecutable"
     return '{"a" * 64}'
 }}
 """
@@ -532,6 +556,10 @@ def test_release_orchestration_orders_stages_and_pushes_annotated_tag(
     ]
     positions = [result.stdout.index(marker) for marker in stage_markers]
     assert positions == sorted(positions)
+    assert f"OVERRIDE_REINSTALL {tag}" in result.stdout
+    # Lib/site-packages/mailattic -> Scripts/bes.exe of the same environment.
+    own_bes = (repo / "src/mailattic/../../../Scripts/bes.exe").resolve()
+    assert f"OVERRIDE_VERIFY {own_bes}" in result.stdout
     assert (tmp_path / "ssot/SKILL.md").read_text(
         encoding="utf-8"
     ) == "released skill\n"
@@ -879,16 +907,21 @@ def test_global_reinstall_invokes_repo_script_by_absolute_path(tmp_path: Path):
     invocation_log = tmp_path / "reinstall-path.txt"
     reinstall = repo / "scripts" / "reinstall-global.ps1"
     reinstall.write_text(
+        "param([string]$Tag)\n"
         f"[IO.File]::WriteAllText({ps_quote(invocation_log)}, "
-        "$MyInvocation.MyCommand.Path)\n",
+        '"$($MyInvocation.MyCommand.Path)`n$Tag")\n',
         encoding="utf-8",
     )
 
-    result = _run_release_function(f"Invoke-GlobalReinstall -RepoRoot {ps_quote(repo)}")
+    result = _run_release_function(
+        f"Invoke-GlobalReinstall -RepoRoot {ps_quote(repo)} -Tag bes-v2026.07.18.1"
+    )
 
     assert result.returncode == 0, result.stderr
-    assert Path(invocation_log.read_text(encoding="utf-8")).is_absolute()
-    assert Path(invocation_log.read_text(encoding="utf-8")) == reinstall
+    path, tag = invocation_log.read_text(encoding="utf-8").splitlines()
+    assert Path(path).is_absolute()
+    assert Path(path) == reinstall
+    assert tag == "bes-v2026.07.18.1"
 
 
 def _write_release_evidence(
