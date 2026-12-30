@@ -1,8 +1,9 @@
 ---
 id: D-20261106-2
 date: 2026-11-06
-status: accepted
+status: superseded
 title: skill→SSOT 部署只在發行時跑，拿掉 main commit 的 git hook
+superseded_by: D-20261230-1
 ---
 
 ## Context

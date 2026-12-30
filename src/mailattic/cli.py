@@ -89,6 +89,7 @@ _READONLY_COMMANDS = frozenset(
         "show-draft",
         "list-drafts",
         "identity list",
+        "skill-path",
     }
 )
 
@@ -100,6 +101,33 @@ def _build_label() -> str:
     except FileNotFoundError:
         return "unreleased (no build record)"
     return label.strip()
+
+
+def _skill_folder() -> Path | None:
+    """The `mailattic` skill of this bes, or None when the folder is missing.
+
+    An installed bes carries the skill inside the package, so a link to it follows
+    every reinstall. An editable install has no packaged copy and uses the
+    checkout's `skills/mailattic/`.
+    """
+    package = Path(__file__).resolve().parent
+    candidates = [package / "skills" / "mailattic"]
+    if package.parent.name == "src":
+        candidates.append(package.parent.parent / "skills" / "mailattic")
+    return next((c for c in candidates if (c / "SKILL.md").is_file()), None)
+
+
+def _handle_skill_path(_args: argparse.Namespace) -> int:
+    skill = _skill_folder()
+    if skill is None:
+        print(
+            "error: the mailattic skill folder of this bes is missing; "
+            "reinstall the tool",
+            file=sys.stderr,
+        )
+        return 1
+    print(skill)
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -118,6 +146,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the release this bes was built from and exit.",
     )
     subparsers = parser.add_subparsers(dest="command")
+
+    skill_path_parser = subparsers.add_parser(
+        "skill-path",
+        help="Print the folder of the mailattic agent skill of this bes.",
+    )
+    skill_path_parser.set_defaults(handler=_handle_skill_path)
 
     init_parser = subparsers.add_parser(
         "init-db",

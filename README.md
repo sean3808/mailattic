@@ -44,6 +44,22 @@ The config file is `%APPDATA%\mailattic\config.toml`, or the file `MAILATTIC_CON
 
 The global `bes` is a snapshot of the build, so run the script again after you pull new code. Removal and the database path order are in [`docs/global-install-and-release.md`](docs/global-install-and-release.md). To register the MCP server with Claude Desktop, add a stdio server to `claude_desktop_config.json` whose command is `uv run --project <repo> python -m mailattic.mcp_server` (quit Claude Desktop from the tray before editing the file, then restart it).
 
+## Agent skill
+
+The `mailattic` skill tells an agent how to use `bes`: how to search, how to read a result that looks right but is not, and what it must never do when replying or sending. It is installed together with `bes`, so it always matches the `bes` you run. `bes skill-path` prints its folder.
+
+- **Claude Code**: link that folder into the skills folder of your user profile (or of one project):
+
+  ```powershell
+  New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
+  New-Item -ItemType Junction -Path "$HOME\.claude\skills\mailattic" -Target (bes skill-path)
+  ```
+
+  The link keeps working after you reinstall `bes` and then shows the new skill. If something is already at that path, remove it first. A link is removed with `(Get-Item "$HOME\.claude\skills\mailattic").Delete()`.
+- **Other agents**: point the agent at `SKILL.md` in the printed folder. The files it refers to are in the same folder.
+
+Nothing creates the link for you.
+
 ## Why query an archive
 
 Most email tools for AI agents are live proxies. The agent asks, the server connects to IMAP or Gmail, and the answer can only come from mail the server still holds. That fails for a quote from five years ago, for a mailbox that was only ever downloaded over POP, and for old mail on a server with a retention limit. The only copy of that mail is an archive on someone's disk, and that archive is what mailattic queries.

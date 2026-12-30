@@ -1,4 +1,4 @@
-"""`bes --version`: the label the install scripts compute and the wheel carries."""
+"""What the wheel carries: the `bes --version` label and the `mailattic` skill."""
 
 from __future__ import annotations
 
@@ -135,14 +135,33 @@ def _build_wheel(source: Path, out: Path, label: str | None) -> zipfile.ZipFile:
 
 
 @pytest.mark.release
-def test_built_wheel_carries_the_label_and_leaves_no_file_behind(
+def test_built_wheel_carries_the_label_and_the_skill_and_leaves_no_file_behind(
     tmp_path: Path,
 ) -> None:
     source = _source_copy(tmp_path / "source")
+    skill = source / "skills" / "mailattic"
+    released = {
+        f"mailattic/skills/mailattic/{path.relative_to(skill).as_posix()}": (
+            path.read_bytes()
+        )
+        for path in skill.rglob("*")
+        if path.is_file()
+    }
+    # Local files git ignores must stay out of the wheel.
+    (skill / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    cache = skill / "scripts" / "__pycache__"
+    cache.mkdir()
+    (cache / "ball-in-court.cpython-313.pyc").write_bytes(b"cache")
     before = sorted(source.rglob("*"))
 
     with _build_wheel(source, tmp_path / "labelled", TAG) as wheel:
         assert wheel.read("mailattic/build_label.txt").decode().strip() == TAG
+        packaged = {
+            name: wheel.read(name)
+            for name in wheel.namelist()
+            if name.startswith("mailattic/skills/")
+        }
+        assert packaged == released
     with _build_wheel(source, tmp_path / "plain", None) as wheel:
         assert "mailattic/build_label.txt" not in wheel.namelist()
     assert sorted(source.rglob("*")) == before

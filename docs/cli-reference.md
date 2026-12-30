@@ -10,6 +10,7 @@
 
 | 子命令 | 用途 | 主要 flag |
 |---|---|---|
+| `skill-path` | 印出這個 `bes` 的 `mailattic` agent skill 資料夾（絕對路徑）。安裝版是套件裡的副本，重裝後路徑不變；editable 安裝印 repo 的 `skills/mailattic/`。不需要信庫與設定；資料夾不在時 exit 1 | （無） |
 | `init-db` | 建 schema（首次部署或新 DB） | `--database <path>` |
 | `import` | 透過已啟動 Outlook profile 的 recipient table，從已掛載 PST 匯入郵件到 DB；或用 `--maildir` 從本機 maildir 匯入（不需 Outlook / readpst） | `--file <file>`（可重複）/ `--directory <dir>`（可重複）/ `--maildir <account-root>` / `--account-email <addr>` / `--database <path>` / `--attachment-root <path>` / `--json` |
 | `search` | FTS5 + 結構化欄位混合查詢；`--full-body --json` 時升級成 ingestion-grade 輸出；`--json` 每筆帶 RFC `message_id`（沒有的信為 `null`）；零筆時 stderr 顯示最後成功同步時間及同步狀態警告，結果被 `--limit` 截斷時顯示提示 | `--keyword` / `--sender` / `--recipient` / `--sender-domain` / `--recipient-domain` / `--participants-domain` / `--from-date` / `--to-date` / `--attachment-name` / `--limit N` / `--json` / `--full-body` |
@@ -52,7 +53,7 @@
 
 | 放行 | 拒絕 |
 |---|---|
-| `search`、`attachments`（含 `--copy-to`）、`show`、`thread`、`contact-history`、`show-draft`、`list-drafts`、`identity list` | 其餘全部，含 `--dry-run`、`export-original`（會連伺服器或 Outlook）與 `db` 底下的每個指令 |
+| `search`、`attachments`（含 `--copy-to`）、`show`、`thread`、`contact-history`、`show-draft`、`list-drafts`、`identity list`、`skill-path` | 其餘全部，含 `--dry-run`、`export-original`（會連伺服器或 Outlook）與 `db` 底下的每個指令 |
 
 - 放行的條件：不改信庫、附件庫與草稿，也不連郵件伺服器或 Outlook。清單是 `cli.py` 的 `_READONLY_COMMANDS`；新指令沒列進去就會被拒絕。
 - 被拒時 exit 2，原因寫到 stderr，stdout 不輸出（帶 `--json` 也一樣）。拒絕發生在開檔、連線與寫入之前。

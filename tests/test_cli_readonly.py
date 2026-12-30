@@ -135,7 +135,7 @@ def test_same_call_does_connect_or_write_when_unset(
 
 
 # Every `bes` command, with arguments that get past argparse. A new command must
-# be added to one of the two tables, or the completeness test below goes red.
+# be added to one of these tables, or the completeness test below goes red.
 ALLOWED: dict[str, list[str]] = {
     "search": ["--keyword", "Original"],
     "attachments": [],
@@ -146,6 +146,8 @@ ALLOWED: dict[str, list[str]] = {
     "list-drafts": [],
     "identity list": [],
 }
+# Allowed too, but takes no `--database`; tests/test_skill_path.py runs it.
+ALLOWED_WITHOUT_DATABASE = {"skill-path"}
 REFUSED: dict[str, list[str]] = {
     "init-db": [],
     "import": ["--file", "missing.pst"],
@@ -182,7 +184,9 @@ def _commands(parser: argparse.ArgumentParser, prefix: str = "") -> set[str]:
 
 def test_every_command_is_classified() -> None:
     assert ALLOWED.keys().isdisjoint(REFUSED)
-    assert _commands(build_parser()) == ALLOWED.keys() | REFUSED.keys()
+    assert _commands(build_parser()) == (
+        ALLOWED.keys() | ALLOWED_WITHOUT_DATABASE | REFUSED.keys()
+    )
 
 
 @pytest.mark.parametrize("command", ALLOWED)

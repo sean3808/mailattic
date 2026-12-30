@@ -19,10 +19,11 @@ their bodies, fixtures, parameters, or assertions.
 | tests/test_tag_based_release.py::test_tag_creation_failure_restores_prior_evidence_state[False] | release | 3.11 | Temporary repository and tag-creation failure subprocess flow. |
 | tests/test_tag_based_release.py::test_tag_creation_failure_restores_prior_evidence_state[True] | release | 3.05 | Temporary repository and tag-creation failure subprocess flow. |
 | tests/test_tag_based_release.py::test_push_failure_retains_local_tag_and_evidence_with_retry | release | 3.44 | Atomic remote push failure and local release evidence subprocess flow. |
+| tests/test_tag_based_release.py::test_release_stops_when_main_moves_during_the_skill_check | release | 14.54 | Release orchestration that stops when HEAD moves (#285; single-node run, 2026-12-30). |
 | tests/test_tag_based_release.py::test_global_reinstall_invokes_repo_script_by_absolute_path | release | 2.24 | Global installation subprocess orchestration. |
 | tests/test_tag_based_release.py::test_installer_composes_pre_commit_wrapper_and_raw_stdin_companion | release | 7.44 | Git-hook installer and temporary remote end-to-end flow. |
 | tests/test_tag_based_release.py::test_installer_preserves_explicit_default_core_hooks_path | release | 3.18 | Git-hook installer and temporary repository end-to-end flow. |
 | tests/test_tag_based_release.py::test_release_stops_before_reinstall_on_any_nonzero_launcher_exit[1-failed with exit code 1] | release | 4.93 | Release orchestration launcher-failure stop-before-reinstall subprocess flow. |
 | tests/test_tag_based_release.py::test_release_stops_before_reinstall_on_any_nonzero_launcher_exit[17-failed with exit code 17] | release | 4.06 | Release orchestration launcher-failure stop-before-reinstall subprocess flow. |
 | tests/test_tag_based_release.py::test_release_stops_before_reinstall_on_any_nonzero_launcher_exit[18-failed with exit code 18] | release | 4.19 | Release orchestration launcher-failure stop-before-reinstall subprocess flow. |
-| tests/test_build_label.py::test_built_wheel_carries_the_label_and_leaves_no_file_behind | release | 7.00 | Real `uv build` of a source copy, twice (#284; single-node run, 2026-12-30). |
+| tests/test_build_label.py::test_built_wheel_carries_the_label_and_the_skill_and_leaves_no_file_behind | release | 7.00 | Real `uv build` of a source copy, twice (#284, #285; single-node run, 2026-12-30). |

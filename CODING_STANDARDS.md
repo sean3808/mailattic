@@ -117,9 +117,9 @@ _Source: `06c5ec9` (#65)._
 
 ### D3 — Anything copied out of the repo is bounded by the git-tracked file list
 
-A directory `copytree` shipped `__pycache__`, `*.pyc` and `.env` to the SSOT. Enumerate with `git ls-files` (`tracked_skill_files`); on git failure or an empty list, skip conservatively.
+A directory `copytree` shipped `__pycache__`, `*.pyc` and `.env` into a copy outside the repo. Enumerate with `git ls-files` (`Assert-InstalledSkill` in `scripts/release.ps1`); on git failure or an empty list, copy nothing and fail any check that depends on the list.
 
-_Source: `0c306b0` (`scripts/deploy-skill-to-ssot.py`)._
+_Source: `0c306b0` (the release-time skill copy, removed by D-20261230-1)._
 
 ---
 
