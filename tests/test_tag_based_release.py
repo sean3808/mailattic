@@ -466,7 +466,7 @@ function Assert-InstalledRelease {{
         [string]$InstalledPackageRoot,
         [string]$BesExecutable = 'bes'
     )
-    Write-Host 'OVERRIDE_VERIFY'
+    Write-Host "OVERRIDE_VERIFY $BesExecutable"
     return '{"a" * 64}'
 }}
 """
@@ -557,6 +557,9 @@ def test_release_orchestration_orders_stages_and_pushes_annotated_tag(
     positions = [result.stdout.index(marker) for marker in stage_markers]
     assert positions == sorted(positions)
     assert f"OVERRIDE_REINSTALL {tag}" in result.stdout
+    # Lib/site-packages/mailattic -> Scripts/bes.exe of the same environment.
+    own_bes = (repo / "src/mailattic/../../../Scripts/bes.exe").resolve()
+    assert f"OVERRIDE_VERIFY {own_bes}" in result.stdout
     assert (tmp_path / "ssot/SKILL.md").read_text(
         encoding="utf-8"
     ) == "released skill\n"

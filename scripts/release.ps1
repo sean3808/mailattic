@@ -264,7 +264,8 @@ function Assert-InstalledRelease {
         [string]$InstalledPackageRoot,
         [Parameter(Mandatory)]
         [string]$Tag,
-        [string]$BesExecutable = 'bes'
+        [Parameter(Mandatory)]
+        [string]$BesExecutable
     )
 
     @(& $BesExecutable --help 2>&1) | Out-Null
@@ -695,6 +696,10 @@ function Invoke-BesRelease {
         SourceRoot = $sourcePackage
         InstalledPackageRoot = $installedPackage
         Tag = $Tag
+        # The bes of this very install: PATH may find another one first.
+        BesExecutable = [IO.Path]::GetFullPath(
+            (Join-Path $installedPackage '..\..\..\Scripts\bes.exe')
+        )
     }
     $manifestHash = Assert-InstalledRelease @verificationParameters
     Assert-ReleaseSnapshot -RepoRoot $resolvedRoot -ExpectedCommit $releaseCommit
