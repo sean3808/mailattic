@@ -288,6 +288,51 @@ function Assert-InstalledRelease {
     return Get-MatchingPackageManifest @manifestParameters
 }
 
+function Assert-InstalledSkill {
+    # The installed skill is exactly the tracked skills/mailattic/ of the release commit.
+    param(
+        [Parameter(Mandatory)]
+        [string]$RepoRoot,
+        [Parameter(Mandatory)]
+        [string]$SkillRoot
+    )
+
+    $prefix = 'skills/mailattic/'
+    $listed = (Invoke-GitCapture -RepoRoot $RepoRoot -Arguments @(
+        '-c', 'core.quotepath=false', 'ls-files', '--', $prefix
+    )).Output
+    $tracked = @($listed -split '\r?\n' | Where-Object { $_ })
+    if ($tracked.Count -eq 0) {
+        throw "No tracked skill files under $prefix."
+    }
+    if (-not (Test-Path -LiteralPath $SkillRoot -PathType Container)) {
+        throw "Installed skill folder is missing: $SkillRoot"
+    }
+
+    $expected = @($tracked | ForEach-Object { $_.Substring($prefix.Length) })
+    foreach ($relativePath in $expected) {
+        $installedFile = Join-Path $SkillRoot $relativePath
+        if (-not (Test-Path -LiteralPath $installedFile -PathType Leaf)) {
+            throw "Installed skill is missing '$relativePath'."
+        }
+        $sourceHash = (Get-FileHash -LiteralPath (Join-Path $RepoRoot "$prefix$relativePath")).Hash
+        if ($sourceHash -ne (Get-FileHash -LiteralPath $installedFile).Hash) {
+            throw "Installed skill mismatch for '$relativePath'."
+        }
+    }
+
+    # Running an installed script or compiling on install may leave __pycache__.
+    $root = (Resolve-Path -LiteralPath $SkillRoot).Path
+    $extra = @(
+        Get-ChildItem -LiteralPath $root -Recurse -File -Force |
+            ForEach-Object { [IO.Path]::GetRelativePath($root, $_.FullName).Replace('\', '/') } |
+            Where-Object { $_ -notmatch '(^|/)__pycache__/' -and $_ -cnotin $expected }
+    )
+    if ($extra.Count -gt 0) {
+        throw "Installed skill has files the release commit does not track: $($extra -join ', ')"
+    }
+}
+
 function Get-ReleaseEvidencePath {
     param(
         [Parameter(Mandatory)]
@@ -572,44 +617,6 @@ function Invoke-GlobalReinstall {
     }
 }
 
-function Sync-ReleaseSkill {
-    param([Parameter(Mandatory)][string]$RepoRoot)
-
-    Push-Location -LiteralPath $RepoRoot
-    $previousEncoding = $env:PYTHONIOENCODING
-    try {
-        $env:PYTHONIOENCODING = 'utf-8'
-        & uv run --locked --exact python scripts/deploy-skill-to-ssot.py --verify-required
-        if ($LASTEXITCODE -ne 0) {
-            throw "skill SSOT sync/verification failed with exit code $LASTEXITCODE."
-        }
-    } finally {
-        $env:PYTHONIOENCODING = $previousEncoding
-        Pop-Location
-    }
-}
-
-function Show-UncommittedSkillCopy {
-    # Reminder only (#256): the release is already pushed, so nothing here may fail it.
-    param([Parameter(Mandatory)][string]$RepoRoot)
-
-    Push-Location -LiteralPath $RepoRoot
-    $previousEncoding = $env:PYTHONIOENCODING
-    try {
-        $env:PYTHONIOENCODING = 'utf-8'
-        & uv run --locked --exact python scripts/deploy-skill-to-ssot.py --report-uncommitted
-        if ($LASTEXITCODE -ne 0) {
-            throw "exit code $LASTEXITCODE"
-        }
-    } catch {
-        Write-Host "[release] Could not check the downstream skill copy for uncommitted files: $($_.Exception.Message)"
-    } finally {
-        $global:LASTEXITCODE = 0
-        $env:PYTHONIOENCODING = $previousEncoding
-        Pop-Location
-    }
-}
-
 function New-ReleaseTag {
     param(
         [Parameter(Mandatory)]
@@ -699,18 +706,9 @@ function Invoke-BesRelease {
     $manifestHash = Assert-InstalledRelease @verificationParameters
     Assert-ReleaseSnapshot -RepoRoot $resolvedRoot -ExpectedCommit $releaseCommit
 
-    Write-ReleaseStage -Number 5 -Message 'Sync and verify skill SSOT'
-    try {
-        Sync-ReleaseSkill -RepoRoot $resolvedRoot
-        Assert-ReleaseSnapshot -RepoRoot $resolvedRoot -ExpectedCommit $releaseCommit
-    } catch {
-        throw (
-            "Global BES is already installed and verified; skill SSOT stage failed. " +
-            "No new release evidence/tag/push was produced; installation was not rolled back. " +
-            "Fix the cause and retry scripts/release.ps1 -Tag $Tag -Remote $Remote. " +
-            "Cause: $($_.Exception.Message)"
-        )
-    }
+    Write-ReleaseStage -Number 5 -Message 'Verify installed skill'
+    $installedSkill = Join-Path $installedPackage 'skills\mailattic'
+    Assert-InstalledSkill -RepoRoot $resolvedRoot -SkillRoot $installedSkill
 
     Write-ReleaseStage -Number 6 -Message 'Write local release evidence'
     $evidenceSnapshot = Get-ReleaseEvidenceSnapshot -RepoRoot $resolvedRoot
@@ -758,9 +756,6 @@ function Invoke-BesRelease {
             "Retry with: $retry. Cause: $($_.Exception.Message)"
         )
     }
-
-    # Before stage 9: a failed GitHub Release is retried by hand, not by this script.
-    Show-UncommittedSkillCopy -RepoRoot $resolvedRoot
 
     Write-ReleaseStage -Number 9 -Message 'Create GitHub Release'
     try {

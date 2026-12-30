@@ -115,6 +115,15 @@ jobs:
           bes --help
           bes-mcp --help
 
+      - name: Installed skill matches the commit
+        shell: pwsh
+        run: |
+          . ./scripts/release.ps1
+          $bin = (uv tool dir --bin).Trim()
+          $skill = & (Join-Path $bin 'bes.exe') skill-path
+          if ($LASTEXITCODE -ne 0) { throw "bes skill-path exited with $LASTEXITCODE" }
+          Assert-InstalledSkill -RepoRoot $PWD.Path -SkillRoot $skill
+
   hosted-full:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: windows-latest

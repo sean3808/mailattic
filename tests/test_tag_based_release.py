@@ -410,7 +410,6 @@ def _make_release_repo(tmp_path: Path) -> tuple[Path, Path]:
     scripts.mkdir()
     package.mkdir(parents=True)
     shutil.copy2(RELEASE_SCRIPT, scripts / "release.ps1")
-    shutil.copy2(REPO_ROOT / "scripts/deploy-skill-to-ssot.py", scripts)
     skill = repo / "skills/mailattic"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("released skill\n", encoding="utf-8")
@@ -482,7 +481,9 @@ def _run_release_driver(
     override_github_release: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     driver = tmp_path / "release-driver.ps1"
-    installed = repo / "src" / "mailattic"
+    installed = tmp_path / "installed"
+    if not installed.exists():
+        shutil.copytree(repo / "skills", installed / "skills")
     overrides = _release_test_overrides(
         installed,
         override_tests=override_tests,
@@ -491,7 +492,6 @@ def _run_release_driver(
     driver.write_text(
         f"""
 $ErrorActionPreference = 'Stop'
-$env:MAILATTIC_SKILL_SSOT = {ps_quote(tmp_path / "ssot")}
 . {ps_quote(repo / "scripts" / "release.ps1")}
 {overrides}
 {extra_script}
@@ -548,7 +548,7 @@ def test_release_orchestration_orders_stages_and_pushes_annotated_tag(
         "Verify tests (hosted-full, plus local-only Targeted)",
         "Reinstall global bes",
         "Verify installed snapshot",
-        "Sync and verify skill SSOT",
+        "Verify installed skill",
         "Write local release evidence",
         "Create annotated release tag",
         "Atomically push main and release tag",
@@ -557,9 +557,6 @@ def test_release_orchestration_orders_stages_and_pushes_annotated_tag(
     positions = [result.stdout.index(marker) for marker in stage_markers]
     assert positions == sorted(positions)
     assert f"OVERRIDE_REINSTALL {tag}" in result.stdout
-    assert (tmp_path / "ssot/SKILL.md").read_text(
-        encoding="utf-8"
-    ) == "released skill\n"
     local_commit = _assert_tag_pushed(repo, remote, tag)
     assert (
         json.loads(
@@ -569,130 +566,24 @@ def test_release_orchestration_orders_stages_and_pushes_annotated_tag(
     )
 
 
-@pytest.mark.parametrize("existing", ["missing", "stale", "matching"])
-def test_release_syncs_tracked_skill_only(tmp_path: Path, existing: str):
-    repo, _ = _make_release_repo(tmp_path)
-    ssot = tmp_path / "ssot"
-    ssot.mkdir()
-    (ssot / "unrelated.txt").write_text("keep", encoding="utf-8")
-    if existing != "missing":
-        (ssot / "SKILL.md").write_text(
-            "released skill\n" if existing == "matching" else "old", encoding="utf-8"
-        )
-    (repo / ".git/info/exclude").write_text("ignored.txt\n", encoding="utf-8")
-    (repo / "skills/mailattic/ignored.txt").write_text("secret")
-
-    result = _run_release_driver(tmp_path, repo)
-
-    assert result.returncode == 0, result.stderr
-    assert (ssot / "SKILL.md").read_text(encoding="utf-8") == "released skill\n"
-    assert (ssot / "unrelated.txt").read_text() == "keep"
-    assert not (ssot / "ignored.txt").exists()
-
-
-REMINDER = "Downstream skill copy has uncommitted files"
-
-
-def _make_downstream_repo(tmp_path: Path, content: str) -> Path:
-    """Make the deploy target its own git repo with one committed SKILL.md."""
-    ssot = tmp_path / "ssot"
-    ssot.mkdir()
-    _git(ssot, "init", "-b", "main")
-    _git(ssot, "config", "user.name", "Test")
-    _git(ssot, "config", "user.email", "test@example.com")
-    _git(ssot, "config", "core.autocrlf", "false")
-    (ssot / "SKILL.md").write_bytes(content.encode("utf-8"))
-    _git(ssot, "add", "SKILL.md")
-    _git(ssot, "commit", "-m", "previous release")
-    return ssot
-
-
-def test_release_lists_uncommitted_downstream_skill_files(tmp_path: Path):
-    repo, _ = _make_release_repo(tmp_path)
-    ssot = _make_downstream_repo(tmp_path, "old\n")
-    (ssot / "someone-elses.txt").write_text("not deployed", encoding="utf-8")
-
-    result = _run_release_driver(tmp_path, repo)
-
-    assert result.returncode == 0, result.stderr
-    reminder = result.stdout.partition(REMINDER)[2]
-    assert "SKILL.md" in reminder
-    assert "someone-elses.txt" not in result.stdout
-
-
-def test_release_is_silent_when_downstream_skill_is_committed(tmp_path: Path):
-    repo, _ = _make_release_repo(tmp_path)
-    released = (repo / "skills/mailattic/SKILL.md").read_bytes().decode("utf-8")
-    _make_downstream_repo(tmp_path, released)
-
-    result = _run_release_driver(tmp_path, repo)
-
-    assert result.returncode == 0, result.stderr
-    assert REMINDER not in result.stdout
-    assert "Could not check" not in result.stdout
-
-
-def test_release_completes_when_downstream_is_not_a_git_repo(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    # tmp_path sits inside this repo, so stop git from finding it above the target.
-    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", tmp_path.as_posix())
-    repo, _ = _make_release_repo(tmp_path)
-
-    result = _run_release_driver(tmp_path, repo)
-
-    assert result.returncode == 0, result.stderr
-    assert REMINDER not in result.stdout
-    assert "Could not check" not in result.stdout
-    assert "[release] Complete:" in result.stdout
-
-
-def test_release_completes_when_the_reminder_itself_fails(tmp_path: Path):
-    repo, _ = _make_release_repo(tmp_path)
-    deploy = repo / "scripts/deploy-skill-to-ssot.py"
-    deploy.write_text(
-        deploy.read_text(encoding="utf-8").replace(
-            'if __name__ == "__main__":',
-            "def report_uncommitted(): raise OSError('probe broke')\n\n"
-            'if __name__ == "__main__":',
-        ),
-        encoding="utf-8",
-    )
-    _git(repo, "add", "scripts/deploy-skill-to-ssot.py")
-    _git(repo, "commit", "-m", "inject reminder failure")
-
-    result = _run_release_driver(tmp_path, repo)
-
-    assert result.returncode == 0, result.stderr
-    assert "Could not check the downstream skill copy" in result.stdout
-    assert "[release] Complete:" in result.stdout
-
-
 @pytest.mark.parametrize(
-    ("fault", "detail"),
+    ("path", "content", "detail"),
     [
-        (
-            "def fail_copy(*args): raise OSError('copy failed')\n"
-            "shutil.copy2 = fail_copy",
-            "copy failed",
-        ),
-        ("def is_on_main(*args): return False", "sync skipped"),
-        ("def deploy(*args): pass", "tracked contents differ"),
+        ("SKILL.md", None, "Installed skill is missing 'SKILL.md'"),
+        ("SKILL.md", "old skill\n", "Installed skill mismatch for 'SKILL.md'"),
+        ("leftover.md", "old\n", "does not track: leftover.md"),
     ],
 )
-def test_skill_failure_stops_release_before_success_artifacts(
-    tmp_path: Path, fault: str, detail: str
+def test_wrong_installed_skill_stops_release_before_success_artifacts(
+    tmp_path: Path, path: str, content: str | None, detail: str
 ):
     repo, remote = _make_release_repo(tmp_path)
-    deploy = repo / "scripts/deploy-skill-to-ssot.py"
-    deploy.write_text(
-        deploy.read_text(encoding="utf-8").replace(
-            'if __name__ == "__main__":', f'{fault}\n\nif __name__ == "__main__":'
-        ),
-        encoding="utf-8",
-    )
-    _git(repo, "add", "scripts/deploy-skill-to-ssot.py")
-    _git(repo, "commit", "-m", "inject boundary failure")
+    skill = tmp_path / "installed/skills/mailattic"
+    shutil.copytree(repo / "skills/mailattic", skill)
+    if content is None:
+        (skill / path).unlink()
+    else:
+        (skill / path).write_text(content, encoding="utf-8")
     evidence = repo / ".git/bes-release-state.json"
     evidence.write_bytes(b'{"previous":true}\n')
 
@@ -700,8 +591,6 @@ def test_skill_failure_stops_release_before_success_artifacts(
 
     assert result.returncode != 0
     assert detail in result.stderr
-    assert "already installed" in result.stderr
-    assert "retry scripts/release.ps1" in result.stderr
     assert evidence.read_bytes() == b'{"previous":true}\n'
     assert not _git(repo, "tag", "--list").stdout.strip()
     assert not _git(repo, "ls-remote", str(remote), "refs/tags/*").stdout.strip()
@@ -1222,14 +1111,11 @@ def test_archive_automation_is_scoped_to_skill_publication_only():
     }
 
     assert "publish-cli-on-archive" not in local_hooks
-    # D-20261106-2: the skill reaches the SSOT only through a release, so it always
-    # pairs with the installed bes of that release; no git hook deploys it earlier.
+    # D-20261230-1: the skill ships inside the package; nothing copies it elsewhere.
     assert "deploy-skill-to-ssot" not in local_hooks
     hook_types = config.get("default_install_hook_types", [])
     assert "post-commit" not in hook_types
     assert "post-merge" not in hook_types
-    release = (REPO_ROOT / "scripts" / "release.ps1").read_text(encoding="utf-8")
-    assert "scripts/deploy-skill-to-ssot.py --verify-required" in release
     assert not (REPO_ROOT / "scripts" / "publish-cli-on-archive.py").exists()
 
 
