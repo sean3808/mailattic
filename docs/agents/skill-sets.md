@@ -15,6 +15,7 @@
 2. **實際操作**：改了 `src/` 就跑 `uv run python -X utf8 scripts/verify_real_mail.py`，結束碼要是 0；它沒涵蓋的部分照 [`verify-mailattic`](../../.claude/skills/verify-mailattic/SKILL.md) 另外走一遍。改別的程式就實際執行那支程式。真實信件與跑出來的證據只留本機，票上只寫檢查名稱與結果。
 3. **審查**：改動會覆寫或刪除檔案與資料（同步、匯入、重建、遷移、回補、匯出），或會對外寄送時，由沒寫這段程式的 agent 審（`interrogate`）。別家模型審比較好；沒有就派新的 agent，票上寫明是同一家，不擋合併。修了嚴重問題才複審。
 4. **行為契約**：動到契約條目或它的錨點測試，照 [`AGENTS.md` 的行為契約段](../../AGENTS.md#behaviour-contracts-行為契約)。
+5. **註解**：送審前照 `.claude/skills/no-comments/SKILL.md` 跑一次，只清這次改到的程式，票上寫刪了幾條。說明業務理由的註解先搬進測試或決策紀錄，搬不了就留著。
 
 派審查時逐字附上這一段（PC-043）：
 
