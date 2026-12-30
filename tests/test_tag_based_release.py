@@ -471,6 +471,11 @@ function Assert-InstalledRelease {{
 """
 
 
+def _installed_package(tmp_path: Path) -> Path:
+    """Where the driver's fake install is, laid out as `uv tool install` does."""
+    return tmp_path / "tool" / "Lib" / "site-packages" / "mailattic"
+
+
 def _run_release_driver(
     tmp_path: Path,
     repo: Path,
@@ -481,7 +486,7 @@ def _run_release_driver(
     override_github_release: bool = True,
 ) -> subprocess.CompletedProcess[str]:
     driver = tmp_path / "release-driver.ps1"
-    installed = tmp_path / "installed"
+    installed = _installed_package(tmp_path)
     if not installed.exists():
         shutil.copytree(repo / "skills", installed / "skills")
     overrides = _release_test_overrides(
@@ -557,8 +562,8 @@ def test_release_orchestration_orders_stages_and_pushes_annotated_tag(
     positions = [result.stdout.index(marker) for marker in stage_markers]
     assert positions == sorted(positions)
     assert f"OVERRIDE_REINSTALL {tag}" in result.stdout
-    # Lib/site-packages/mailattic -> Scripts/bes.exe of the same environment.
-    own_bes = (repo / "src/mailattic/../../../Scripts/bes.exe").resolve()
+    # The bes of the environment that holds the installed package, not PATH's.
+    own_bes = tmp_path / "tool" / "Scripts" / "bes.exe"
     assert f"OVERRIDE_VERIFY {own_bes}" in result.stdout
     local_commit = _assert_tag_pushed(repo, remote, tag)
     assert (
@@ -581,7 +586,7 @@ def test_wrong_installed_skill_stops_release_before_success_artifacts(
     tmp_path: Path, path: str, content: str | None, detail: str
 ):
     repo, remote = _make_release_repo(tmp_path)
-    skill = tmp_path / "installed/skills/mailattic"
+    skill = _installed_package(tmp_path) / "skills/mailattic"
     shutil.copytree(repo / "skills/mailattic", skill)
     if content is None:
         (skill / path).unlink()
