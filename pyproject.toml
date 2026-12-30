@@ -110,8 +110,18 @@ beautifulsoup4 = "bs4"
 [tool.deptry.per_rule_ignores]
 DEP002 = ["tzdata"]
 
+# `uv build` makes the wheel from the sdist, so what stays out here never ships.
+# Named explicitly: hatchling drops every .gitignore rule when the checkout path
+# itself matches one (e.g. a checkout under .project-runtime/ or .worktrees/).
+[tool.hatch.build.targets.sdist]
+exclude = ["skills/**/.env*", "skills/**/*.pyc"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/mailattic"]
+
+# The agent skill ships in the package (D-20261230-1); skills/mailattic/ stays the only source.
+[tool.hatch.build.targets.wheel.force-include]
+"skills/mailattic" = "mailattic/skills/mailattic"
 
 # hatch_build.py: the label `bes --version` prints.
 [tool.hatch.build.targets.wheel.hooks.custom]

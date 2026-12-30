@@ -7,7 +7,6 @@
 #
 # default_install_hook_types：確保 reclone 後跑 `pre-commit install` 時，
 # pre-push wrapper 一併安裝（不依賴本機既存 hook）。
-# skill → SSOT 部署不掛 git hook：只在 scripts/release.ps1 發行時跑（D-20261106-2）。
 # pre-push wrapper 的 raw-stdin companion 由 scripts/install-release-pre-push.ps1
 # 安裝為 pre-push.legacy；不能註冊成一般 pre-commit hook，否則拿不到完整 refs。
 minimum_pre_commit_version: "4.5.1"
@@ -23,11 +22,7 @@ repos:
         types_or: [python, pyi, jupyter]
         require_serial: true
         # 兩處排除,理由各不相同(只有第二處是 vendored):
-        #   skills/                   — 本 repo 才是 dev-canonical(見 D-20260602-2),
-        #                               SSOT(另一個 repo)是下游 release
-        #                               copy,由 scripts/release.ps1 發行時從這裡
-        #                               部署過去(D-20261106-2)。方向是
-        #                               repo → SSOT。
+        #   skills/                   — 隨安裝檔出貨的 agent skill(D-20261230-1)。
         #                               排除是刻意的,不是上游 invariant:skill 內容
         #                               的正典是可讀性與 subagent 可用性,不是本 repo
         #                               的 Python lint 風格(issue #34 拍板,2026-08-11)
