@@ -135,7 +135,6 @@ def _build_wheel(source: Path, out: Path, label: str | None) -> zipfile.ZipFile:
 
 
 @pytest.mark.release
-@pytest.mark.slow
 def test_built_wheel_carries_the_label_and_the_skill_and_leaves_no_file_behind(
     tmp_path: Path,
 ) -> None:

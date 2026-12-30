@@ -25,3 +25,4 @@ their bodies, fixtures, parameters, or assertions.
 | tests/test_tag_based_release.py::test_release_stops_before_reinstall_on_any_nonzero_launcher_exit[1-failed with exit code 1] | release | 4.93 | Release orchestration launcher-failure stop-before-reinstall subprocess flow. |
 | tests/test_tag_based_release.py::test_release_stops_before_reinstall_on_any_nonzero_launcher_exit[17-failed with exit code 17] | release | 4.06 | Release orchestration launcher-failure stop-before-reinstall subprocess flow. |
 | tests/test_tag_based_release.py::test_release_stops_before_reinstall_on_any_nonzero_launcher_exit[18-failed with exit code 18] | release | 4.19 | Release orchestration launcher-failure stop-before-reinstall subprocess flow. |
+| tests/test_build_label.py::test_built_wheel_carries_the_label_and_the_skill_and_leaves_no_file_behind | release | 7.00 | Real `uv build` of a source copy, twice (#284, #285; single-node run, 2026-12-30). |
