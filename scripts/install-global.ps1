@@ -24,6 +24,8 @@
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
+. (Join-Path $PSScriptRoot 'build-label.ps1')
+
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $distDir  = Join-Path $repoRoot 'dist'
 
@@ -42,6 +44,10 @@ if (Test-Path -LiteralPath $distDir) {
 # Step 2: build the wheel.
 Write-Host ""
 Write-Host "Building wheel ..."
+# The label hatch_build.py writes into the wheel.
+$previousLabel = $env:MAILATTIC_BUILD_LABEL
+$env:MAILATTIC_BUILD_LABEL = Get-BesBuildLabel -RepoRoot $repoRoot
+Write-Host "Version   : $env:MAILATTIC_BUILD_LABEL"
 Push-Location $repoRoot
 try {
     & uv build
@@ -50,6 +56,7 @@ try {
     }
 } finally {
     Pop-Location
+    $env:MAILATTIC_BUILD_LABEL = $previousLabel
 }
 
 # Step 3: locate the wheel by exact path.

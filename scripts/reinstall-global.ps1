@@ -18,15 +18,24 @@
   and does NOT invoke rebuild-venv.ps1. Those are development-environment operations
   that are outside the scope of a global-tool reinstall.
 
+.PARAMETER Tag
+  The release tag release.ps1 is publishing; `bes --version` then prints it.
+  Without it the label comes from the checkout (scripts/build-label.ps1).
+
 .EXAMPLE
   pwsh -ExecutionPolicy Bypass -File scripts/reinstall-global.ps1
 #>
+
+param(
+    [string]$Tag
+)
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
 # Load shared reparse-point cleanup helper (used only if lib64 lock is encountered).
 . (Join-Path $PSScriptRoot 'venv-reparse-helper.ps1')
+. (Join-Path $PSScriptRoot 'build-label.ps1')
 
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $distDir  = Join-Path $repoRoot 'dist'
@@ -44,43 +53,52 @@ if (Test-Path -LiteralPath $distDir) {
     Write-Host "dist/ does not exist; skipping clean."
 }
 
-# Step 2: build the wheel — apply reparse-point cleanup only if the build hits PC-017.
-Write-Host ""
-Write-Host "Building wheel ..."
-Push-Location $repoRoot
+# The label hatch_build.py writes into the wheel.
+$previousLabel = $env:MAILATTIC_BUILD_LABEL
+$env:MAILATTIC_BUILD_LABEL = Get-BesBuildLabel -RepoRoot $repoRoot -Tag $Tag
+Write-Host "Version   : $env:MAILATTIC_BUILD_LABEL"
+
 try {
-    & uv build 2>&1 | Tee-Object -Variable buildOutput | Write-Host
-    $buildExitCode = $LASTEXITCODE
-} finally {
-    Pop-Location
-}
-
-if ($buildExitCode -ne 0) {
-    # Check whether the failure looks like a reparse-point / access-denied lock (PC-017).
-    $outputText = $buildOutput -join "`n"
-    $looksLikeReparseLock = ($outputText -match '存取被拒' -or $outputText -match 'os error 5' -or
-                             $outputText -match 'lib64')
-
-    if ($looksLikeReparseLock -and (Test-Path -LiteralPath $venvPath)) {
-        Write-Host ""
-        Write-Warning "uv build failed with reparse-point lock (PC-017). Applying shared cleanup helper ..."
-        Remove-VenvReparsePoints -VenvPath $venvPath
-
-        # Retry build after clearing the lock.
-        Write-Host ""
-        Write-Host "Retrying build after reparse-point cleanup ..."
-        Push-Location $repoRoot
-        try {
-            & uv build
-            if ($LASTEXITCODE -ne 0) {
-                throw "uv build failed again (exit code $LASTEXITCODE) after reparse-point cleanup."
-            }
-        } finally {
-            Pop-Location
-        }
-    } else {
-        throw "uv build exited with code $buildExitCode"
+    # Step 2: build the wheel — apply reparse-point cleanup only if the build hits PC-017.
+    Write-Host ""
+    Write-Host "Building wheel ..."
+    Push-Location $repoRoot
+    try {
+        & uv build 2>&1 | Tee-Object -Variable buildOutput | Write-Host
+        $buildExitCode = $LASTEXITCODE
+    } finally {
+        Pop-Location
     }
+
+    if ($buildExitCode -ne 0) {
+        # Check whether the failure looks like a reparse-point / access-denied lock (PC-017).
+        $outputText = $buildOutput -join "`n"
+        $looksLikeReparseLock = ($outputText -match '存取被拒' -or $outputText -match 'os error 5' -or
+                                 $outputText -match 'lib64')
+
+        if ($looksLikeReparseLock -and (Test-Path -LiteralPath $venvPath)) {
+            Write-Host ""
+            Write-Warning "uv build failed with reparse-point lock (PC-017). Applying shared cleanup helper ..."
+            Remove-VenvReparsePoints -VenvPath $venvPath
+
+            # Retry build after clearing the lock.
+            Write-Host ""
+            Write-Host "Retrying build after reparse-point cleanup ..."
+            Push-Location $repoRoot
+            try {
+                & uv build
+                if ($LASTEXITCODE -ne 0) {
+                    throw "uv build failed again (exit code $LASTEXITCODE) after reparse-point cleanup."
+                }
+            } finally {
+                Pop-Location
+            }
+        } else {
+            throw "uv build exited with code $buildExitCode"
+        }
+    }
+} finally {
+    $env:MAILATTIC_BUILD_LABEL = $previousLabel
 }
 
 # Step 3: locate the wheel by exact path.

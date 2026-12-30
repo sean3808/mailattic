@@ -112,3 +112,6 @@ DEP002 = ["tzdata"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/mailattic"]
+
+# hatch_build.py: the label `bes --version` prints.
+[tool.hatch.build.targets.wheel.hooks.custom]
