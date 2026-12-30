@@ -44,6 +44,22 @@ notepad $config   # database 填你的 mailattic.db 的絕對路徑
 
 全域 `bes` 是建置當下的快照，拉了新程式碼要再跑一次腳本。移除方式與資料庫路徑的優先順序見 [`docs/global-install-and-release.md`](docs/global-install-and-release.md)；要把 MCP server 加進 Claude Desktop，在 `claude_desktop_config.json` 加一個 stdio server，指令是 `uv run --project <repo> python -m mailattic.mcp_server`（編輯前先從系統匣結束 Claude Desktop，改完再重開）。
 
+## Agent skill
+
+`mailattic` skill 告訴 agent 怎麼用 `bes`：怎麼搜尋、看起來正常但其實不對的結果怎麼判讀、回信與寄信時絕對不能做什麼。它和 `bes` 一起安裝，所以永遠和你執行的 `bes` 配對。`bes skill-path` 印出它的資料夾。
+
+- **Claude Code**：把那個資料夾連結到使用者目錄（或某個專案）的 skills 資料夾：
+
+  ```powershell
+  New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
+  New-Item -ItemType Junction -Path "$HOME\.claude\skills\mailattic" -Target (bes skill-path)
+  ```
+
+  重裝 `bes` 之後連結照樣有效，讀到的是新版 skill。那個位置已經有東西時，先移掉它。移除連結用 `(Get-Item "$HOME\.claude\skills\mailattic").Delete()`。
+- **其他 agent**：讓它讀印出資料夾裡的 `SKILL.md`，它引用的檔案都在同一個資料夾。
+
+連結要自己建，安裝不會幫你做。
+
 ## 為什麼從存檔查
 
 給 AI agent 用的郵件工具多半是即時代理：agent 一問，server 才去連 IMAP 或 Gmail，查得到的只有郵件伺服器上還留著的信。要找五年前的某份報價、一個只用 POP 收過的信箱，或一台有保留期限的伺服器上的舊信，這條路就走不通。那些信唯一的副本在某個人硬碟裡的存檔，mailattic 查的就是那一份。

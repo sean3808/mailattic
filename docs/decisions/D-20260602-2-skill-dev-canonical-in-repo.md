@@ -3,7 +3,11 @@ id: D-20260602-2
 date: 2026-06-02
 status: accepted
 title: skill 的 dev-canonical 放本 repo，SSOT 只是下游 release copy
+superseded_by: D-20261230-1
+supersede_note: SSOT release copy 與部署已取消，skill 改隨安裝檔出貨
 ---
+
+> **2026-12-30 更新**：「SSOT repo 是下游 release copy、由 hook 部署」已由 [D-20261230-1](D-20261230-1-skill-ships-in-the-package.md) 取代。dev-canonical 在本 repo 與同步契約仍有效。
 
 ## Context
 

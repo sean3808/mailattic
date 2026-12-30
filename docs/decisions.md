@@ -8,7 +8,7 @@
 | [D-20260528-1](decisions/D-20260528-1-bes-never-generates-content.md) | 2026-05-28 | bes 不接 LLM，outbound 只做機械步驟，內文一律由 caller 提供 | accepted |
 | [D-20260528-2](decisions/D-20260528-2-outbound-visibility-via-bcc-self.md) | 2026-05-28 | bes 寄出的信靠 BCC 寄件人自己讓 Outlook 看得到，不走 IMAP APPEND *(partially superseded by `D-20260714-2`: POP3 前提已於 2026-07-14 失效（Outlook 改走 IMAP），BCC-self 機制仍在跑，待 APPEND-to-Sent 取代，見 GitHub issue #21)* | accepted |
 | [D-20260602-1](decisions/D-20260602-1-native-windows-daily-sync.md) | 2026-06-02 | 每日 IMAP 同步走 Windows-native Python，不 spawn container 或 WSL shell *(partially superseded by `D-20261224-1`: 「Docker / mbsync 路徑保留，但只供 PST backfill / 歷史匯入」一句已取代)* | accepted |
-| [D-20260602-2](decisions/D-20260602-2-skill-dev-canonical-in-repo.md) | 2026-06-02 | skill 的 dev-canonical 放本 repo，SSOT 只是下游 release copy | accepted |
+| [D-20260602-2](decisions/D-20260602-2-skill-dev-canonical-in-repo.md) | 2026-06-02 | skill 的 dev-canonical 放本 repo，SSOT 只是下游 release copy *(partially superseded by `D-20261230-1`: SSOT release copy 與部署已取消，skill 改隨安裝檔出貨)* | accepted |
 | [D-20260602-3](decisions/D-20260602-3-archive-scrape-as-outbound-source.md) | 2026-06-02 | ~~用 archive-scrape 定期抓 server archive 當作 outbound 郵件來源~~ | ~~superseded~~ |
 | [D-20260603-1](decisions/D-20260603-1-no-task-or-commitment-tracking.md) | 2026-06-03 | 不做承諾偵測 / 未結案 thread 追蹤，那是任務管理工具的職責 | accepted |
 | [D-20260603-2](decisions/D-20260603-2-db-backup-is-staging-not-dr.md) | 2026-06-03 | bes db backup 產的是 staging 快照，不是 DR 終點 | accepted |
@@ -49,11 +49,12 @@
 | [D-20261018-2](decisions/D-20261018-2-public-tree-scrub-criteria-and-accepted-residuals.md) | 2026-10-18 | 公開樹的去識別判準：先問誰會驗這個值，量級與作息資訊列為已接受殘留 | accepted |
 | [D-20261105-1](decisions/D-20261105-1-table-fidelity-without-storing-html.md) | 2026-11-05 | 表格保真不靠存 HTML：轉換器轉對、轉不對就標提示、需要時匯出原信 | accepted |
 | [D-20261106-1](decisions/D-20261106-1-body-rederive-falls-back-to-message-id-match.md) | 2026-11-06 | 內文重做在原位置對不上時，改以 Message-ID 在所有 PST 找原信 | accepted |
-| [D-20261106-2](decisions/D-20261106-2-skill-ssot-deploy-only-on-release.md) | 2026-11-06 | skill→SSOT 部署只在發行時跑，拿掉 main commit 的 git hook | accepted |
+| [D-20261106-2](decisions/D-20261106-2-skill-ssot-deploy-only-on-release.md) | 2026-11-06 | ~~skill→SSOT 部署只在發行時跑，拿掉 main commit 的 git hook~~ | ~~superseded~~ |
 | [D-20261113-1](decisions/D-20261113-1-hosted-windows-full-is-merge-evidence.md) | 2026-11-13 | GitHub hosted Windows Full 作為合併證據 *(partially superseded by `D-20261223-1`: 「本機 Full 仍是開發檢查及備援」與發行退回本機 Full 已取代)* | accepted |
 | [D-20261118-1](decisions/D-20261118-1-release-accepts-head-hosted-full.md) | 2026-11-18 | 發行改認 HEAD 的 hosted-full，不再重跑本機 Full *(partially superseded by `D-20261223-1`: Q1 的「查不到才退回跑本機 Full」與 Q3 前半的「沒跑完就退回本機 Full、不等」已取代)* | accepted |
 | [D-20261118-2](decisions/D-20261118-2-reply-quotes-fetched-original-html.md) | 2026-11-18 | 回信引用改用即時取回的原信 HTML（允許清單清洗），信庫仍不存 HTML | accepted |
 | [D-20261223-1](decisions/D-20261223-1-release-stops-without-green-hosted-full.md) | 2026-12-23 | 沒有綠的 hosted-full 就停止發行，全套測試不在本機跑 | accepted |
 | [D-20261224-1](decisions/D-20261224-1-retire-docker-mbsync-sync-path.md) | 2026-12-24 | Docker / mbsync 同步路徑退役，IMAP 同步只剩 bes sync-imap | accepted |
 | [D-20261229-1](decisions/D-20261229-1-pstack-replaces-the-closeout-chain.md) | 2026-12-29 | 工作流程改用 pstack，/closeout 退場，審查看範圍不看大小 | accepted |
+| [D-20261230-1](decisions/D-20261230-1-skill-ships-in-the-package.md) | 2026-12-30 | mailattic skill 包進安裝檔，bes skill-path 印出位置，發行不再複製到別處 | accepted |
 <!-- END GENERATED ADR-INDEX -->
