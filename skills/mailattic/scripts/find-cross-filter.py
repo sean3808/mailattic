@@ -13,7 +13,8 @@ Why this exists separately from `bes search`:
 - The output format (200-char snippets around context keyword hits) lets the
   user scan candidates and pick a db_id without the script auto-selecting.
 
-Defaults MAILATTIC_DB env var → cwd `mailattic.db`.
+Database: --database, then MAILATTIC_DB, then `database` in the config file
+(MAILATTIC_CONFIG, else %APPDATA%\\mailattic\\config.toml). Same order as `bes`.
 """
 
 import argparse
@@ -21,7 +22,9 @@ import os
 import re
 import sqlite3
 import sys
+import tomllib
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 
 def _recipient_domain_match(recipient_text: str | None, domain: str | None) -> int:
@@ -39,6 +42,37 @@ def _sender_domain_match(sender: str | None, domain: str | None) -> int:
     packed = re.search(r"<([^<>]*)>\s*$", sender)
     address = (packed.group(1) if packed else sender).strip().lower()
     return 1 if address.endswith("@" + domain.lower()) else 0
+
+
+def _config_database() -> Path:
+    """Same rules as core config.path_for("database")."""
+    override = os.environ.get("MAILATTIC_CONFIG", "")
+    appdata = os.environ.get("APPDATA", "")
+    if override.strip():
+        config = Path(override).expanduser()
+        if not config.is_absolute():
+            raise ValueError(f"MAILATTIC_CONFIG must be an absolute path: {config}")
+    elif appdata.strip():
+        config = Path(appdata) / "mailattic" / "config.toml"
+    else:
+        raise ValueError("neither MAILATTIC_CONFIG nor APPDATA is set")
+    # TOMLDecodeError and UnicodeDecodeError are ValueErrors.
+    value = tomllib.loads(config.read_text(encoding="utf-8")).get("database")
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{config} has no `database` path")
+    database = Path(value).expanduser()
+    if not database.is_absolute():
+        raise ValueError(f"`database` in {config} must be an absolute path")
+    return database
+
+
+def _resolve_database(explicit: str | None) -> Path:
+    if explicit is not None:
+        return Path(explicit).expanduser()
+    from_env = os.environ.get("MAILATTIC_DB", "")
+    if from_env.strip():
+        return Path(from_env).expanduser()
+    return _config_database()
 
 
 def main() -> int:
@@ -81,7 +115,9 @@ def main() -> int:
         "exact domain, case-insensitive, no subdomains, literal (no wildcards).",
     )
     parser.add_argument(
-        "--database", default=None, help="Override MAILATTIC_DB env var"
+        "--database",
+        default=None,
+        help="Database path (default: MAILATTIC_DB, then config key database).",
     )
     args = parser.parse_args()
 
@@ -107,12 +143,17 @@ def main() -> int:
         d = d.replace(hour=23, minute=59, second=59) if end else d
         bounds.append(int(d.replace(tzinfo=taipei).timestamp()))
 
-    db = (
-        args.database
-        or os.environ.get("MAILATTIC_DB")
-        or "mailattic.db"
-    )
-    if not os.path.exists(db):
+    try:
+        db = _resolve_database(args.database)
+    except (OSError, ValueError) as exc:
+        print(
+            f"No database configured: {exc}\nPass --database, set MAILATTIC_DB, "
+            "or set `database` in %APPDATA%\\mailattic\\config.toml "
+            "(or the file MAILATTIC_CONFIG names).",
+            file=sys.stderr,
+        )
+        return 2
+    if not db.is_file():
         print(f"DB not found: {db}", file=sys.stderr)
         return 2
 
