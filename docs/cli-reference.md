@@ -151,6 +151,76 @@ Windows-native IMAP sync 從這次指定的 `--env-file` 讀取 `IMAP_SECURITY`�
 - 額外欄位：`rendered_body_text`、`dedup_key`、`in_reply_to`、`references`、`to`、`cc`、`bcc`
 - 預設 `bes search`（未帶 `--full-body`）維持 lightweight summary shape（含 `message_id`，沒有的信為 `null`）；下游要穩定引用 message，優先用 `message_id` 或 `dedup_key`，不是 `id`
 
+## JSON 輸出契約：`search --json` 與 `sync-imap --pre-task --json`（公開 `#283`）
+
+給程式讀的輸出。下面列出的欄位保證存在、型別與意思如表；**沒列出的欄位不保證**。由 `tests/test_cli_json_contract.py` 守住。
+
+規則：
+
+- 新增欄位隨時可以。刪除、改名或改變意思是破壞性變更，PR 加 `breaking-change` 標籤。
+- 發行破壞性變更前，維護者先找出自己的呼叫端並改好。
+- 其他程式透過 `bes` 取資料，不直接讀資料庫。已知的直接讀取改完以前，被它們讀到的資料表改動也當成破壞性變更處理。
+
+### `search --json`
+
+stdout 是陣列，一封信一個物件；零筆是 `[]`。
+
+| 欄位 | 型別 | 意思 | 何時為 `null` 或空 |
+|---|---|---|---|
+| `id` | 整數 | 這個信庫內的編號；跨信庫引用用 `message_id` 或 `dedup_key` | 不會 |
+| `message_id` | 字串 | RFC `Message-ID` | 信沒有時 `null` |
+| `subject` | 字串 | 主旨 | 沒有主旨是 `""`，不是 `null` |
+| `sender_name` | 字串 | 寄件人顯示名稱 | 沒有時 `null` |
+| `sender_email` | 字串 | 寄件人位址 | 沒有時 `null` |
+| `direction` | 字串 | `outbound`（寄件人是自己）或 `inbound` | 沒有寄件人位址時 `null` |
+| `sent_at` | 字串 | 寄送時間，ISO 8601 帶 offset | 信沒有時間時 `null` |
+| `sent_at_epoch` | 整數 | `sent_at` 的 Unix 秒數 | 信沒有時間時 `null` |
+| `attachments` | 陣列 | 附件；每個元素只保證 `attachment_name`（字串） | 沒有附件是 `[]` |
+
+加 `--full-body` 再多下列欄位（不加時不出現）：
+
+| 欄位 | 型別 | 意思 | 何時為 `null` 或空 |
+|---|---|---|---|
+| `rendered_body_text` | 字串 | 清理過的本文 | 沒有本文是 `""` |
+| `dedup_key` | 字串 | 判斷重複信用的鍵 | 不會 |
+| `in_reply_to` | 字串 | `In-Reply-To` 標頭原文 | 沒有時 `null` |
+| `references` | 字串（不是陣列） | `References` 標頭原文 | 沒有時 `null` |
+| `to`、`cc`、`bcc` | 陣列 | 收件人，元素是 `{"name", "email"}` | 沒有收件人是 `[]`；元素的 `name`、`email` 缺的那個是 `null` |
+
+結束碼：
+
+- `0`：成功，零筆或被 `--limit` 截斷也是 `0`（提示寫在 stderr）。
+- `2`：用法錯誤、條件不合法或信庫打不開。這時 stdout 不是 JSON（可能是空的，也可能是一行錯誤訊息），先看結束碼再解析。
+
+### `sync-imap --pre-task --json`
+
+stdout 是一個物件。`status` 只有三種值，有哪些欄位由它決定：
+
+| `status` | 意思 | 結束碼 |
+|---|---|---|
+| `synced` | 這次跑了同步；成不成功看 `exit_code` | 等於 `exit_code`：`0` 成功，`1` 有失敗（可能已收進一部分） |
+| `skipped` | 這次沒同步：15 分鐘內已經跑過（成功或失敗），或另一個同步正在跑 | `0`，上次失敗也是 `0` |
+| `failed` | 設定或環境有問題，同步沒跑起來 | `1` |
+
+下表的「不出現」是指物件裡沒有那個鍵。**失敗訊息在三種 `status` 用不同的鍵**：`synced` 看 `failure_message`，`skipped` 看 `last_sync_failure_message`，`failed` 看 `error`。
+
+| 欄位 | 型別 | 出現在 | 意思與 `null` |
+|---|---|---|---|
+| `status` | 字串 | 全部 | 見上表 |
+| `exit_code` | 整數 | `synced`、`failed` | 這次的結束碼 |
+| `failure_stage` | 字串 | `synced` | 第一個失敗的階段；沒失敗是 `null` |
+| `failure_message` | 字串 | `synced` | 這次同步的失敗訊息；沒失敗是 `null` |
+| `attachments_recovered`、`attachments_still_failing`、`attachments_source_missing` | 整數 | `synced` | 附件重試的三個計數（見上面附件重試一節） |
+| `error` | 字串 | `failed` | 錯誤訊息 |
+| `last_sync_at` | 字串 | `synced`、`skipped` | 這次呼叫之前，紀錄裡最近一次同步的結束時間（ISO 8601）；上次沒記到完成或紀錄讀不出來時，是最後一次成功的時間；沒有是 `null` |
+| `elapsed_seconds` | 小數 | `skipped` | 距 `last_sync_at` 的秒數；`last_sync_at` 是 `null` 時也是 `null` |
+| `last_sync_failed` | 布林 | `skipped`；`synced` 只在同步前讀不出紀錄時 | 上次是否失敗或狀況不明 |
+| `last_sync_exit_code` | 整數 | 同上 | 上次的結束碼；狀況不明是 `null` |
+| `last_sync_failure_stage` | 字串 | 同上 | 失敗階段，另有 `in_progress`（別的同步正在跑）、`unfinished`（上次沒記到完成）、`state_unreadable`（紀錄讀不出來）；沒失敗是 `null`，舊版留下的失敗紀錄也可能是 `null` |
+| `last_sync_failure_message` | 字串 | 同上 | 上次的失敗訊息；沒有時 `null` |
+
+用法錯誤與 `MAILATTIC_READONLY` 拒絕是結束碼 `2`，stdout 沒有 JSON。沒預期到的程式錯誤也可能讓 stdout 沒有 JSON、結束碼非 `0`。
+
 ## `attachments` contract
 
 - `--message <db_id>` 只回傳該封信（`messages.id`）夾帶的附件；與既有所有 filter 及 `--copy-to` 為 AND 關係；若 `db_id` 不存在則回傳空結果、exit 0、不匯出任何檔案（filter 語意，非 lookup）
