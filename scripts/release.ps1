@@ -264,7 +264,8 @@ function Assert-InstalledRelease {
         [string]$InstalledPackageRoot,
         [Parameter(Mandatory)]
         [string]$Tag,
-        [string]$BesExecutable = 'bes'
+        [Parameter(Mandatory)]
+        [string]$BesExecutable
     )
 
     @(& $BesExecutable --help 2>&1) | Out-Null
@@ -702,6 +703,10 @@ function Invoke-BesRelease {
         SourceRoot = $sourcePackage
         InstalledPackageRoot = $installedPackage
         Tag = $Tag
+        # The bes of this very install: PATH may find another one first.
+        BesExecutable = [IO.Path]::GetFullPath(
+            (Join-Path $installedPackage '..\..\..\Scripts\bes.exe')
+        )
     }
     $manifestHash = Assert-InstalledRelease @verificationParameters
     Assert-ReleaseSnapshot -RepoRoot $resolvedRoot -ExpectedCommit $releaseCommit
@@ -709,6 +714,7 @@ function Invoke-BesRelease {
     Write-ReleaseStage -Number 5 -Message 'Verify installed skill'
     $installedSkill = Join-Path $installedPackage 'skills\mailattic'
     Assert-InstalledSkill -RepoRoot $resolvedRoot -SkillRoot $installedSkill
+    Assert-ReleaseSnapshot -RepoRoot $resolvedRoot -ExpectedCommit $releaseCommit
 
     Write-ReleaseStage -Number 6 -Message 'Write local release evidence'
     $evidenceSnapshot = Get-ReleaseEvidenceSnapshot -RepoRoot $resolvedRoot
