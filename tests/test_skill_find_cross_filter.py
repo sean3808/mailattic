@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -387,3 +389,112 @@ def test_each_hit_prints_message_id_and_a_mail_without_one_still_prints(
         "<taipei-first-second@t.example>",
         "<taipei-last-second@t.example>",
     }
+
+
+def run_resolving(cwd: Path, *extra: str, **env: str) -> subprocess.CompletedProcess:
+    """Run without ``--database``, with only the given path variables set."""
+    clean = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in {"MAILATTIC_DB", "MAILATTIC_CONFIG", "APPDATA"}
+    }
+    return subprocess.run(
+        [
+            sys.executable,
+            str(SCRIPT),
+            *("--must", "must", "--context", "quote"),
+            *("--from-date", "2026-09-01", "--to-date", "2026-09-01"),
+            *extra,
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        cwd=cwd,
+        env=clean | env,
+    )
+
+
+def write_config(path: Path, database: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"database = '{database}'\n", encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def empty_cwd(tmp_path: Path) -> Path:
+    path = tmp_path / "cwd"
+    path.mkdir()
+    return path
+
+
+@pytest.mark.parametrize("blank", [None, "", "  "])
+@pytest.mark.parametrize("source", ["MAILATTIC_CONFIG", "APPDATA"])
+def test_config_database_is_used_when_the_variable_is_unset_or_blank(
+    db: Path, tmp_path: Path, empty_cwd: Path, source: str, blank: str | None
+) -> None:
+    config = write_config(tmp_path / "appdata" / "mailattic" / "config.toml", db)
+    env = {
+        source: str(config if source == "MAILATTIC_CONFIG" else tmp_path / "appdata")
+    }
+    if blank is not None:
+        env["MAILATTIC_DB"] = blank
+
+    r = run_resolving(empty_cwd, **env)
+
+    assert r.returncode == 0, r.stderr
+    assert len(subjects(r.stdout)) == 4
+
+
+def test_flag_beats_variable_beats_config(
+    db: Path, tmp_path: Path, empty_cwd: Path
+) -> None:
+    missing = tmp_path / "missing.db"
+    to_missing = str(write_config(tmp_path / "missing.toml", missing))
+
+    by_variable = run_resolving(
+        empty_cwd, MAILATTIC_DB=str(db), MAILATTIC_CONFIG=to_missing
+    )
+    by_flag = run_resolving(
+        empty_cwd,
+        *("--database", str(db)),
+        MAILATTIC_DB=str(missing),
+        MAILATTIC_CONFIG=to_missing,
+    )
+
+    for r in (by_variable, by_flag):
+        assert r.returncode == 0, r.stderr
+        assert len(subjects(r.stdout)) == 4
+
+
+@pytest.mark.parametrize(
+    "config_text",
+    [None, "", "database = ' '\n", "database = 'mailattic.db'\n", "database = [\n"],
+    ids=["no-file", "no-key", "blank", "relative", "broken-toml"],
+)
+def test_unusable_config_stops_without_reading_the_cwd_database(
+    db: Path, tmp_path: Path, empty_cwd: Path, config_text: str | None
+) -> None:
+    shutil.copy(db, empty_cwd / "mailattic.db")
+    config = tmp_path / "config.toml"
+    if config_text is not None:
+        config.write_text(config_text, encoding="utf-8")
+
+    r = run_resolving(empty_cwd, MAILATTIC_CONFIG=str(config))
+
+    assert r.returncode == 2
+    assert r.stdout == ""
+    for way in ("--database", "MAILATTIC_DB", "config.toml"):
+        assert way in r.stderr
+
+
+def test_nothing_set_stops_without_reading_the_cwd_database(
+    db: Path, empty_cwd: Path
+) -> None:
+    shutil.copy(db, empty_cwd / "mailattic.db")
+
+    r = run_resolving(empty_cwd)
+
+    assert r.returncode == 2
+    assert r.stdout == ""
+    for way in ("--database", "MAILATTIC_DB", "config.toml"):
+        assert way in r.stderr
