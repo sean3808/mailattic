@@ -3,12 +3,7 @@
 # a pattern get copied; tracked files are never duplicated.
 #
 # Why each entry exists:
-# - `.agents/skills/` is where Codex looks for repo-scope skills: installed with
-#   `npx skills`, pinned by skills-lock.json, and gitignored. The pattern covers
-#   the whole directory on purpose: naming skills one by one would silently miss
-#   whatever upstream adds next.
 # - The two `.claude/` entries hold account settings that stay out of this public
 #   repo (docs/agents/skill-sets.md). The other pstack files are tracked.
-.agents/skills/
 .claude/skills/pstack-accounts/
 .claude/rules/pstack-models.md
