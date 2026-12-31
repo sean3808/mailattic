@@ -5,7 +5,6 @@
 - 清單裡的檔不手改，也不讓 lint 或格式化工具碰：改過的檔不再更新。和本 repo 不同的地方寫在本檔。
 - Sean 的電腦上另有 `.claude/skills/pstack-accounts/assets/house-rules.md`（只留本機），開工前先讀；沒有這個檔的環境照本檔就夠。
 - 派子代理時附上本檔的絕對路徑。子代理不一定讀得到 `AGENTS.md`。
-- `.agents/skills/` 是 Codex 用的 `mattpocock/skills`，由 `npx skills` 管理，不進版控，`skills-lock.json` 是它的來源。直接開 Codex 時才會用到，合併前一樣過下面那一段。
 
 ## 合併前
 

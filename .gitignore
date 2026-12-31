@@ -135,8 +135,5 @@ uv-*.lock
 # Local git worktrees (PR review checkouts)
 .worktrees/
 
-# Codex 讀取的外部 skill 安裝面（`npx skills` 管理，跟隨 upstream）。
-# 目錄本身等同 node_modules —— 不進版控；`skills-lock.json` 才是可重現的來源
-# （`npx skills experimental_install` 由它還原）。這裡刻意不 fork 任何 skill，
-# 偏離集中宣告在 docs/agents/skill-sets.md。
+# Codex 讀取的外部 skill 安裝面，不進版控
 .agents/skills/
