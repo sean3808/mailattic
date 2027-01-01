@@ -44,7 +44,7 @@ bes-mcp = "mailattic.mcp_server:main"
 dev = [
     "pre-commit>=4.5.1",
     "pytest>=9.0.3",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
     "ruff>=0.15.11",
     "pyright>=1.1.411",
     # Agent quality gates. Declared here rather than run through an ephemeral tool
