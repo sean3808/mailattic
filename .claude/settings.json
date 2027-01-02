@@ -21,6 +21,18 @@
           }
         ]
       }
+    ],
+    "PermissionRequest": [
+      {
+        "matcher": "^(?!ExitPlanMode$)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if [ \"$CLAUDE_CODE_REMOTE\" = true ]; then echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PermissionRequest\",\"decision\":{\"behavior\":\"deny\",\"message\":\"Nobody can answer here. Do not retry. Take a safe other way, or report it as not done and go on.\"}}}'; fi",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
